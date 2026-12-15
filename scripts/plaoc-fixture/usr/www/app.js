@@ -1,3 +1,4 @@
+import { checkFrames } from "./frames.js";
 import { ranges, seek } from "./media.js";
 const report = { origin: location.origin, secure: isSecureContext };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -41,6 +42,7 @@ try {
   report.serverPath = (await fetch("/usr/server/plaoc.server.js")).status;
   report.missing = (await fetch("/missing")).status;
   report.write = (await fetch("/index.html", {method:"POST", body:"no"})).status;
+  report.frames = await checkFrames();
   report.ranges = await ranges();
   report.seek = await seek();
   report.worker = await workerTest();

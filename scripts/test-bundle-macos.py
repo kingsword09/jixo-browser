@@ -247,6 +247,8 @@ def main():
         assert [report[k] for k in ["serverPath", "missing", "write"]] == [404, 404, 405], report
         assert report["serviceWorker"] == "worker-intercepted", report
         assert report["workerRange"] == [206, "bytes 249-252/262147", 249, 250, 0, 1], report
+        assert report["frames"] == {"policy": "frame-ancestors 'self'; object-src 'none'",
+                                    "sameOrigin": True, "control": True, "blocked": True}, report
         assert report["ranges"] == [[206, 131085], [206, 6], [206, 4], [206, 2],
                                     [416, 0], [416, 0], [200, 262147], [200, 262147],
                                     [200, 0], [200, 262147]], report

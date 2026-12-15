@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Application child</title>
+<script>
+let marker = null;
+try { marker = localStorage.getItem("test"); } catch {}
+// Send even when storage is unavailable, so a policy failure is observable.
+parent.postMessage({type: "app-child", marker}, "*");
+</script>

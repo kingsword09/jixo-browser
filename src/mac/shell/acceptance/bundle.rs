@@ -21,6 +21,8 @@ const LOOKUP: &str = r#"(async () => {
 
 const MANAGER_LOOKUP: &str = r#"(async () => {
   if (!isSecureContext || location.origin !== "https://jmm.browser.dweb") throw Error("manager origin");
+  const policy = (await fetch("/")).headers.get("Content-Security-Policy");
+  if (!policy?.split("; ").includes("frame-ancestors 'none'")) throw Error("manager framing policy");
   const installed = await (await fetch("/isInstalled?app_id=local.demo.dweb")).json();
   const unknown = await (await fetch("/isInstalled?app_id=unknown.dweb")).json();
   if (unknown !== false || (await fetch("/isInstalled?app_id=local.demo.dweb&app_id=x")).status !== 400 ||

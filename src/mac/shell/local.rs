@@ -63,7 +63,7 @@ fn bundle_document(bundle: &Bundle, request: &Request, range: &str) -> ResourceH
         &CefString::from(&request.url()).to_string(),
         range,
     );
-    document(asset, "frame-ancestors 'none'; object-src 'none'")
+    document(asset, "frame-ancestors 'self'; object-src 'none'")
 }
 
 // CEF's stream loader seeks and fixes the length to the requested interval
