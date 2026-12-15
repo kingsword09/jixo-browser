@@ -232,7 +232,15 @@ impl Shell {
             opening: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
-        shell.open(&shell.options.url)?;
+        if let Some(count) = shell.options.benchmark_tabs {
+            for index in 1..=count {
+                let mut url = url::Url::parse(&shell.options.url).ok()?;
+                url.query_pairs_mut().append_pair("tab", &index.to_string());
+                shell.open(url.as_str())?;
+            }
+        } else {
+            shell.open(&shell.options.url)?;
+        }
         window.show();
         shell.focus_content();
         Some(shell)

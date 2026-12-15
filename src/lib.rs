@@ -14,6 +14,7 @@ pub struct LaunchOptions {
     pub smoke: bool,
     pub navigation_test: bool,
     pub profiles_test: bool,
+    pub benchmark_tabs: Option<u8>,
     pub profile: ProfileName,
 }
 
@@ -22,6 +23,7 @@ impl LaunchOptions {
         let mut url = navigation::HOME.to_owned();
         let mut profile = ProfileName::default();
         let mut profiles_test = false;
+        let mut benchmark_tabs = None;
         let mut navigation_test = false;
         let mut data_dir = None;
         let mut smoke = false;
@@ -40,6 +42,14 @@ impl LaunchOptions {
                 data_dir = Some(path);
             } else if let Some(name) = arg.strip_prefix("--profile=") {
                 profile = ProfileName::browser(name).ok_or("The profile needs a name.")?;
+            } else if let Some(count) = arg.strip_prefix("--benchmark-tabs=") {
+                benchmark_tabs = match count {
+                    "1" => Some(1),
+                    "5" => Some(5),
+                    "10" => Some(10),
+                    _ => return Err("The benchmark requires 1, 5 or 10 tabs.".into()),
+                };
+                smoke = true;
             } else if arg == "--profiles-test" {
                 profiles_test = true;
                 smoke = true;
@@ -52,7 +62,9 @@ impl LaunchOptions {
                 return Err(format!("Unknown argument {arg}"));
             }
         }
-        if profiles_test && navigation_test {
+        if (profiles_test && navigation_test)
+            || (benchmark_tabs.is_some() && (profiles_test || navigation_test))
+        {
             return Err("Run one acceptance flow at a time.".into());
         }
         let local_fixture = url
@@ -76,6 +88,7 @@ impl LaunchOptions {
             smoke,
             navigation_test,
             profiles_test,
+            benchmark_tabs,
             profile,
         })
     }
@@ -84,6 +97,22 @@ impl LaunchOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restricts_benchmark_to_bounded_fresh_loopback_runs() {
+        let parse = |count: &str, address: &str| {
+            LaunchOptions::parse([
+                format!("--benchmark-tabs={count}"),
+                format!("--url={address}"),
+                "--data-dir=/tmp/fde2e-benchmark".into(),
+            ])
+        };
+        assert!(parse("10", "https://example.org/").is_err());
+        assert!(parse("99", "http://127.0.0.1:4343/").is_err());
+        let options = parse("5", "http://127.0.0.1:4343/").unwrap();
+        assert!(options.smoke);
+        assert_eq!(options.benchmark_tabs, Some(5));
+    }
 
     #[test]
     fn rejects_direct_cef_switches() {

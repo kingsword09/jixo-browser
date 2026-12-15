@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fde2e Browser · local benchmark</title>
+<style>
+html, body { background: #101d2b; color: white; margin: 0; font: 15px system-ui; }
+header { height: 64px; padding: 16px; box-sizing: border-box; font-size: 25px; }
+#scene { position: relative; width: 768px; height: 512px; overflow: hidden; background: #243c57; }
+.tile { position: absolute; width: 30px; height: 30px; border-radius: 5px; }
+#status { padding: 10px 16px; }
+</style>
+<header>DWeb benchmark fixture</header>
+<div id="scene"></div>
+<div id="status">Same-origin rendering and JavaScript workload</div>
+<script>
+const params = new URL(location.href).searchParams;
+const tab = Number(params.get("tab"));
+const foreground = tab === Number(params.get("count"));
+const state = { frames: [], jsMs: 0, checksum: 0, startedAt: 0 };
+const report = (phase, fields) => fetch(location.pathname + "/" + phase, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({tab, ...fields}),
+});
+const scene = document.querySelector("#scene");
+const tiles = [];
+const fragment = document.createDocumentFragment();
+for (let i = 0; i < 320; i++) {
+  const tile = document.createElement("div");
+  tile.className = "tile";
+  tile.style.backgroundColor = 'hsl(' + ((i * 17) % 360) + ' 70% 55%)';
+  tile.style.opacity = (0.6 + i % 4 * 0.1).toFixed(2);
+  tiles.push(tile);
+  fragment.appendChild(tile);
+}
+scene.appendChild(fragment);
+
+function draw(frame) {
+  for (let i = 0; i < tiles.length; i++) {
+    const x = ((i % 24) * 32 + frame * (1 + i % 5)) % 768;
+    const y = ((i * 13) + frame * (1 + i % 3)) % 512;
+    tiles[i].style.transform = "translate(" + x + "px," + y + "px)";
+  }
+}
+
+async function animate(timestamp) {
+  if (state.startedAt) state.frames.push(timestamp - state.startedAt);
+  state.startedAt = timestamp;
+  draw(state.frames.length);
+  if (state.frames.length < 90) {
+    requestAnimationFrame(animate);
+  } else {
+    document.querySelector("#status").textContent = "Complete";
+    const response = await report("result", {
+      frames: state.frames,
+      jsMs: state.jsMs,
+      checksum: state.checksum,
+      viewport: [innerWidth, innerHeight, devicePixelRatio],
+      userAgent: navigator.userAgent, visibility: document.visibilityState,
+    });
+    if (response.ok) document.title = "fde2e-renderer-ready";
+  }
+}
+
+const viewport = [innerWidth, innerHeight, devicePixelRatio];
+
+async function run() {
+  const response = await report("ready", {
+    pageMs: performance.now(), visibility: document.visibilityState, viewport,
+  });
+  if (!foreground || !response.ok) return;
+  const start = performance.now();
+  let check = 123456789;
+  for (let i = 0; i < 5000000; i++) {
+    check = (Math.imul(check ^ i, 1664525) + 1013904223) >>> 0;
+  }
+  state.jsMs = performance.now() - start;
+  state.checksum = check;
+  requestAnimationFrame(animate);
+}
+
+draw(0);
+if (foreground) requestAnimationFrame(() => requestAnimationFrame(run));
+else run();
+</script>
