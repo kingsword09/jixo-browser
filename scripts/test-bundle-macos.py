@@ -111,6 +111,9 @@ def main():
         assert result.returncode == 0, result.stderr
         assert "CEF shutdown completed" in result.stdout
         assert "CEF application assets unavailable in the ordinary browser" in result.stdout
+        assert "directory click restored the live document" in result.stdout
+        assert "application reopened with retained storage" in result.stdout
+        assert "private profile cannot discover or reopen" in result.stdout
         report = json.loads(next(line.removeprefix("Bundle report ") for line in result.stdout.splitlines()
                                  if line.startswith("Bundle report ")))
         assert report["origin"] == f"https://www.{APP_ID}" and report["secure"] and report["empty"], report

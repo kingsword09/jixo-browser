@@ -504,7 +504,7 @@ impl Shell {
                 let input = CefString::from(&self.controls.address.text()).to_string();
                 let Some(tab) = self.active() else { return };
                 let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
-                if let Some(link) = Link::parse(&input) {
+                if let Some(link) = Link::parse_in(&input, &tab.session.registry) {
                     if !self.dispatch_link(&link) {
                         self.controls.address.select_all(0);
                     }

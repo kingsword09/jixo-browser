@@ -1,7 +1,7 @@
 use super::{Library, PROVIDERS, Page, Result, recordable};
 use std::fmt::Write;
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

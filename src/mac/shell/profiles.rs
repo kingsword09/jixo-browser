@@ -1,14 +1,15 @@
-//! Request contexts live on the CEF UI thread. Only the thread-safe library
-//! crosses over to the resource handler on the IO thread.
+//! Request contexts live on the CEF UI thread. The library and read-only
+//! module metadata are shared with the resource handler on the IO thread.
 use super::{Shell, current, local};
 use cef::*;
-use fde2e_browser::{library::Library, profile::ProfileName};
+use fde2e_browser::{library::Library, modules::Registry, profile::ProfileName};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 pub(super) struct Session {
     pub profile: ProfileName,
     pub context: RequestContext,
     pub library: Arc<Library>,
+    pub registry: Arc<Registry>,
 }
 
 impl Session {
@@ -24,7 +25,14 @@ impl Session {
         .map_err(|e| eprintln!("Cannot open the browser library: {e}"))
         .ok()?;
         let library = Arc::new(library);
-        if !local::register(&context, Arc::clone(&library)) {
+        let mut registry = Registry::default();
+        if let Some(bundle) = &options.bundle
+            && (profile == options.profile || profile == bundle.profile(&options.profile))
+        {
+            registry.register(&bundle.app);
+        }
+        let registry = Arc::new(registry);
+        if !local::register(&context, Arc::clone(&library), Arc::clone(&registry)) {
             eprintln!("Cannot register local pages for the browser profile");
             return None;
         }
@@ -42,6 +50,7 @@ impl Session {
             profile,
             context,
             library,
+            registry,
         }))
     }
 }

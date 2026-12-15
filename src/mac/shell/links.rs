@@ -1,4 +1,4 @@
-//! Host entry points for the web.browser.dweb module.
+//! Host entry points for web.browser.dweb and dns.std.dweb.
 use super::{Action, Shell, current};
 use cef::*;
 use fde2e_browser::{browser_link::Target, library::PROVIDERS, modules::Link};
@@ -10,6 +10,12 @@ impl Shell {
         let Some(tab) = self.active() else {
             return false;
         };
+        if let Link::OpenApp(id) = link {
+            if !tab.session.registry.contains(id) {
+                return false;
+            }
+            return self.activate_app(id);
+        }
         let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
         let Some(address) = link.destination(provider) else {
             return false;
@@ -39,12 +45,40 @@ impl Shell {
         true
     }
 
+    fn activate_app(&self, id: &str) -> bool {
+        let Some(bundle) = self.options.bundle.as_ref().filter(|b| b.app.id == id) else {
+            return false;
+        };
+        let profile = bundle.profile(&self.normal.profile);
+        let origin = bundle.origin();
+        let existing = self
+            .tabs
+            .borrow()
+            .entries()
+            .iter()
+            .filter(|(_, tab)| tab.session.profile == profile && tab.address.starts_with(&origin))
+            .min_by_key(|(_, tab)| tab.address != origin)
+            .map(|(id, _)| *id);
+        if let Some(id) = existing {
+            self.tabs.borrow_mut().select(id);
+            self.activate();
+            return true;
+        }
+        // Multiple open requests during asynchronous CEF context creation
+        // correspond to a single pending instance.
+        if self.opening.borrow().contains_key(&profile) {
+            return true;
+        }
+        self.open_profile(profile, &origin).is_some()
+    }
+
     pub(super) fn clicked_link(&self, id: i32, raw: &str) {
         if self.tabs.borrow().active() != Some(id) {
             return;
         }
-        if let Some(link) = Link::parse(raw)
-            && let Some(document) = self.active().and_then(|t| t.scripts.document())
+        if let Some(tab) = self.active()
+            && let Some(link) = Link::parse_in(raw, &tab.session.registry)
+            && let Some(document) = tab.scripts.document()
         {
             post_task(ThreadId::UI, Some(&mut Dispatch::new(id, document, link)));
         }

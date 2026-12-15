@@ -1,7 +1,38 @@
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell};
+use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
 use crate::mac::shell::current;
 use cef::*;
+use fde2e_browser::modules::DIRECTORY;
 use std::path::Path;
+
+const OPEN: &str = "dweb://open?app_id=local.demo.dweb";
+const LOOKUP: &str = r#"(async () => {
+  const app = await (await fetch("/query?app_id=local.demo.dweb")).json();
+  const apps = await (await fetch("/search?category=application")).json();
+  const a = document.querySelector('a[href="dweb://open?app_id=local.demo.dweb"]');
+  if (app === null) return !a && apps.length === 1 && apps[0].id === "web.browser.dweb";
+  if (app.id !== "local.demo.dweb" || app.short_name !== "Demo" || app.version !== "1.0.0" ||
+      app.bundle_url || app.server || app.dweb_permissions.length || app.dweb_deeplinks.length ||
+      apps.length !== 2 || apps[1].id !== app.id || !a || !a.textContent.includes(app.short_name))
+    throw Error("Unexpected directory record");
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const r = a.getBoundingClientRect();
+  return [Math.floor(r.x + r.width/2), Math.floor(r.y + r.height/2)];
+})()"#;
+
+fn capture(result: fde2e_browser::javascript::Outcome) {
+    if let Some(shell) = current() {
+        shell.test.replies.borrow_mut().push(("bundle", result));
+    }
+}
+
+fn enter_link(shell: &Shell) {
+    shell.perform(Action::Edit);
+    shell
+        .controls
+        .address
+        .set_text(Some(&CefString::from(OPEN)));
+    shell.window.send_key_press(13, 0);
+}
 
 impl Driver {
     pub(super) fn bundle_step(&self, shell: &Shell) {
@@ -15,6 +46,9 @@ impl Driver {
         let stage = self.stage.get();
         let ready = browser.is_loading() == 0;
         let profile = bundle.profile(&shell.normal.profile);
+        let count = shell.tabs.borrow().entries().len();
+        let directory = ready && tab.address == DIRECTORY && tab.title == "DWeb 模块";
+        let success = || matches!(self.replies.take().pop(),Some((_,Ok(value))) if value=="true");
         let mut progress = true;
         match stage {
             0 if ready
@@ -38,12 +72,12 @@ impl Driver {
                     return;
                 }
                 self.original.set(browser.identifier());
-                tab.scripts
-                    .evaluate(&browser, "window.bundleReport", 5000, |result| {
-                        if let Some(shell) = current() {
-                            shell.test.replies.borrow_mut().push(("bundle", result));
-                        }
-                    });
+                tab.scripts.evaluate(
+                    &browser,
+                    "(window.instanceMarker=42,window.bundleReport)",
+                    5000,
+                    capture,
+                );
             }
             1 if !self.replies.borrow().is_empty() => {
                 let Some((_, Ok(report))) = self.replies.take().pop() else {
@@ -80,11 +114,7 @@ impl Driver {
                 tab.scripts.evaluate(&browser,
                     "[performance.getEntriesByType('navigation')[0].responseStatus,location.origin,document.getElementById('app-marker') !== null,document.cookie,localStorage.getItem('test')]",
                     5000,
-                    |result| {
-                        if let Some(shell) = current() {
-                            shell.test.replies.borrow_mut().push(("isolation",result));
-                        }
-                    });
+                    capture);
             }
             6 if !self.replies.borrow().is_empty() => {
                 let values = self.replies.take();
@@ -107,6 +137,84 @@ impl Driver {
                     return;
                 }
                 println!("CEF application assets unavailable in the ordinary browser");
+                shell.perform(Action::Modules);
+            }
+            7 if directory && tab.session.profile == shell.normal.profile => {
+                tab.scripts.evaluate(&browser, LOOKUP, 5000, capture);
+            }
+            8 if !self.replies.borrow().is_empty() => {
+                let values = self.replies.take();
+                let Some([x, y]) = values
+                    .first()
+                    .and_then(|(_, r)| r.as_ref().ok())
+                    .and_then(|v| serde_json::from_str::<[i32; 2]>(v).ok())
+                else {
+                    eprintln!("Unexpected application lookup {values:?}");
+                    Action::Quit.later();
+                    return;
+                };
+                click(&browser, x, y);
+            }
+            9 if ready
+                && tab.title == "bundle-ready"
+                && browser.identifier() == self.original.get()
+                && count == 4 =>
+            {
+                tab.scripts
+                    .evaluate(&browser, "window.instanceMarker===42", 5000, capture);
+            }
+            10 if !self.replies.borrow().is_empty() => {
+                if !success() {
+                    eprintln!("Running application document was replaced");
+                    Action::Quit.later();
+                    return;
+                }
+                println!("CEF application directory click restored the live document");
+                shell.perform(Action::Close(browser.identifier()));
+            }
+            11 if tab.title == "bundle-shared" && tab.session.profile == profile && count == 3 => {
+                shell.perform(Action::Close(browser.identifier()));
+            }
+            12 if directory && count == 2 && shell.closing.borrow().is_empty() => {
+                enter_link(shell);
+            }
+            13 if ready
+                && tab.title == "bundle-ready"
+                && tab.session.profile == profile
+                && count == 3
+                && browser.identifier() != self.original.get() =>
+            {
+                tab.scripts.evaluate(&browser,"window.instanceMarker===undefined && !window.bundleReport.empty && window.bundleReport.serviceWorker==='worker-intercepted'",5000,capture);
+            }
+            14 if !self.replies.borrow().is_empty() => {
+                if !success() {
+                    eprintln!("Invalid reopened application document or storage");
+                    Action::Quit.later();
+                    return;
+                }
+                println!("CEF application reopened with retained storage");
+                shell.perform(Action::NewPrivate);
+            }
+            15 if ready && tab.session.profile.is_private() && tab.title == "Dweb Browser" => {
+                shell.perform(Action::Modules);
+            }
+            16 if directory && tab.session.profile.is_private() => {
+                tab.scripts.evaluate(&browser, LOOKUP, 5000, capture);
+            }
+            17 if !self.replies.borrow().is_empty() => {
+                if !success() {
+                    eprintln!("Private directory exposed a local application");
+                    Action::Quit.later();
+                    return;
+                }
+                enter_link(shell);
+            }
+            18 if self.polls.get() > 6
+                && directory
+                && tab.session.profile.is_private()
+                && count == 4 =>
+            {
+                println!("CEF private profile cannot discover or reopen the application");
                 SMOKE_PASSED.set(true);
                 Action::Quit.later();
                 return;

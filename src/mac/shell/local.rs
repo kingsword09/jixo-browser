@@ -9,7 +9,11 @@ use fde2e_browser::{
 };
 use std::sync::{Arc, Mutex};
 
-pub(super) fn register(context: &RequestContext, library: Arc<Library>) -> bool {
+pub(super) fn register(
+    context: &RequestContext,
+    library: Arc<Library>,
+    registry: Arc<modules::Registry>,
+) -> bool {
     context.register_scheme_handler_factory(
         Some(&CefString::from("https")),
         Some(&CefString::from(DOMAIN)),
@@ -18,7 +22,7 @@ pub(super) fn register(context: &RequestContext, library: Arc<Library>) -> bool 
         && context.register_scheme_handler_factory(
             Some(&CefString::from("https")),
             Some(&CefString::from(modules::DNS)),
-            Some(&mut ModulePages::new()),
+            Some(&mut ModulePages::new(registry)),
         ) != 0
 }
 
@@ -61,12 +65,12 @@ const LIBRARY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; bas
 const MODULE_POLICY: &str = "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 wrap_scheme_handler_factory! {
-    struct ModulePages;
+    struct ModulePages { registry:Arc<modules::Registry> }
     impl SchemeHandlerFactory {
         fn create(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
             _scheme:Option<&CefString>,request:Option<&mut Request>) -> Option<ResourceHandler> {
             let request=request?;
-            let reply=modules::respond(
+            let reply=self.registry.respond(
                 &CefString::from(&request.method()).to_string(),
                 &CefString::from(&request.url()).to_string());
             Some(Document::new(reply.status,reply.mime,MODULE_POLICY,Arc::new(reply.body.into_bytes()),Arc::new(Mutex::new(0))))

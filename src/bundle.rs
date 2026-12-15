@@ -20,10 +20,8 @@ const WEB_LIMIT: u64 = 256 * MIB;
 const FILE_LIMIT: usize = 16_384;
 
 pub struct Bundle {
-    pub id: String,
+    pub app: modules::WebApp,
     pub host: String,
-    pub name: String,
-    pub version: String,
     digest: String,
     assets: HashMap<String, Arc<Vec<u8>>>,
 }
@@ -102,6 +100,11 @@ impl Bundle {
         }
         let name = field("name")?.to_owned();
         let version = field("version")?.to_owned();
+        let short_name = metadata["short_name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&name)
+            .to_owned();
         let archive = archive_path(field("bundle_url")?)?;
         let size = metadata["bundle_size"]
             .as_u64()
@@ -117,10 +120,13 @@ impl Bundle {
         }
         let assets = read_assets(&archive)?;
         Ok(Self {
-            id: id.into(),
+            app: modules::WebApp {
+                id: id.into(),
+                name,
+                short_name,
+                version,
+            },
             host: format!("www.{id}"),
-            name,
-            version,
             digest,
             assets,
         })
@@ -133,8 +139,11 @@ impl Bundle {
     /// A local checksum identifies content, not a publisher. A different ZIP
     /// claiming the same ID must not inherit the old package's credentials.
     pub fn profile(&self, parent: &ProfileName) -> ProfileName {
-        ProfileName::new(&self.id, &format!("local:{}:{}", parent.key(), self.digest))
-            .expect("validated module and nonempty local content identity")
+        ProfileName::new(
+            &self.app.id,
+            &format!("local:{}:{}", parent.key(), self.digest),
+        )
+        .expect("validated module and nonempty local content identity")
     }
 
     pub fn resource(&self, method: &str, raw: &str) -> Asset {
@@ -323,9 +332,12 @@ mod tests {
     #[test]
     fn scopes_url_decoding_and_binary_content() {
         let b = Bundle {
-            id: "a.dweb".into(),
-            name: "Demo".into(),
-            version: "1".into(),
+            app: modules::WebApp {
+                id: "a.dweb".into(),
+                name: "Demo".into(),
+                short_name: "D".into(),
+                version: "1".into(),
+            },
             host: "www.a.dweb".into(),
             digest: "1".into(),
             assets: HashMap::from([

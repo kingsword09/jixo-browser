@@ -2,6 +2,7 @@
 pub mod downloads;
 mod pages;
 use downloads::Control;
+pub(crate) use pages::escape;
 
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::{path::Path, sync::Mutex};

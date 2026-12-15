@@ -1,17 +1,55 @@
-//! Built-in DWeb Name System. The immutable registry is shared by the host
-//! dispatcher and the CEF resource handler. Entries describe running code.
+//! Per-session DWeb Name System. The dispatcher and CEF resource handler
+//! share the same immutable list of public manifests. No archive data is held here.
 use crate::{
     browser_link::{BrowserLink, Target},
-    library::Provider,
+    library::{Provider, escape},
     navigation::HOME,
 };
 use serde_json::{Value, json};
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 use url::Url;
 
 pub const DNS: &str = "dns.std.dweb";
 pub const BROWSER: &str = "web.browser.dweb";
 pub const DIRECTORY: &str = "https://dns.std.dweb/";
+
+#[derive(Clone, Debug)]
+pub struct WebApp {
+    pub id: String,
+    pub name: String,
+    pub short_name: String,
+    pub version: String,
+}
+
+impl WebApp {
+    fn manifest(&self) -> Value {
+        // Static web frontends can be opened, but cannot claim a service,
+        // arbitrary deep link, permission or IPC transport from metadata.
+        json!({
+            "id":self.id, "mmid":self.id, "name":self.name, "short_name":self.short_name,
+            "version":self.version, "categories":["application"], "dweb_deeplinks":[],
+            "dweb_protocols":[], "dweb_permissions":[], "icons":[], "shortcuts":[],
+            "ipc_support_protocols":{"json":false,"cbor":false,"protobuf":false}
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Registry {
+    apps: BTreeMap<String, WebApp>,
+}
+
+impl Registry {
+    pub fn register(&mut self, app: &WebApp) {
+        if query(&app.id).is_none() {
+            self.apps.insert(app.id.clone(), app.clone());
+        }
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.apps.contains_key(id)
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Module {
@@ -89,11 +127,16 @@ fn field(url: &Url, key: &str) -> Option<String> {
 pub enum Link {
     Browser(BrowserLink),
     Open(&'static Module),
+    OpenApp(String),
     Inspect(Url),
 }
 
 impl Link {
     pub fn parse(raw: &str) -> Option<Self> {
+        Self::parse_in(raw, &Registry::default())
+    }
+
+    pub fn parse_in(raw: &str, registry: &Registry) -> Option<Self> {
         if raw.chars().any(char::is_control) {
             return None;
         }
@@ -103,7 +146,10 @@ impl Link {
             DNS => {
                 let url = Url::parse(raw).ok()?;
                 if url.scheme() == "dweb" || url.path() == "/open" {
-                    return query(&field(&url, "app_id")?).map(Self::Open);
+                    let id = field(&url, "app_id")?;
+                    return query(&id)
+                        .map(Self::Open)
+                        .or_else(|| registry.contains(&id).then_some(Self::OpenApp(id)));
                 }
                 if !matches!(url.path(), "/" | "/query" | "/queryDeeplink" | "/search") {
                     return None;
@@ -120,7 +166,7 @@ impl Link {
     pub fn target(&self) -> Target {
         match self {
             Self::Browser(link) => link.target,
-            Self::Open(_) => Target::New,
+            Self::Open(_) | Self::OpenApp(_) => Target::New,
             Self::Inspect(_) => Target::Current,
         }
     }
@@ -129,6 +175,8 @@ impl Link {
         match self {
             Self::Browser(link) => link.destination(provider),
             Self::Open(module) => Some(module.entry.into()),
+            // Opening an app requires a dedicated request context.
+            Self::OpenApp(_) => None,
             Self::Inspect(url) => Some(url.to_string()),
         }
     }
@@ -148,69 +196,132 @@ fn json_response(status: i32, value: Value) -> Response {
     }
 }
 
-pub fn respond(method: &str, raw: &str) -> Response {
-    let Ok(url) = Url::parse(raw) else {
-        return json_response(400, Value::Null);
-    };
-    if url.scheme() != "https" || url.host_str() != Some(DNS) || !plain_authority(&url) {
-        return json_response(404, Value::Null);
-    }
-    if method != "GET" {
-        return json_response(405, Value::Null);
-    }
-    let result = match url.path() {
-        "/" => {
-            return Response {
-                status: 200,
-                mime: "text/html",
-                body: directory(),
-            };
+impl Registry {
+    pub fn respond(&self, method: &str, raw: &str) -> Response {
+        let Ok(url) = Url::parse(raw) else {
+            return json_response(400, Value::Null);
+        };
+        if url.scheme() != "https" || url.host_str() != Some(DNS) || !plain_authority(&url) {
+            return json_response(404, Value::Null);
         }
-        "/query" => {
-            field(&url, "app_id").map(|id| query(&id).map_or(Value::Null, Module::manifest))
+        if method != "GET" {
+            return json_response(405, Value::Null);
         }
-        "/queryDeeplink" => field(&url, "deeplink").map(|link| {
-            owner(&link)
-                .filter(|_| link.starts_with("dweb://"))
-                .map_or(Value::Null, Module::manifest)
-        }),
-        "/search" => field(&url, "category").map(|cat| {
-            Value::Array(
-                BUILT_INS
-                    .iter()
-                    .filter(|m| m.categories.contains(&cat.as_str()))
+        let result = match url.path() {
+            "/" => {
+                return Response {
+                    status: 200,
+                    mime: "text/html",
+                    body: self.directory(),
+                };
+            }
+            "/query" => field(&url, "app_id").map(|id| {
+                query(&id)
                     .map(Module::manifest)
-                    .collect(),
-            )
-        }),
-        _ => return json_response(404, Value::Null),
-    };
-    result.map_or_else(
-        || json_response(400, Value::Null),
-        |data| json_response(200, data),
-    )
-}
+                    .or_else(|| self.apps.get(&id).map(WebApp::manifest))
+                    .unwrap_or(Value::Null)
+            }),
+            "/queryDeeplink" => field(&url, "deeplink").map(|link| {
+                owner(&link)
+                    .filter(|_| link.starts_with("dweb://"))
+                    .map_or(Value::Null, Module::manifest)
+            }),
+            "/search" => field(&url, "category").map(|cat| {
+                Value::Array(
+                    BUILT_INS
+                        .iter()
+                        .filter(|m| m.categories.contains(&cat.as_str()))
+                        .map(Module::manifest)
+                        .chain(
+                            self.apps
+                                .values()
+                                .filter(|_| cat == "application")
+                                .map(WebApp::manifest),
+                        )
+                        .collect(),
+                )
+            }),
+            _ => return json_response(404, Value::Null),
+        };
+        result.map_or_else(
+            || json_response(400, Value::Null),
+            |data| json_response(200, data),
+        )
+    }
 
-fn directory() -> String {
-    let mut html = format!(
-        r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    fn directory(&self) -> String {
+        let mut html = format!(
+            r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DWeb 模块</title><style>{}</style></head><body>
 <main class="library"><header><h1>DWeb 模块</h1></header>"#,
-        include_str!("../assets/pages.css")
-    );
-    // All names and IDs are compile-time metadata of the native modules.
-    for module in BUILT_INS {
-        write!(html,r#"<div class="row"><a class="primary" href="dweb://open?app_id={id}"><strong>{short}</strong><small>{id}</small></a><a href="/query?app_id={id}">查看清单</a></div>"#,id=module.id,short=module.short).unwrap();
+            include_str!("../assets/pages.css")
+        );
+        for (id, short) in BUILT_INS.iter().map(|m| (m.id, m.short)).chain(
+            self.apps
+                .values()
+                .map(|app| (app.id.as_str(), app.short_name.as_str())),
+        ) {
+            write!(html,r#"<div class="row"><a class="primary" href="dweb://open?app_id={id}"><strong>{short}</strong><small>{id}</small></a><a href="/query?app_id={id}">查看清单</a></div>"#,id=escape(id),short=escape(short)).unwrap();
+        }
+        html.push_str("</main></body></html>");
+        html
     }
-    html.push_str("</main></body></html>");
-    html
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::library::PROVIDERS;
+    fn respond(method: &str, raw: &str) -> Response {
+        Registry::default().respond(method, raw)
+    }
+
+    #[test]
+    fn local_app_metadata_and_links_are_scoped_and_inert() {
+        let mut registry = Registry::default();
+        let mut app = WebApp {
+            id: "local.demo.dweb".into(),
+            name: "Demo".into(),
+            short_name: "<strong> & \"test\"".into(),
+            version: "1.0".into(),
+        };
+        registry.register(&app);
+        app.id = BROWSER.into();
+        registry.register(&app);
+        let html = registry.respond("GET", DIRECTORY).body;
+        assert!(html.contains("&lt;strong&gt; &amp; &quot;test&quot;"));
+        assert_eq!(html.matches("dweb://open?app_id=").count(), 3);
+        let read = |path: &str| {
+            serde_json::from_str::<Value>(
+                &registry.respond("GET", &format!("{DIRECTORY}{path}")).body,
+            )
+            .unwrap()
+        };
+        assert_eq!(read("query?app_id=web.browser.dweb")["name"], "Web Browser");
+        assert_eq!(
+            read("search?category=application")[1],
+            read("query?app_id=local.demo.dweb")
+        );
+        assert_eq!(read("search?category=service").as_array().unwrap().len(), 1);
+        for raw in [
+            "dweb://open?app_id=local.demo.dweb",
+            "file://dns.std.dweb/open?app_id=local.demo.dweb",
+        ] {
+            assert!(
+                matches!(Link::parse_in(raw,&registry),Some(Link::OpenApp(id)) if id=="local.demo.dweb")
+            );
+            assert!(Link::parse(raw).is_none());
+        }
+        assert!(
+            Link::parse_in(
+                "dweb://open?app_id=local.demo.dweb&app_id=web.browser.dweb",
+                &registry
+            )
+            .is_none()
+        );
+    }
+
     fn get(path: &str, status: i32) -> Value {
         let response = respond("GET", &format!("{DIRECTORY}{path}"));
         assert_eq!(response.status, status);
