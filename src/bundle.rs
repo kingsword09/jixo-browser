@@ -1,7 +1,9 @@
 //! Read the static frontend in a PLAOC/JMM distribution. No archive entry is
 //! extracted to disk and the server program is never served as a web asset.
+mod response;
 use crate::modules;
 use percent_encoding::percent_decode_str;
+pub use response::Asset;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -30,12 +32,6 @@ pub(crate) struct Manifest {
 pub struct Bundle {
     host: String,
     assets: HashMap<String, Arc<Vec<u8>>>,
-}
-
-pub struct Asset {
-    pub status: i32,
-    pub mime: &'static str,
-    pub bytes: Arc<Vec<u8>>,
 }
 
 fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
@@ -161,23 +157,30 @@ impl Manifest {
 
 impl Bundle {
     pub fn resource(&self, method: &str, raw: &str) -> Asset {
-        let error = |status| Asset {
-            status,
-            mime: "text/plain",
-            bytes: Arc::default(),
-        };
+        self.ranged_resource(method, raw, "")
+    }
+
+    fn owns_url(&self, url: &Url) -> bool {
+        url.scheme() == "https"
+            && url.host_str() == Some(&self.host)
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+    }
+
+    pub fn owns_origin(&self, raw: &str) -> bool {
+        Url::parse(raw).is_ok_and(|url| self.owns_url(&url))
+    }
+
+    pub fn ranged_resource(&self, method: &str, raw: &str, range: &str) -> Asset {
+        let error = |status| Asset::document(status, "text/plain", Vec::new());
         if !matches!(method, "GET" | "HEAD") {
             return error(405);
         }
         let Ok(url) = Url::parse(raw) else {
             return error(400);
         };
-        if url.scheme() != "https"
-            || url.host_str() != Some(&self.host)
-            || url.port().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-        {
+        if !self.owns_url(&url) {
             return error(404);
         }
         let mut path = String::new();
@@ -205,15 +208,7 @@ impl Bundle {
         let Some(bytes) = self.assets.get(&path) else {
             return error(404);
         };
-        Asset {
-            status: 200,
-            mime: mime_type(&path),
-            bytes: if method == "HEAD" {
-                Arc::default()
-            } else {
-                Arc::clone(bytes)
-            },
-        }
+        Asset::public(mime_type(&path), Arc::clone(bytes), method == "HEAD", range)
     }
 }
 
@@ -353,14 +348,30 @@ mod tests {
             ]),
         };
         let get = |path: &str| b.resource("GET", &format!("https://www.a.dweb/{path}"));
-        assert_eq!(&**get("?version=2").bytes, b"main");
+        assert_eq!(get("?version=2").body(), b"main");
         let wasm = get("%E5%AD%90/a%20b.wasm?v=3");
         assert_eq!(wasm.mime, "application/wasm");
-        assert_eq!(*wasm.bytes, [0, 42, 255]);
+        assert_eq!(wasm.body(), [0, 42, 255]);
         assert_eq!(get("a%2fb").status, 400);
         assert_eq!(get("usr/server/index.js").status, 404);
         assert_eq!(b.resource("POST", "https://www.a.dweb/").status, 405);
         assert_eq!(b.resource("GET", "https://www.a.dweb:81/").status, 404);
         assert_eq!(b.resource("GET", "https://www.b.dweb/").status, 404);
+        assert!(b.owns_origin("https://www.a.dweb:443/index.html"));
+        for url in [
+            "http://www.a.dweb/",
+            "https://www.a.dweb.example/",
+            "https://www.a.dweb:444/index.html",
+            "https://guest@www.a.dweb/",
+            "https://www.a.dweb@www.b.dweb/",
+        ] {
+            assert!(!b.owns_origin(url));
+            assert_eq!(b.ranged_resource("GET", url, "bytes=0-1").status, 404);
+        }
+        assert_eq!(
+            b.ranged_resource("GET", "https://www.a.dweb/usr/server/index.js", "bytes=0-1")
+                .status,
+            404
+        );
     }
 }

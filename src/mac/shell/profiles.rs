@@ -131,7 +131,7 @@ impl Shell {
         }
         let context = request_context_create_context(
             Some(&settings),
-            Some(&mut Ready::new(profile.clone())),
+            Some(&mut Ready::new(profile.clone(), assets.clone())),
         )?;
         self.opening.borrow_mut().insert(
             profile,
@@ -167,8 +167,14 @@ impl Shell {
 }
 
 wrap_request_context_handler! {
-    struct Ready { profile: ProfileName }
+    struct Ready { profile: ProfileName, assets: Option<Arc<Bundle>> }
     impl RequestContextHandler {
+        fn resource_request_handler(&self, _browser:Option<&mut Browser>, _frame:Option<&mut Frame>,
+            request:Option<&mut Request>, _navigation:i32, _download:i32,
+            _initiator:Option<&CefString>, _disable:Option<&mut i32>) -> Option<ResourceRequestHandler> {
+            local::range_request(self.assets.as_ref()?,request?)
+        }
+
         fn on_request_context_initialized(&self, _context: Option<&mut RequestContext>) {
             // Initialization may occur synchronously inside create_context.
             // Finish on the next UI turn after the queue owns the new context.

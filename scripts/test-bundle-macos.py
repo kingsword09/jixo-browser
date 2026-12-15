@@ -16,6 +16,11 @@ import zipfile
 
 FIXTURE = Path(__file__).parent / "plaoc-fixture"
 APP_ID = "local.demo.dweb"
+EXTRA_ASSETS = {
+    "测试 data.bin": bytes([0, 42, 255, 128]),
+    "block.bin": bytes(i % 251 for i in range(262147)),
+    "sample.webm": (Path(__file__).parent / "probes/media/vp8.webm").read_bytes(),
+}
 
 
 def pack(folder, extra=None):
@@ -24,7 +29,8 @@ def pack(folder, extra=None):
         for path in sorted(FIXTURE.rglob("*")):
             if path.is_file() and path.name != ".DS_Store":
                 output.writestr(str(path.relative_to(FIXTURE)), path.read_bytes())
-        output.writestr("usr/www/测试 data.bin", bytes([0, 42, 255, 128]))
+        for name, data in EXTRA_ASSETS.items():
+            output.writestr("usr/www/" + name, data)
         if extra == "traversal":
             output.writestr("usr/www/../server/private", b"private")
         elif extra == "symlink":
@@ -47,7 +53,8 @@ def pack_with_cli(folder):
     """Run the installed upstream packager in a disposable working directory."""
     web = folder / "web"
     shutil.copytree(FIXTURE / "usr/www", web)
-    (web / "测试 data.bin").write_bytes(bytes([0, 42, 255, 128]))
+    for name, data in EXTRA_ASSETS.items():
+        (web / name).write_bytes(data)
     (folder / "manifest.json").write_text(json.dumps({
         "id": APP_ID, "name": "Local demo", "short_name": "Demo",
         "version": "1.0.0", "categories": ["application"],
@@ -222,6 +229,13 @@ def main():
         assert report["bytes"] == [0, 42, 255, 128] and report["mime"] == "application/octet-stream", report
         assert [report[k] for k in ["serverPath", "missing", "write"]] == [404, 404, 405], report
         assert report["serviceWorker"] == "worker-intercepted", report
+        assert report["workerRange"] == [206, "bytes 249-252/262147", 249, 250, 0, 1], report
+        assert report["ranges"] == [[206, 131085], [206, 6], [206, 4], [206, 2],
+                                    [416, 0], [416, 0], [200, 262147], [200, 262147],
+                                    [200, 0], [200, 262147]], report
+        seek = report["seek"]
+        assert (seek["width"], seek["height"], seek["duration"]) == (96, 64, 1), seek
+        assert abs(seek["currentTime"] - 0.75) < 0.01 and seek["changed"] > 100, seek
         with sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
             assert not db.execute("SELECT url FROM visits WHERE url LIKE '%demo.dweb%' OR url LIKE 'https://jmm.browser.dweb/%'").fetchall()
         print("macOS x64 acceptance passed: verified bundle, isolated origin, binary, workers and storage.")

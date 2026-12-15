@@ -1,3 +1,4 @@
+import { ranges, seek } from "./media.js";
 const report = { origin: location.origin, secure: isSecureContext };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function workerTest() {
@@ -22,6 +23,9 @@ async function serviceWorkerTest() {
   try {
     await navigator.serviceWorker.ready;
     for (let retry = 0; retry < 30 && !navigator.serviceWorker.controller; retry++) await delay(50);
+    const slice = await fetch("/probe-range");
+    report.workerRange = [slice.status, slice.headers.get("Content-Range"),
+      ...new Uint8Array(await slice.arrayBuffer())];
     return await (await fetch("/probe-response")).text();
   } finally {
     await registration.unregister();
@@ -37,6 +41,8 @@ try {
   report.serverPath = (await fetch("/usr/server/plaoc.server.js")).status;
   report.missing = (await fetch("/missing")).status;
   report.write = (await fetch("/index.html", {method:"POST", body:"no"})).status;
+  report.ranges = await ranges();
+  report.seek = await seek();
   report.worker = await workerTest();
   report.serviceWorker = await Promise.race([
     serviceWorkerTest().catch(error => error.toString()), delay(5000).then(() => "timeout")

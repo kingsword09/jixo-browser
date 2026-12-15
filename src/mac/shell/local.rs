@@ -3,7 +3,7 @@
 use super::{Action, current};
 use cef::*;
 use fde2e_browser::{
-    bundle::Bundle,
+    bundle::{Asset, Bundle},
     library::{DOMAIN, Library, ORIGIN},
     modules,
 };
@@ -49,14 +49,69 @@ wrap_scheme_handler_factory! {
             // Reserve the selected application origin in every context. A
             // browser tab has no asset handle and must never fall back to DNS.
             let Some(bundle)=&self.bundle else {
-                return Some(Document::new(404,"text/html",LIBRARY_POLICY,
-                    Arc::new(b"<!doctype html><title>DWeb 404</title><p>Application unavailable in this profile.</p>".to_vec()),
-                    Arc::new(Mutex::new(0))));
+                let denial=Asset::document(404,"text/html",b"<!doctype html><title>DWeb 404</title><p>Application unavailable in this profile.</p>".to_vec());
+                return Some(document(denial,LIBRARY_POLICY));
             };
-            let asset=bundle.resource(
-                &CefString::from(&request.method()).to_string(),
-                &CefString::from(&request.url()).to_string());
-            Some(Document::new(asset.status,asset.mime,"frame-ancestors 'none'; object-src 'none'",asset.bytes,Arc::new(Mutex::new(0))))
+            Some(bundle_document(bundle, request, ""))
+        }
+    }
+}
+
+fn bundle_document(bundle: &Bundle, request: &Request, range: &str) -> ResourceHandler {
+    let asset = bundle.ranged_resource(
+        &CefString::from(&request.method()).to_string(),
+        &CefString::from(&request.url()).to_string(),
+        range,
+    );
+    document(asset, "frame-ancestors 'none'; object-src 'none'")
+}
+
+// CEF's stream loader seeks and fixes the length to the requested interval
+// before consulting response_headers. Only for this context's verified www
+// host, capture Range per request and let Rust resolve it against the real size.
+pub(super) fn range_request(
+    bundle: &Arc<Bundle>,
+    request: &Request,
+) -> Option<ResourceRequestHandler> {
+    let header = |name: &str| {
+        CefString::from(&request.header_by_name(Some(&CefString::from(name)))).to_string()
+    };
+    let range = header("Range");
+    if range.is_empty() || !bundle.owns_origin(&CefString::from(&request.url()).to_string()) {
+        return None;
+    }
+    // We do not publish validators, so If-Range always selects the full asset.
+    let range = if header("If-Range").is_empty() {
+        range
+    } else {
+        String::new()
+    };
+    Some(RangeRequest::new(Arc::clone(bundle), range))
+}
+
+wrap_resource_request_handler! {
+    struct RangeRequest { bundle: Arc<Bundle>, range: String }
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
+            request:Option<&mut Request>,_callback:Option<&mut Callback>) -> ReturnValue {
+            let Some(request)=request else { return ReturnValue::CANCEL; };
+            let mut original=CefStringMultimap::new();
+            request.header_map(Some(&mut original));
+            let mut filtered=CefStringMultimap::new();
+            for (name,values) in original {
+                if !name.eq_ignore_ascii_case("Range") {
+                    for value in values {
+                        if !filtered.append(&name,&value) { return ReturnValue::CANCEL; }
+                    }
+                }
+            }
+            request.set_header_map(Some(&mut filtered));
+            ReturnValue::CONTINUE
+        }
+
+        fn resource_handler(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
+            request:Option<&mut Request>) -> Option<ResourceHandler> {
+            Some(bundle_document(&self.bundle, request?, &self.range))
         }
     }
 }
@@ -73,7 +128,7 @@ wrap_scheme_handler_factory! {
             let reply=self.registry.lock().unwrap_or_else(|e|e.into_inner()).respond(
                 &CefString::from(&request.method()).to_string(),
                 &CefString::from(&request.url()).to_string());
-            Some(Document::new(reply.status,reply.mime,MODULE_POLICY,Arc::new(reply.body.into_bytes()),Arc::new(Mutex::new(0))))
+            Some(document(Asset::document(reply.status,reply.mime,reply.body.into_bytes()),MODULE_POLICY))
         }
     }
 }
@@ -93,28 +148,39 @@ wrap_scheme_handler_factory! {
                 Ok(None)=>(404,String::new()),
                 Err(error)=>{eprintln!("Cannot render library page: {error}"); (500,"本地页面读取失败".to_owned())}
             };
-            Some(Document::new(status,"text/html",LIBRARY_POLICY,Arc::new(body.into_bytes()),Arc::new(Mutex::new(0))))
+            Some(document(Asset::document(status,"text/html",body.into_bytes()),LIBRARY_POLICY))
         }
     }
 }
 
+fn document(asset: Asset, policy: &'static str) -> ResourceHandler {
+    Document::new(asset, policy, Arc::new(Mutex::new(0)))
+}
+
 wrap_resource_handler! {
-    struct Document { status:i32, mime:&'static str, policy:&'static str, bytes:Arc<Vec<u8>>, position:Arc<Mutex<usize>> }
+    struct Document { asset:Asset,policy:&'static str,position:Arc<Mutex<usize>> }
     impl ResourceHandler {
         fn open(&self,_request: Option<&mut Request>,handle_request: Option<&mut i32>,_callback: Option<&mut Callback>) -> i32 {
             if let Some(handle)=handle_request { *handle=1; }
             1
         }
         fn response_headers(&self,response:Option<&mut Response>,length:Option<&mut i64>,_redirect:Option<&mut CefString>) {
-            if let Some(length)=length { *length=self.bytes.len() as i64; }
+            if let Some(length)=length { *length=self.asset.length as i64; }
             if let Some(response)=response {
-                response.set_status(self.status);
-                response.set_mime_type(Some(&CefString::from(self.mime)));
+                response.set_status(self.asset.status);
+                if self.asset.accepts_ranges {
+                    response.set_header_by_name(Some(&CefString::from("Accept-Ranges")),Some(&CefString::from("bytes")),1);
+                    response.set_header_by_name(Some(&CefString::from("Content-Length")),Some(&CefString::from(self.asset.length.to_string().as_str())),1);
+                    if let Some(value)=self.asset.content_range.as_deref() {
+                        response.set_header_by_name(Some(&CefString::from("Content-Range")),Some(&CefString::from(value)),1);
+                    }
+                }
+                response.set_mime_type(Some(&CefString::from(self.asset.mime)));
                 // The CEF MIME metadata alone is not exposed in Fetch.headers.
-                let content_type=if self.mime.starts_with("text/") || self.mime=="application/json" {
+                let content_type=if self.asset.mime.starts_with("text/") || self.asset.mime=="application/json" {
                     response.set_charset(Some(&CefString::from("utf-8")));
-                    format!("{}; charset=utf-8",self.mime)
-                } else {self.mime.to_owned()};
+                    format!("{}; charset=utf-8",self.asset.mime)
+                } else {self.asset.mime.to_owned()};
                 for (name,value) in [
                     ("Content-Type",content_type.as_str()),
                     ("Cache-Control","no-store"),("Referrer-Policy","no-referrer"),
@@ -130,7 +196,7 @@ wrap_resource_handler! {
             *read=0;
             if output.is_null() || capacity<=0 {return 0;}
             let mut offset=self.position.lock().unwrap_or_else(|e|e.into_inner());
-            let bytes=&self.bytes[*offset..];
+            let bytes=&self.asset.body()[*offset..];
             let length=bytes.len().min(capacity as usize);
             if length==0 {return 0;}
             // CEF provides a writable buffer of capacity bytes for this callback.
