@@ -3,6 +3,7 @@ use super::{Action, Shell, current};
 use cef::*;
 use fde2e_browser::{
     apps::Entry, browser_link::Target, bundle::Bundle, library::PROVIDERS, modules::Link,
+    navigation::AppTarget,
 };
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
@@ -23,6 +24,16 @@ impl Shell {
         let Some(address) = link.destination(provider) else {
             return false;
         };
+        if let Some(target) = tab.session.app_target(&address) {
+            match target {
+                AppTarget::Deny => return false,
+                AppTarget::Browser if link.target() != Target::System => {
+                    return self.open_web(&address);
+                }
+                AppTarget::Internal if link.target() == Target::System => return false,
+                _ => {}
+            }
+        }
         match link.target() {
             Target::Current => self.navigate(&address),
             Target::New => return self.open_in(tab.session, &address).is_some(),
@@ -89,27 +100,68 @@ impl Shell {
         true
     }
 
-    pub(super) fn clicked_link(&self, id: i32, raw: &str) {
-        if self.tabs.borrow().active() != Some(id) {
-            return;
+    pub(super) fn open_web(&self, address: &str) -> bool {
+        self.open_in(std::rc::Rc::clone(&self.normal), address)
+            .is_some()
+    }
+
+    /// Intercept only top-level loads from a verified application profile.
+    /// Returning true cancels CEF's inherited-context navigation or popup.
+    pub(super) fn intercept_app(&self, id: i32, raw: &str, interactive: bool) -> bool {
+        let Some(session) = self.session_for(id) else {
+            return false;
+        };
+        match session.app_target(raw) {
+            None | Some(AppTarget::Internal) => false,
+            Some(AppTarget::Browser) => {
+                if interactive {
+                    self.queue_route(id, Route::Web(raw.to_owned()));
+                }
+                true
+            }
+            Some(AppTarget::Deny) => {
+                // A new-window DWeb link can reach the popup callback without
+                // going through on_before_browse on its opener.
+                if interactive && raw.starts_with("dweb:") {
+                    self.clicked_link(id, raw);
+                }
+                true
+            }
         }
-        if let Some(tab) = self.active()
-            && let Some(link) = tab.session.parse_link(raw)
-            && let Some(document) = tab.scripts.document()
+    }
+
+    pub(super) fn clicked_link(&self, id: i32, raw: &str) {
+        if let Some(link) = self.session_for(id).and_then(|s| s.parse_link(raw)) {
+            self.queue_route(id, Route::Dweb(link));
+        }
+    }
+
+    fn queue_route(&self, id: i32, route: Route) {
+        if self.tabs.borrow().active() == Some(id)
+            && let Some(document) = self.active().and_then(|t| t.scripts.document())
         {
-            post_task(ThreadId::UI, Some(&mut Dispatch::new(id, document, link)));
+            post_task(ThreadId::UI, Some(&mut Dispatch::new(id, document, route)));
         }
     }
 }
 
+#[derive(Clone)]
+enum Route {
+    Dweb(Link),
+    Web(String),
+}
+
 wrap_task! {
-    struct Dispatch { id:i32, document:u64, link: Link }
+    struct Dispatch { id:i32, document:u64, route: Route }
     impl Task {
         fn execute(&self) {
             if let Some(shell)=current()
                 && shell.tabs.borrow().active()==Some(self.id)
                 && shell.active().and_then(|t| t.scripts.document())==Some(self.document) {
-                shell.dispatch_link(&self.link);
+                match &self.route {
+                    Route::Dweb(link)=>{ shell.dispatch_link(link); }
+                    Route::Web(address)=>{ shell.open_web(address); }
+                }
             }
         }
     }

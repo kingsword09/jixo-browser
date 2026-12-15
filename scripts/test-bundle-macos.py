@@ -159,8 +159,23 @@ class Installation:
 
 class StartPage(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b"<!doctype html><title>Ordinary profile</title>"
-        self.send_response(200 if self.path == "/" else 404)
+        if self.path == "/":
+            body = b"""<!doctype html><title>Ordinary profile</title>
+                <script>localStorage.setItem("scope","ordinary");</script>"""
+        elif self.path.startswith("/outbound?"):
+            body = b"""<!doctype html><title>Unexpected profile</title>
+                <script>
+                const params = new URL(location.href).searchParams;
+                if (window.opener === null && localStorage.getItem("scope") === "ordinary" &&
+                    params.get("token") === "a+b" && location.hash === "#here") {
+                  document.title = "ordinary-outbound-" + params.get("case");
+                }
+                </script>"""
+            self.server.outbound.append(self.path)
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -220,17 +235,23 @@ def main():
             command[2:4] = [f"--open-app={APP_ID}", f"--installed-bundle-test={installation.directory}"]
         else:
             command[2] = f"--app-manifest={manifest}"
+        server.outbound = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=35)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=50 if args.engine_out else 35)
             if result.returncode == 0 and args.installed:
                 installation.finish(command)
         finally:
             server.shutdown()
         if not args.engine_out:
             print(result.stdout.strip())
-        assert result.returncode == 0, result.stderr
+        assert result.returncode == 0, result.stdout[-1000:] + result.stderr
         assert "CEF shutdown completed" in result.stdout
+        assert server.outbound == [f"/outbound?case={name}&token=a%2Bb"
+                                   for name in ("direct", "popup", "dweb", "typed", "dweb-popup")], server.outbound
+        assert "DWeb popup opened without opener" in result.stdout
+        assert "same-origin popup retained application storage" in result.stdout
+        assert "survived automatic navigation and unrelated DWeb link" in result.stdout
         assert "CEF application assets unavailable in the ordinary browser" in result.stdout
         assert "directory click restored the live document" in result.stdout
         assert "application reopened with retained storage" in result.stdout

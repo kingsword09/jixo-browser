@@ -211,6 +211,12 @@ wrap_resource_handler! {
 wrap_request_handler! {
     pub(super) struct LocalNavigation { library: Arc<Library> }
     impl RequestHandler {
+        fn on_open_urlfrom_tab(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,
+            url:Option<&CefString>,_disposition:WindowOpenDisposition,gesture:i32)->i32 {
+            let (Some(shell), Some(browser), Some(url))=(current(),browser,url) else { return 0; };
+            i32::from(shell.intercept_app(browser.identifier(), &url.to_string(),
+                gesture!=0 && frame.is_some_and(|f|f.is_main()!=0)))
+        }
         fn on_before_browse(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32) -> i32 {
             let Some(request)=request else {return 0};
             let target=CefString::from(&request.url()).to_string();
@@ -226,6 +232,12 @@ wrap_request_handler! {
                     && frame.is_main()!=0 && gesture!=0 && redirect==0 {
                     shell.clicked_link(browser.identifier(), &target);
                 }
+                return 1;
+            }
+            if let (Some(shell), Some(browser), Some(frame))=(current(),browser.as_deref(),frame.as_deref())
+                && frame.is_main()!=0
+                && shell.intercept_app(browser.identifier(),&target,gesture!=0 && redirect==0
+                    && CefString::from(&request.method()).to_string()=="GET") {
                 return 1;
             }
             if !target.starts_with(ORIGIN) {return 0;}

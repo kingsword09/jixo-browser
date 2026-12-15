@@ -582,6 +582,14 @@ impl Shell {
         if let Some(tab) = self.active()
             && let Some(frame) = tab.view.browser().and_then(|b| b.main_frame())
         {
+            match tab.session.app_target(address) {
+                Some(navigation::AppTarget::Deny) => return,
+                Some(navigation::AppTarget::Browser) => {
+                    self.open_web(address);
+                    return;
+                }
+                _ => {}
+            }
             self.perform(Action::Cancel);
             frame.load_url(Some(&CefString::from(
                 tab.session.library.document(address).as_str(),
@@ -680,6 +688,16 @@ wrap_client! {
 wrap_life_span_handler! {
     struct WindowLifetime;
     impl LifeSpanHandler {
+        fn on_before_popup(&self, browser:Option<&mut Browser>, frame:Option<&mut Frame>,
+            _popup_id:i32, target:Option<&CefString>, _name:Option<&CefString>,
+            _disposition:WindowOpenDisposition, gesture:i32, _features:Option<&PopupFeatures>,
+            _window:Option<&mut WindowInfo>, _client:Option<&mut Option<Client>>, _settings:Option<&mut BrowserSettings>,
+            _extra:Option<&mut Option<DictionaryValue>>, _access:Option<&mut i32>)->i32 {
+            let (Some(shell),Some(browser))=(current(),browser) else {return 0;};
+            let url=target.map(|s|s.to_string()).unwrap_or_default();
+            i32::from(shell.intercept_app(browser.identifier(), &url,
+                gesture!=0 && frame.is_some_and(|f| f.is_main()!=0)))
+        }
         fn on_after_created(&self, _browser: Option<&mut Browser>) {
             BROWSERS.set(BROWSERS.get()+1);
         }

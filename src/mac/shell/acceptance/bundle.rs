@@ -44,6 +44,35 @@ const DETAIL: &str = r#"(async () => {
   return [Math.floor(r.x+r.width/2), Math.floor(r.y+r.height/2)];
 })()"#;
 
+fn outbound(shell: &Shell, case: &str) -> String {
+    format!("{}outbound?case={case}&token=a%2Bb#here", shell.options.url)
+}
+
+fn prepare_link(
+    scripts: &super::super::javascript::Scripts,
+    browser: &Browser,
+    url: &str,
+    popup: bool,
+) {
+    let url = serde_json::to_string(url).unwrap();
+    let code = format!(
+        r#"(async()=>{{
+        const a=document.createElement('a');
+        a.href={url};
+        if ({popup}) a.target='_blank';
+        a.style.cssText='position:fixed;top:8px;left:8px;z-index:100;width:180px;height:42px';
+        a.textContent='Open link';
+        document.querySelector('#outbound')?.remove();
+        a.id='outbound';
+        document.body.append(a);
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const r=a.getBoundingClientRect();
+        return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)];
+    }})()"#
+    );
+    scripts.evaluate(browser, &code, 5000, capture);
+}
+
 fn click_reply(driver: &Driver, browser: &Browser) -> bool {
     let values = driver.replies.take();
     let Some([x, y]) = values
@@ -95,6 +124,11 @@ impl Driver {
         let ready = browser.is_loading() == 0;
         let profile = bundle.profile(&shell.normal.profile);
         let count = shell.tabs.borrow().entries().len();
+        let in_app = ready
+            && tab.title == "bundle-ready"
+            && tab.session.profile == profile
+            && browser.identifier() == self.original.get()
+            && tab.address == bundle.origin();
         let directory = ready && tab.address == DIRECTORY && tab.title == "DWeb 模块";
         let success = || matches!(self.replies.take().pop(),Some((_,Ok(value))) if value=="true");
         let manager = ready && tab.address == MANAGER && tab.title == "安装管理";
@@ -134,12 +168,100 @@ impl Driver {
                     return;
                 };
                 println!("Bundle report {report}");
-                shell.perform(Action::New);
+                let url = outbound(shell, "silent");
+                let script = format!("setTimeout(()=>location.assign({url:?}),0)");
+                if let Some(frame) = browser.main_frame() {
+                    frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 1);
+                }
             }
-            2 if ready && tab.title == "Dweb Browser" && tab.session.profile == profile => {
+            2 if self.polls.get() >= 4 && in_app && count == 2 => {
+                prepare_link(
+                    &tab.scripts,
+                    &browser,
+                    "https://www.other.dweb/unavailable",
+                    false,
+                );
+            }
+            3 | 5 | 8 | 11 | 14 if !self.replies.borrow().is_empty() => {
+                if !click_reply(self, &browser) {
+                    return;
+                }
+            }
+            4 | 7 | 10 | 13 if in_app && count == 2 && self.polls.get() >= 3 => {
+                let target = match stage {
+                    4 => outbound(shell, "direct"),
+                    7 => outbound(shell, "popup"),
+                    10 => {
+                        let mut url = url::Url::parse("dweb://openinbrowser").unwrap();
+                        url.query_pairs_mut()
+                            .append_pair("url", &outbound(shell, "dweb"));
+                        url.to_string()
+                    }
+                    _ => bundle.origin() + "second.html",
+                };
+                prepare_link(&tab.scripts, &browser, &target, matches!(stage, 7 | 13));
+            }
+            6 | 9 | 12 | 17
+                if ready && count == 3 && tab.session.profile == shell.normal.profile =>
+            {
+                let case = match stage {
+                    6 => "direct",
+                    9 => "popup",
+                    12 => "dweb",
+                    _ => "typed",
+                };
+                if tab.address != outbound(shell, case)
+                    || tab.title != format!("ordinary-outbound-{case}")
+                {
+                    progress = false;
+                } else {
+                    println!("CEF application {case} opened in ordinary profile without opener");
+                    shell.perform(Action::Close(browser.identifier()));
+                }
+            }
+            15 if ready
+                && count == 3
+                && tab.title == "bundle-shared"
+                && tab.session.profile == profile
+                && browser.identifier() != self.original.get() =>
+            {
+                println!("CEF same-origin popup retained application storage");
+                shell.perform(Action::Close(browser.identifier()));
+            }
+            16 if in_app && count == 2 => {
+                shell.perform(Action::Edit);
+                shell
+                    .controls
+                    .address
+                    .set_text(Some(&CefString::from(outbound(shell, "typed").as_str())));
+                shell.window.send_key_press(13, 0);
+            }
+            18 if in_app && count == 2 => {
+                println!("CEF application survived automatic navigation and unrelated DWeb link");
+                let mut url = url::Url::parse("dweb://openinbrowser").unwrap();
+                url.query_pairs_mut()
+                    .append_pair("url", &outbound(shell, "dweb-popup"));
+                prepare_link(&tab.scripts, &browser, url.as_str(), true);
+            }
+            19 if !self.replies.borrow().is_empty() => {
+                if !click_reply(self, &browser) {
+                    return;
+                }
+            }
+            20 if ready
+                && count == 3
+                && tab.session.profile == shell.normal.profile
+                && tab.address == outbound(shell, "dweb-popup")
+                && tab.title == "ordinary-outbound-dweb-popup" =>
+            {
+                println!("CEF application DWeb popup opened without opener");
+                shell.perform(Action::Close(browser.identifier()));
+            }
+            21 if in_app && count == 2 => shell.perform(Action::New),
+            22 if ready && tab.title == "Dweb Browser" && tab.session.profile == profile => {
                 shell.navigate(&(bundle.origin() + "second.html"));
             }
-            3 if ready
+            23 if ready
                 && tab.title == "bundle-shared"
                 && browser.identifier() != self.original.get()
                 && tab.session.profile == profile =>
@@ -147,7 +269,7 @@ impl Driver {
                 println!("CEF application cache path and cross-tab web storage confirmed");
                 shell.perform(Action::NewNormal);
             }
-            4 if ready
+            24 if ready
                 && tab.title == "Dweb Browser"
                 && tab.session.profile == shell.normal.profile =>
             {
@@ -155,7 +277,7 @@ impl Driver {
                 // only a local denial handler for this application host.
                 shell.navigate(&(bundle.origin() + "second.html"));
             }
-            5 if ready
+            25 if ready
                 && tab.address == bundle.origin() + "second.html"
                 && tab.title == "DWeb 404"
                 && tab.session.profile == shell.normal.profile =>
@@ -165,7 +287,7 @@ impl Driver {
                     5000,
                     capture);
             }
-            6 if !self.replies.borrow().is_empty() => {
+            26 if !self.replies.borrow().is_empty() => {
                 let values = self.replies.take();
                 let isolated = values
                     .first()
@@ -188,15 +310,15 @@ impl Driver {
                 println!("CEF application assets unavailable in the ordinary browser");
                 shell.perform(Action::Modules);
             }
-            7 if directory && tab.session.profile == shell.normal.profile => {
+            27 if directory && tab.session.profile == shell.normal.profile => {
                 tab.scripts.evaluate(&browser, LOOKUP, 5000, capture);
             }
-            8 if !self.replies.borrow().is_empty() => {
+            28 if !self.replies.borrow().is_empty() => {
                 if !click_reply(self, &browser) {
                     return;
                 }
             }
-            9 if ready
+            29 if ready
                 && tab.title == "bundle-ready"
                 && browser.identifier() == self.original.get()
                 && count == 4 =>
@@ -204,7 +326,7 @@ impl Driver {
                 tab.scripts
                     .evaluate(&browser, "window.instanceMarker===42", 5000, capture);
             }
-            10 if !self.replies.borrow().is_empty() => {
+            30 if !self.replies.borrow().is_empty() => {
                 if !success() {
                     eprintln!("Running application document was replaced");
                     Action::Quit.later();
@@ -213,13 +335,13 @@ impl Driver {
                 println!("CEF application directory click restored the live document");
                 shell.perform(Action::Close(browser.identifier()));
             }
-            11 if tab.title == "bundle-shared" && tab.session.profile == profile && count == 3 => {
+            31 if tab.title == "bundle-shared" && tab.session.profile == profile && count == 3 => {
                 shell.perform(Action::Close(browser.identifier()));
             }
-            12 if directory && count == 2 && shell.closing.borrow().is_empty() => {
+            32 if directory && count == 2 && shell.closing.borrow().is_empty() => {
                 enter_link(shell);
             }
-            13 if ready
+            33 if ready
                 && tab.title == "bundle-ready"
                 && tab.session.profile == profile
                 && count == 3
@@ -227,7 +349,7 @@ impl Driver {
             {
                 tab.scripts.evaluate(&browser,"window.instanceMarker===undefined && !window.bundleReport.empty && window.bundleReport.serviceWorker==='worker-intercepted'",5000,capture);
             }
-            14 if !self.replies.borrow().is_empty() => {
+            34 if !self.replies.borrow().is_empty() => {
                 if !success() {
                     eprintln!("Invalid reopened application document or storage");
                     Action::Quit.later();
@@ -237,13 +359,13 @@ impl Driver {
                 println!("CEF application reopened with retained storage");
                 shell.perform(Action::NewPrivate);
             }
-            15 if ready && tab.session.profile.is_private() && tab.title == "Dweb Browser" => {
+            35 if ready && tab.session.profile.is_private() && tab.title == "Dweb Browser" => {
                 shell.perform(Action::Modules);
             }
-            16 if directory && tab.session.profile.is_private() => {
+            36 if directory && tab.session.profile.is_private() => {
                 tab.scripts.evaluate(&browser, LOOKUP, 5000, capture);
             }
-            17 if !self.replies.borrow().is_empty() => {
+            37 if !self.replies.borrow().is_empty() => {
                 if !success() {
                     eprintln!("Private directory exposed a local application");
                     Action::Quit.later();
@@ -251,7 +373,7 @@ impl Driver {
                 }
                 enter_link(shell);
             }
-            18 if self.polls.get() > 6
+            38 if self.polls.get() > 6
                 && directory
                 && tab.session.profile.is_private()
                 && count == 4 =>
@@ -259,11 +381,11 @@ impl Driver {
                 println!("CEF private profile cannot discover or reopen the application");
                 shell.perform(Action::Manager);
             }
-            19 if manager && tab.session.profile.is_private() => {
+            39 if manager && tab.session.profile.is_private() => {
                 tab.scripts
                     .evaluate(&browser, MANAGER_LOOKUP, 5000, capture);
             }
-            20 if !self.replies.borrow().is_empty() => {
+            40 if !self.replies.borrow().is_empty() => {
                 let id = shell
                     .tabs
                     .borrow()
@@ -280,14 +402,14 @@ impl Driver {
                 };
                 shell.perform(Action::Select(id));
             }
-            21 if directory && tab.session.profile == shell.normal.profile => {
+            41 if directory && tab.session.profile == shell.normal.profile => {
                 shell.perform(Action::Manager);
             }
-            22 if manager && tab.session.profile == shell.normal.profile => {
+            42 if manager && tab.session.profile == shell.normal.profile => {
                 tab.scripts
                     .evaluate(&browser, MANAGER_LOOKUP, 5000, capture);
             }
-            23 if !self.replies.borrow().is_empty() => {
+            43 if !self.replies.borrow().is_empty() => {
                 if bundle.installation().is_none() {
                     if success() {
                         println!("CEF manager excluded preview and private apps");
@@ -302,7 +424,7 @@ impl Driver {
                     return;
                 }
             }
-            24 if ready
+            44 if ready
                 && tab.title == "应用详情"
                 && tab.address == format!("{MANAGER}detail?app_id=local.demo.dweb") =>
             {
@@ -315,12 +437,12 @@ impl Driver {
                     .replace("__HASH__", hash);
                 tab.scripts.evaluate(&browser, &probe, 5000, capture);
             }
-            25 if !self.replies.borrow().is_empty() => {
+            45 if !self.replies.borrow().is_empty() => {
                 if !click_reply(self, &browser) {
                     return;
                 }
             }
-            26 if ready
+            46 if ready
                 && tab.title == "bundle-ready"
                 && tab.session.profile == profile
                 && browser.identifier() == self.original.get()

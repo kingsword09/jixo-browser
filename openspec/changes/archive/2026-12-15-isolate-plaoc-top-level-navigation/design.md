@@ -1,0 +1,9 @@
+## Design
+
+Follow the [KMP controller](https://github.com/BioforestChain/dweb_browser/blob/c3ea988e886b1944ade56017cb9bfc6a48862033/next/kmp/browser/src/commonMain/kotlin/org/dweb_browser/browser/mwebview/MultiWebViewController.kt#L107-L146) for main-frame links and new windows. The Rust host currently mounts exactly one verified application origin per module. Use this exact HTTPS origin instead of accepting an arbitrary suffix. Keep the existing profile-scoped local library, DNS and JMM pages available. Emit a fresh browser navigation only for a user action in a selected main frame or an explicit chrome action. Subframe loads stay under CEF's normal origin policy.
+
+Defer browser creation until the callback returns, rechecking the initiating tab and document. A normal browser tab has its own request context and no opener. Retain ordinary browser, named and private-session link behavior. Do not treat app-initiated redirects or scripted navigation as permission to launch external tabs.
+
+## Verification
+
+On Intel macOS 13.7.8 the signed release passed 34 Rust tests, all-target checks, formatting, lint, 12 browser flows, two in-package engine probes and two HTTP compatibility rounds including local TURN. For each bundle run a local server recorded exactly five requests in order from a direct anchor, a blank target, an openinbrowser link, address entry and a blank-target openinbrowser link. Each destination saw the normal browser marker, a null opener, the original query value and fragment. The same-origin popup read the module cookie and storage. The original app document marker survived both an automatic navigation and a user click on an unrelated .dweb target. System-target launch remains separately tested by handler lookup only. The five-link exercise covers GET links, not forwarding arbitrary forms or replaying POST bodies. No other platforms were exercised.

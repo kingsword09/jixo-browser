@@ -94,6 +94,8 @@ The second test command requires the upstream `plaoc` executable in PATH. The ap
 
 Choose the app in **DWeb 模块** or type `dweb://open?app_id=local.demo.dweb` with its actual ID. This restores the running app page when available. After you close all its tabs, opening the app again starts a new document in the same storage profile. Run either bundle test above to verify this behavior and private-session isolation.
 
+When using a verified app, ordinary web links, new-window targets, DWeb browser links and address entry open external pages in the launch browser profile. The app keeps its document and its own web storage. A popup to another page on the same app origin keeps the app profile. Automatic cross-site navigation and unknown DWeb hosts are blocked. The system-browser target is handled separately.
+
 A verified frontend may embed its own pages in frames when all ancestors share its origin. The installation manager and browser pages still disallow framing. Verified web assets support GET, HEAD and single byte ranges, including suffix requests. An unsatisfiable range returns 416. Multiple ranges and requests with If-Range get the full asset. The bundle tests compare raw bytes and headers for concurrent Fetch operations, read a range in a Service Worker and seek a VP8 WebM video. Assets still expand into memory when the module opens.
 
 Add `--engine-out dist/preview.json` to the bundle test to run HTML5, offline HTML5test and WebGPU workloads inside the app. For the installed path use `./scripts/test-bundle-macos.py --installed --plaoc --engine-out dist/installed.json`. The [application-origin results](docs/macos-engine-acceptance.md#在应用-https-地址上复测) list cases requiring a dynamic server separately.

@@ -3,6 +3,51 @@ use url::{Host, Url};
 
 pub const HOME: &str = "about:newtab";
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AppTarget {
+    Internal,
+    Browser,
+    Deny,
+}
+
+/// An installed or previewed module currently owns exactly one HTTPS host.
+/// Ordinary pages never inherit its request context during top-level navigation.
+pub fn app_target(host: &str, raw: &str) -> AppTarget {
+    use crate::{
+        library::DOMAIN,
+        modules::{DNS, JMM},
+    };
+    if raw.chars().any(char::is_control) {
+        return AppTarget::Deny;
+    }
+    if Page::parse(raw).is_some() || raw == "about:blank" {
+        return AppTarget::Internal;
+    }
+    let Ok(url) = Url::parse(raw) else {
+        return AppTarget::Deny;
+    };
+    let Some(name) = url.host_str() else {
+        return AppTarget::Deny;
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return AppTarget::Deny;
+    }
+    if url.scheme() == "https"
+        && url.port().is_none()
+        && (name == host || matches!(name, DOMAIN | DNS | JMM))
+    {
+        return AppTarget::Internal;
+    }
+    let name = name.trim_end_matches('.');
+    if name == "dweb" || name.ends_with(".dweb") || name == DOMAIN {
+        return AppTarget::Deny;
+    }
+    AppTarget::Browser
+}
+
 pub fn resolve(input: &str) -> Option<String> {
     resolve_with(input, PROVIDERS[0])
 }
@@ -106,6 +151,48 @@ impl<T> TabSet<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_navigation_respects_https_origins_and_internal_hosts() {
+        let classify = |raw| app_target("www.demo.dweb", raw);
+        for url in [
+            "https://www.demo.dweb/a",
+            "https://WWW.DEMO.DWEB:443/page?q=1",
+            "https://dns.std.dweb/",
+            "https://jmm.browser.dweb/detail",
+            HOME,
+            "https://browser.fde2e.invalid/",
+            "about:blank",
+        ] {
+            assert_eq!(classify(url), AppTarget::Internal, "{url}");
+        }
+        for url in [
+            "https://other.dweb/",
+            "https://www.demo.dweb:8443/",
+            "https://www.notdemo.dweb/",
+            "https://www.demo.dweb./",
+            "http://www.demo.dweb/",
+            "http://example.dweb./",
+            "https://user@www.demo.dweb/",
+            "http://u:p@localhost/",
+            "file:///tmp/file",
+            "data:text/html,hi",
+            "javascript:alert(1)",
+            "dweb://open",
+            "https://example.org/\n",
+        ] {
+            assert_eq!(classify(url), AppTarget::Deny, "{url}");
+        }
+        for url in [
+            "https://www.demo.dweb.example.org/",
+            "http://127.0.0.1:1088/path?q=x",
+            "https://[::1]/",
+            "https://example.org/a?b=1#test",
+        ] {
+            assert_eq!(classify(url), AppTarget::Browser, "{url}");
+        }
+    }
+
     #[test]
     fn inserts_next_to_selection_and_keeps_identity() {
         let mut tabs = TabSet::default();

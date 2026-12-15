@@ -13,10 +13,17 @@ pub(super) struct Session {
     pub profile: ProfileName,
     pub context: RequestContext,
     pub library: Arc<Library>,
+    app_host: Option<String>,
     registry: Arc<Mutex<Registry>>,
 }
 
 impl Session {
+    pub(super) fn app_target(&self, url: &str) -> Option<fde2e_browser::navigation::AppTarget> {
+        self.app_host
+            .as_deref()
+            .map(|host| fde2e_browser::navigation::app_target(host, url))
+    }
+
     pub(super) fn registry(&self) -> MutexGuard<'_, Registry> {
         self.registry.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -43,12 +50,14 @@ impl Session {
         if profile == options.profile && (!options.smoke || options.manager_test.is_some()) {
             registry.enable_management();
         }
+        let mut app_host = None;
         for entry in catalog.values() {
             let owns_assets = profile == entry.profile(&options.profile);
             if profile == options.profile || owns_assets {
                 registry.add(entry);
             }
             let bundle = if owns_assets {
+                app_host = Some(entry.host());
                 Some(Arc::clone(assets.as_ref()?))
             } else {
                 None
@@ -67,6 +76,7 @@ impl Session {
             profile,
             context,
             library,
+            app_host,
             registry,
         }))
     }
