@@ -2,6 +2,8 @@
 
 2026 年 12 月 15 日在 iMac18,3 上实测。处理器为四核 Intel Core i5-7500 3.40 GHz，内存 16 GiB，系统 macOS 13.7.8 x86_64。使用官方 CEF 156.0.35.0 和本仓库 `9297416` Release 构建（独立窗口改造前），签名经过 `codesign --verify --strict --deep` 验证。[九轮原始记录](evidence/macos-x64-cef-performance.json) 包含应用主程序、框架、测量脚本和测试页的 SHA-256。已核对主程序与框架和同期兼容性报告一致。
 
+新版桌面、独立应用窗口与完整安装包的测量见[多应用窗口资源报告](macos-desktop-performance.md)。
+
 ## 需要多少磁盘空间
 
 | 项目 | 字节 | MiB |

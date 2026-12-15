@@ -61,6 +61,20 @@ class ProcessTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 summarize(batch)
 
+    def test_desktop_requires_exact_states_and_shutdown(self):
+        desk = runpy.run_path(str(Path(__file__).with_name("measure-windows-macos.py")))
+        markers = desk["STATES"]
+        validate = desk["validate"]
+        evidence = "\n".join(["Five distinct live native windows confirmed", "Native minimize confirmed",
+                              "Live document and unsaved draft retained", "Taskbar restored the app",
+                              "Desk reopened and reused the existing browser tab", "CEF shutdown completed"])
+        validate(markers, evidence, 0)
+        for states, output, code in [(markers[:-1], evidence, 0), (markers[::-1], evidence, 0),
+                                     (markers, evidence, 1), (markers, evidence.splitlines()[0], 0),
+                                     (markers[:-1] + (("closed", 2),), evidence, 0)]:
+            with self.subTest(states=states, output=output, code=code), self.assertRaises(RuntimeError):
+                validate(states, output, code)
+
     def test_distribution_excludes_symlinks(self):
         with tempfile.TemporaryDirectory() as folder:
             app = Path(folder)

@@ -44,6 +44,11 @@ def install(app, root, name, title, content, background):
                    timeout=15, check=True)
 
 
+def fixtures(app, root):
+    install(app, root, "alpha", "拾光笔记", '<textarea placeholder="记点什么…"></textarea>', "#f8f5eb")
+    install(app, root, "beta", "晴雨", "<strong>26°</strong><p>晴朗，微风</p>", "#d5ebff")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
@@ -52,8 +57,7 @@ def main():
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Start)
     ) as server:
         root = Path(temp).resolve()
-        install(app, root, "alpha", "拾光笔记", '<textarea placeholder="记点什么…"></textarea>', "#f8f5eb")
-        install(app, root, "beta", "晴雨", "<strong>26°</strong><p>晴朗，微风</p>", "#d5ebff")
+        fixtures(app, root)
         command = [str(app), f"--data-dir={root / 'profile'}", f"--windows-test={root / 'catalogue'}",
                    f"--url=http://127.0.0.1:{server.server_port}/"]
         threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -276,7 +276,23 @@ impl Driver {
             }
             _ => advanced = false,
         }
+        let mut delay = 100;
         if advanced {
+            if shell.options.benchmark_windows
+                && let Some(label) = match stage {
+                    1 => Some("desk"),
+                    4 => Some("browser"),
+                    11 => Some("all"),
+                    14 => Some("minimized"),
+                    24 => Some("closed"),
+                    _ => None,
+                }
+            {
+                // Hold only the next automation action. CEF and the macOS
+                // run loop continue to process input and paint normally.
+                println!("WINDOW_SAMPLE {label} {count}");
+                delay = 5000;
+            }
             println!("Window stage {stage} completed");
             self.advance();
         } else {
@@ -299,6 +315,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 100);
+        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), delay);
     }
 }
