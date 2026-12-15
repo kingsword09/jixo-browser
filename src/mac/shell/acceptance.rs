@@ -1,0 +1,148 @@
+//! Runs only with the isolated loopback navigation fixture. No debugging port,
+//! web-exposed host commands or global macOS input permissions are required.
+use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
+use cef::*;
+use std::cell::Cell;
+
+#[derive(Default)]
+pub(super) struct Driver {
+    stage: Cell<u8>,
+    original: Cell<i32>,
+    polls: Cell<u16>,
+}
+
+impl Driver {
+    pub(super) fn on_title(&self, title: &str) {
+        if self.stage.get() == 0 && title == "nav-first" {
+            self.stage.set(1);
+            Action::Test.later();
+        }
+    }
+
+    fn advance(&self) {
+        self.stage.set(self.stage.get() + 1);
+        self.polls.set(0);
+    }
+
+    pub(super) fn step(&self, shell: &Shell) {
+        if !shell.options.navigation_test {
+            return;
+        }
+        let Some(tab) = shell.active() else { return };
+        let Some(browser) = tab.view.browser() else {
+            return;
+        };
+        let count = shell.tabs.borrow().entries().len();
+        let id = browser.identifier();
+        let stage = self.stage.get();
+        let title = tab.title.as_str();
+        if self.polls.get() == 0 {
+            println!("Navigation stage {stage}, {count} tabs, selected {id}, title {title}");
+        }
+        match stage {
+            1 if title == "nav-first" && count == 1 && tab.view.is_drawn() != 0 => {
+                let area = shell.content.bounds();
+                let bar = shell.controls.strip_bounds();
+                println!("Page bounds {area:?}, tab strip {bar:?}");
+                if bar.height != 60 || bar.y < area.y + area.height || area.height < 200 {
+                    eprintln!("Incorrect CEF page or tab strip layout");
+                    Action::Quit.later();
+                    return;
+                }
+                self.original.set(id);
+                shell.perform(Action::Select(id));
+                self.advance();
+            }
+            2 if shell.controls.address.has_focus() != 0 => {
+                let address = CefString::from(&shell.controls.address.text()).to_string();
+                if address != shell.options.url {
+                    eprintln!("Address editor does not show the current URL");
+                    Action::Quit.later();
+                    return;
+                }
+                let url = address.trim_end_matches("/first").to_owned() + "/second";
+                shell
+                    .controls
+                    .address
+                    .set_text(Some(&CefString::from(url.as_str())));
+                shell.window.send_key_press(13, 0);
+                self.advance();
+            }
+            3 if title == "nav-second" && browser.can_go_back() != 0 => {
+                shell.perform(Action::Back);
+                self.advance();
+            }
+            4 if title == "nav-first" && browser.can_go_forward() != 0 => {
+                shell.perform(Action::Forward);
+                self.advance();
+            }
+            5 if title == "nav-second" && browser.is_loading() == 0 => {
+                shell.perform(Action::Reload);
+                self.advance();
+            }
+            6 if title == "nav-reloaded" => {
+                shell.perform(Action::New);
+                self.advance();
+            }
+            7 if count == 2
+                && id != self.original.get()
+                && tab.address == HOME
+                && title == "Dweb Browser" =>
+            {
+                shell.perform(Action::Select(self.original.get()));
+                self.advance();
+            }
+            8 if id == self.original.get()
+                && title == "nav-retained"
+                && browser.can_go_back() != 0 =>
+            {
+                // The entire loopback page is a target=_blank anchor.
+                if let Some(host) = browser.host() {
+                    let mouse = MouseEvent {
+                        x: 32,
+                        y: 32,
+                        modifiers: 0,
+                    };
+                    host.send_mouse_click_event(Some(&mouse), MouseButtonType::LEFT, 0, 1);
+                    host.send_mouse_click_event(Some(&mouse), MouseButtonType::LEFT, 1, 1);
+                }
+                self.advance();
+            }
+            9 if title == "nav-popup" && count == 3 => {
+                shell.perform(Action::Close(id));
+                self.advance();
+            }
+            10 if count == 2 && tab.address == HOME => {
+                shell.perform(Action::Close(id));
+                self.advance();
+            }
+            11 if count == 1 && id == self.original.get() && title == "nav-retained" => {
+                shell.perform(Action::Close(id));
+                self.advance();
+            }
+            12 if count == 1
+                && id != self.original.get()
+                && tab.address == HOME
+                && title == "Dweb Browser" =>
+            {
+                SMOKE_PASSED.set(true);
+                println!("CEF navigation and tab lifetime confirmed");
+                Action::Quit.later();
+                return;
+            }
+            _ => {
+                self.polls.set(self.polls.get() + 1);
+                if self.polls.get() > 120 {
+                    eprintln!(
+                        "Navigation stage {stage} timed out ({count} tabs, id {id}, title {title}, home {}, editor focus {})",
+                        tab.address == HOME,
+                        shell.controls.address.has_focus()
+                    );
+                    Action::Quit.later();
+                    return;
+                }
+            }
+        }
+        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+    }
+}

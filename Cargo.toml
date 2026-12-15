@@ -21,3 +21,7 @@ libloading = "0.9"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSEvent"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSObject"] }
+
+[dependencies]
+percent-encoding = "2.3"
+url = "2.5"

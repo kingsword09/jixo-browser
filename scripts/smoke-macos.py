@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify a sandboxed CEF renderer, its page frames and orderly host exit."""
 
+import argparse
 import ctypes
 import http.server
 import pathlib
@@ -13,7 +14,25 @@ import time
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/":
+        if self.path in ("/first", "/second", "/popup"):
+            self.server.visits.append(self.path)
+            if self.path == "/second":
+                page = b"""<!doctype html><meta charset=utf-8>
+<a style="position:fixed;inset:0" href="/popup" target="_blank">Open tab</a>
+<script>
+const reloaded = performance.getEntriesByType('navigation')[0].type === 'reload';
+let hidden = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hidden = true;
+  else if (hidden && reloaded) document.title = 'nav-retained';
+});
+requestAnimationFrame(() => document.title = reloaded ? 'nav-reloaded' : 'nav-second');
+</script>"""
+            else:
+                title = "nav-first" if self.path == "/first" else "nav-popup"
+                page = f"<!doctype html><title>{title}</title><h1>{title}</h1>".encode()
+            self.respond(200, "text/html", page)
+        elif self.path == "/":
             self.server.page_requested.set()
             page = b"""<!doctype html><meta charset=utf-8><title>Fde2e acceptance</title>
 <h1>Fde2e browser acceptance</h1>
@@ -70,11 +89,16 @@ def observe_renderer(browser_pid):
 
 
 def main():
-    app = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist/Fde2e Browser.app").resolve()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Fde2e Browser.app"))
+    parser.add_argument("--navigation", action="store_true")
+    args = parser.parse_args()
+    app = args.app.resolve()
     executable = app / "Contents/MacOS/Fde2e Browser"
     with tempfile.TemporaryDirectory(prefix="fde2e-smoke-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     ) as server:
+        server.visits = []
         server.page_requested = threading.Event()
         server.renderer_ready = threading.Event()
         server.renderer_observed = threading.Event()
@@ -85,24 +109,29 @@ def main():
                 browser = subprocess.Popen(
                     [
                         str(executable),
-                        f"--url=http://127.0.0.1:{server.server_port}/",
+                        f"--url=http://127.0.0.1:{server.server_port}/" + ("first" if args.navigation else ""),
                         f"--data-dir={temp}/profile",
-                        "--smoke-test",
+                        "--navigation-test" if args.navigation else "--smoke-test",
                     ],
                     stdout=output,
                     stderr=subprocess.STDOUT,
                 )
                 try:
-                    deadline = time.monotonic() + 65
-                    while browser.poll() is None and time.monotonic() < deadline:
-                        if server.renderer_ready.wait(0.1):
-                            if observe_renderer(browser.pid):
-                                server.renderer_observed.set()
-                                break
-                    assert server.page_requested.is_set(), "The page was not requested."
-                    assert server.renderer_ready.is_set(), "The page did not report two animation frames."
-                    assert server.renderer_observed.is_set(), "Sandboxed renderer was not observed."
-                    assert browser.wait(timeout=10) == 0, "The browser had a nonzero exit code."
+                    if args.navigation:
+                        assert browser.wait(timeout=45) == 0, "Navigation acceptance failed."
+                        assert server.visits[0] == "/first" and server.visits[-1] == "/popup", server.visits
+                        assert server.visits.count("/second") >= 2, server.visits
+                    else:
+                        deadline = time.monotonic() + 65
+                        while browser.poll() is None and time.monotonic() < deadline:
+                            if server.renderer_ready.wait(0.1):
+                                if observe_renderer(browser.pid):
+                                    server.renderer_observed.set()
+                                    break
+                        assert server.page_requested.is_set(), "The page was not requested."
+                        assert server.renderer_ready.is_set(), "The page did not report two animation frames."
+                        assert server.renderer_observed.is_set(), "Sandboxed renderer was not observed."
+                        assert browser.wait(timeout=10) == 0, "The browser had a nonzero exit code."
                 finally:
                     if browser.poll() is None:
                         browser.terminate()
@@ -112,7 +141,11 @@ def main():
                             browser.kill()
                             browser.wait()
             trace = log.read_text()
-            assert "CEF renderer confirmed JavaScript and animation frames" in trace, trace
+            if args.navigation:
+                assert "CEF navigation and tab lifetime confirmed" in trace, trace
+                print(trace.strip())
+            else:
+                assert "CEF renderer confirmed JavaScript and animation frames" in trace, trace
             assert "CEF shutdown completed" in trace, trace
         except Exception:
             print(log.read_text(), file=sys.stderr)
@@ -122,7 +155,10 @@ def main():
             raise
         finally:
             server.shutdown()
-    print("macOS x64 acceptance passed: renderer, JavaScript, animation and clean shutdown.")
+    if args.navigation:
+        print("macOS x64 acceptance passed: navigation, live tabs, popup, close and home.")
+    else:
+        print("macOS x64 acceptance passed: renderer, JavaScript, animation and clean shutdown.")
 
 
 if __name__ == "__main__":

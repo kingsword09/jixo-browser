@@ -1,3 +1,5 @@
+pub mod navigation;
+
 use std::path::PathBuf;
 
 pub const MAC_CEF_API_HASH: &[u8] = b"e01e9208f887490aa249d57f56761ab9c0c3f7ac";
@@ -7,18 +9,19 @@ pub struct LaunchOptions {
     pub url: String,
     pub data_dir: PathBuf,
     pub smoke: bool,
+    pub navigation_test: bool,
 }
 
 impl LaunchOptions {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut url = String::from(
-            "data:text/html;charset=utf-8,%3Ctitle%3EFde2e%20Browser%3C/title%3E%3Ch1%3EFde2e%20Browser%3C/h1%3E",
-        );
+        let mut url = navigation::HOME.to_owned();
+        let mut navigation_test = false;
         let mut data_dir = None;
         let mut smoke = false;
         for arg in args {
             if let Some(value) = arg.strip_prefix("--url=") {
-                if !value.starts_with("http://") && !value.starts_with("https://") {
+                if !matches!(url::Url::parse(value), Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host())
+                {
                     return Err("The initial URL must use HTTP or HTTPS.".into());
                 }
                 url = value.into();
@@ -28,6 +31,9 @@ impl LaunchOptions {
                     return Err("The data directory must be an absolute path.".into());
                 }
                 data_dir = Some(path);
+            } else if arg == "--navigation-test" {
+                navigation_test = true;
+                smoke = true;
             } else if arg == "--smoke-test" {
                 smoke = true;
             } else {
@@ -53,6 +59,7 @@ impl LaunchOptions {
             url,
             data_dir,
             smoke,
+            navigation_test,
         })
     }
 }

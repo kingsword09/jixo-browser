@@ -17,3 +17,13 @@ Packaging retrieves the official CEF 156.0.35 Intel Client archive, checks its S
 See the [OpenSpec requirements](openspec/specs) and [macOS parity checklist](openspec/macos-parity.md) for the accepted behavior and outstanding work.
 
 The acceptance script uses a fresh profile and Chromium's test keychain to avoid prompting for real credentials on each ad hoc build. Normal launches keep the macOS Keychain enabled. When the locally signed binary changes, macOS may ask for access again.
+
+## Browser navigation
+
+Click the selected bottom tab or press ⌘L to edit the address. Use ⌘T to add a tab, ⌘W to close one, ⌘1 through ⌘9 to switch, ⌘[ and ⌘] to navigate, ⌘R to reload and ⌘Q to quit. The tab count opens the list of tabs. The local home page uses the upstream MIT-licensed launcher artwork from `assets/browser-drawable/ic_launcher_foreground.xml`.
+
+Run the navigation flow with a fresh loopback server and disposable profile.
+
+```sh
+./scripts/smoke-macos.py --navigation
+```
