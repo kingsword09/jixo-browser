@@ -2,7 +2,7 @@
 //! web-exposed host commands or global macOS input permissions are required.
 use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
 use cef::*;
-use fde2e_browser::library::Page;
+use fde2e_browser::library::{Page, downloads::Status};
 use std::cell::Cell;
 
 #[derive(Default)]
@@ -61,6 +61,31 @@ fn click_local_link(
     false
 }
 
+fn cancel_fixture_dialog() -> bool {
+    use objc2_app_kit::{NSApplication, NSSavePanel};
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let windows = NSApplication::sharedApplication(mtm).windows();
+    for i in 0..windows.count() {
+        let window = windows.objectAtIndex(i);
+        if let Some(panel) = window.downcast_ref::<NSSavePanel>()
+            && panel.isVisible()
+            && panel
+                .nameFieldStringValue()
+                .to_string()
+                .starts_with("fde2e-dialog-fixture")
+        {
+            // The disposable test process owns this panel. AppKit accepts nil as sender.
+            unsafe {
+                panel.cancel(None);
+            }
+            return true;
+        }
+    }
+    false
+}
+
 impl Driver {
     pub(super) fn on_title(&self, title: &str) {
         if self.stage.get() == 0 && title == "nav-first" {
@@ -86,6 +111,14 @@ impl Driver {
         let id = browser.identifier();
         let stage = self.stage.get();
         let title = tab.title.as_str();
+        let transfer = || {
+            shell
+                .library
+                .latest_download()
+                .ok()
+                .flatten()
+                .map(|(_, state)| state)
+        };
         if self.polls.get() == 0 {
             println!("Navigation stage {stage}, {count} tabs, selected {id}, title {title}");
         }
@@ -201,6 +234,95 @@ impl Driver {
                 self.advance()
             }
             17 if shell.library.provider_index().ok() == Some(1) && browser.is_loading() == 0 => {
+                shell.navigate(&shell.options.url);
+                self.advance();
+            }
+            18 if title == "nav-first"
+                && tab.address == shell.options.url
+                && browser.is_loading() == 0 =>
+            {
+                click(&browser, 32, 32);
+                self.advance();
+            }
+            19 if transfer() == Some(Status::Running) => {
+                shell.perform(Action::Home);
+                self.advance();
+            }
+            20 if tab.address == HOME
+                && click_local_link(
+                    shell,
+                    &browser,
+                    Page::Home,
+                    title,
+                    ".shortcuts a:last-child",
+                ) =>
+            {
+                self.advance()
+            }
+            21 if tab.address == Page::Downloads.address()
+                && transfer() == Some(Status::Running)
+                && click_local_link(
+                    shell,
+                    &browser,
+                    Page::Downloads,
+                    title,
+                    r#"a[href*="/pause/"]"#,
+                ) =>
+            {
+                self.advance()
+            }
+            22 if transfer() == Some(Status::Paused) && title == Page::Downloads.name() => {
+                println!("CEF download paused");
+                self.advance();
+            }
+            23 if transfer() == Some(Status::Paused)
+                && click_local_link(
+                    shell,
+                    &browser,
+                    Page::Downloads,
+                    title,
+                    r#"a[href*="/resume/"]"#,
+                ) =>
+            {
+                self.advance()
+            }
+            24 if transfer() == Some(Status::Running) => {
+                println!("CEF download resumed");
+                self.advance();
+            }
+            25 if transfer() == Some(Status::Complete) => {
+                let url =
+                    shell.options.url.trim_end_matches("/first").to_owned() + "/cancel-attachment";
+                if let Some(host) = browser.host() {
+                    host.start_download(Some(&CefString::from(url.as_str())));
+                }
+                self.advance();
+            }
+            26 if transfer() == Some(Status::Running)
+                && click_local_link(
+                    shell,
+                    &browser,
+                    Page::Downloads,
+                    title,
+                    r#"a[href*="/cancel/"]"#,
+                ) =>
+            {
+                self.advance()
+            }
+            27 if transfer() == Some(Status::Canceled) => {
+                println!("CEF attachment completion and cancellation confirmed");
+                let url =
+                    shell.options.url.trim_end_matches("/first").to_owned() + "/dialog-attachment";
+                if let Some(host) = browser.host() {
+                    host.start_download(Some(&CefString::from(url.as_str())));
+                }
+                self.advance();
+            }
+            28 if cancel_fixture_dialog() => {
+                println!("Native macOS save panel confirmed");
+                self.advance();
+            }
+            29 if transfer() == Some(Status::Canceled) => {
                 SMOKE_PASSED.set(true);
                 println!("CEF navigation and tab lifetime confirmed");
                 Action::Quit.later();
@@ -214,6 +336,7 @@ impl Driver {
                         tab.address == HOME,
                         shell.controls.address.has_focus()
                     );
+                    eprintln!("Last transfer status {:?}", transfer());
                     Action::Quit.later();
                     return;
                 }

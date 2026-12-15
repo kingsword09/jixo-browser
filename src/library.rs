@@ -1,5 +1,7 @@
 //! Profile-local browser data and the addresses understood by our CEF handler.
+pub mod downloads;
 mod pages;
+use downloads::Control;
 
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::{path::Path, sync::Mutex};
@@ -15,6 +17,7 @@ pub enum Page {
     Bookmarks,
     History,
     Engines,
+    Downloads,
 }
 
 impl Page {
@@ -24,6 +27,7 @@ impl Page {
             Self::Bookmarks => "about:bookmarks",
             Self::History => "about:history",
             Self::Engines => "about:engines",
+            Self::Downloads => "about:downloads",
         }
     }
     pub fn name(self) -> &'static str {
@@ -32,13 +36,20 @@ impl Page {
             Self::Bookmarks => "书签",
             Self::History => "历史记录",
             Self::Engines => "搜索引擎",
+            Self::Downloads => "下载",
         }
     }
     pub fn parse(address: &str) -> Option<Self> {
         let trimmed = address.trim_end_matches('/');
-        [Self::Home, Self::Bookmarks, Self::History, Self::Engines]
-            .into_iter()
-            .find(|page| page.address() == trimmed)
+        [
+            Self::Home,
+            Self::Bookmarks,
+            Self::History,
+            Self::Engines,
+            Self::Downloads,
+        ]
+        .into_iter()
+        .find(|page| page.address() == trimmed)
     }
 }
 
@@ -46,6 +57,8 @@ impl Page {
 pub enum Change {
     RemoveBookmark(i64),
     RemoveVisit(i64),
+    RemoveDownload(i64),
+    Transfer(i64, Control),
     SetProvider(usize),
 }
 
@@ -140,6 +153,7 @@ impl Library {
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         ",
         )?;
+        downloads::initialize(&db)?;
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(|_| rusqlite::Error::InvalidQuery)?;
         let root = format!("{ORIGIN}{:032x}/", u128::from_le_bytes(nonce));
@@ -177,6 +191,14 @@ impl Library {
         match (page, kind) {
             (Page::Bookmarks, "unbookmark") => Some(Change::RemoveBookmark(id.parse().ok()?)),
             (Page::History, "forget") => Some(Change::RemoveVisit(id.parse().ok()?)),
+            (Page::Downloads, "discard") => Some(Change::RemoveDownload(id.parse().ok()?)),
+            (Page::Downloads, "pause") => Some(Change::Transfer(id.parse().ok()?, Control::Pause)),
+            (Page::Downloads, "resume") => {
+                Some(Change::Transfer(id.parse().ok()?, Control::Resume))
+            }
+            (Page::Downloads, "cancel") => {
+                Some(Change::Transfer(id.parse().ok()?, Control::Cancel))
+            }
             (Page::Engines, "provider") => {
                 let i = id.parse::<usize>().ok()?;
                 (i < PROVIDERS.len()).then_some(Change::SetProvider(i))
@@ -190,6 +212,8 @@ impl Library {
         match change {
             Change::RemoveBookmark(id) => db.execute("DELETE FROM bookmarks WHERE id=?", [id])?,
             Change::RemoveVisit(id) => db.execute("DELETE FROM visits WHERE id=?", [id])?,
+            Change::RemoveDownload(id)=>db.execute("DELETE FROM downloads WHERE id=? AND status IN ('complete','interrupted','canceled')",[id])?,
+            Change::Transfer(_,_)=>return Err(rusqlite::Error::InvalidQuery),
             Change::SetProvider(i) => {
                 let provider = PROVIDERS.get(i).ok_or(rusqlite::Error::InvalidQuery)?;
                 db.execute(
@@ -282,7 +306,7 @@ impl Library {
 mod tests {
     use super::*;
 
-    fn fixture() -> (std::path::PathBuf, Library) {
+    pub(super) fn fixture() -> (std::path::PathBuf, Library) {
         let mut id = [0u8; 12];
         getrandom::fill(&mut id).unwrap();
         let path = std::env::temp_dir().join(format!("fde2e-library-{id:x?}"));

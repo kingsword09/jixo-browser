@@ -16,6 +16,7 @@ const SHORTCUTS: &[(Page, &str)] = &[
         Page::Engines,
         "M16 10a6 6 0 1 1-12 0 6 6 0 1 1 12 0 M15 15l6 6 M8 10h4 M10 8v4",
     ),
+    (Page::Downloads, "M12 3v12 M6 9l6 6 6-6 M4 15v5h16v-5"),
 ];
 
 impl Library {
@@ -44,7 +45,9 @@ impl Library {
                 page.name()
             )
             .unwrap();
-            if page == Page::Engines {
+            if page == Page::Downloads {
+                self.render_downloads(&mut html, url)?;
+            } else if page == Page::Engines {
                 let selected = self.provider_index()?;
                 for (i, provider) in PROVIDERS.iter().enumerate() {
                     let (class, label) = if i == selected {
@@ -113,5 +116,75 @@ impl Library {
         }
         html.push_str("</body></html>");
         Ok(Some(html))
+    }
+}
+
+impl Library {
+    fn render_downloads(&self, html: &mut String, url: &str) -> Result<()> {
+        use super::downloads::Status;
+        let all = self.downloads()?;
+        let selected = url.split_once("?type=").map_or("all", |(_, kind)| kind);
+        html.push_str("<nav>");
+        for (key, label) in [
+            ("all", "全部"),
+            ("image", "图片"),
+            ("video", "视频"),
+            ("audio", "音频"),
+            ("other", "其他"),
+        ] {
+            let class = if selected == key { " selected" } else { "" };
+            write!(
+                html,
+                r#"<a class="secondary{class}" href="?type={key}">{label}</a>"#
+            )
+            .unwrap();
+        }
+        html.push_str("</nav>");
+        let mut count = 0;
+        for item in all {
+            let kind = item
+                .mime
+                .split('/')
+                .next()
+                .filter(|key| matches!(*key, "image" | "video" | "audio"))
+                .unwrap_or("other");
+            if selected != "all" && selected != kind {
+                continue;
+            }
+            count += 1;
+            let name = std::path::Path::new(&item.path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&item.name);
+            let total = if item.total > 0 {
+                format!(" / {}", item.total)
+            } else {
+                String::new()
+            };
+            write!(html,r#"<div class="row"><div class="primary"><span>{}</span><small>{} · {}{} B</small>"#,escape(name),item.status.label(),item.received,total).unwrap();
+            if item.status == Status::Complete {
+                write!(html, "<small>{}</small>", escape(&item.path)).unwrap();
+            }
+            html.push_str("</div>");
+            let actions: &[(&str, &str)] = match item.status {
+                Status::Choosing => &[],
+                Status::Running => &[("pause", "暂停"), ("cancel", "取消")],
+                Status::Paused => &[("resume", "继续"), ("cancel", "取消")],
+                _ => &[("discard", "移除记录")],
+            };
+            for (action, label) in actions {
+                write!(
+                    html,
+                    r#"<a class="secondary" href="{}action/{action}/{}">{label}</a>"#,
+                    self.root, item.id
+                )
+                .unwrap();
+            }
+            html.push_str("</div>");
+        }
+        if count == 0 {
+            html.push_str(r#"<p class="empty">暂无下载记录</p>"#);
+        }
+        Ok(())
     }
 }

@@ -31,3 +31,9 @@ Run the navigation flow with a fresh loopback server and disposable profile.
 ## Browser library
 
 Press ⌘D to save or remove a bookmark, ⇧⌘B to show bookmarks and ⌘Y to show history. The home page and the menu also open `about:bookmarks`, `about:history` and `about:engines`. Search uses Bing's HTTPS template until a different engine is selected. These pages are rendered in CEF with no external web server. Browser library data is stored in `browser-library.sqlite3` under the selected data directory, separately from CEF's own browsing data. Removing a library entry only changes this application database.
+
+## Downloads
+
+Choose 下载 on the home page or press ⌘J to see transfers. A regular download opens the macOS save dialog. Active transfers support pause, resume and cancellation. Removing a completed record leaves the saved file intact. A transfer without a live CEF callback after restart is marked interrupted.
+
+The navigation acceptance flow serves three local transfers. It compares a 2 MiB attachment byte-for-byte after pause and resume, cancels the second transfer through the downloads page, and checks that a third transfer opens a real macOS save panel before canceling it. All suggested test destinations are under the disposable profile.

@@ -1,5 +1,6 @@
 mod acceptance;
 mod controls;
+mod downloads;
 mod local;
 
 use super::{BROWSERS, FAILED, SMOKE_PASSED};
@@ -60,6 +61,7 @@ enum Action {
     Overview,
     Menu,
     Redraw,
+    RefreshDownloads,
     Quit,
     Test,
 }
@@ -117,6 +119,7 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
         "q" => Action::Quit,
         "d" => Action::Bookmark,
         "y" => Action::Library(Page::History),
+        "j" => Action::Library(Page::Downloads),
         "b" if flags.contains(Flags::Shift) => Action::Library(Page::Bookmarks),
         "l" => Action::Edit,
         "r" => Action::Reload,
@@ -172,6 +175,7 @@ struct Shell {
     window_close_id: Cell<Option<i32>>,
     test: acceptance::Driver,
     library: Arc<Library>,
+    transfers: downloads::Transfers,
 }
 
 impl Shell {
@@ -203,6 +207,7 @@ impl Shell {
             tabs: RefCell::default(),
             window_close_id: Cell::new(None),
             test: acceptance::Driver::default(),
+            transfers: downloads::Transfers::default(),
             library,
         });
         SHELL.set(Some(Rc::clone(&shell)));
@@ -353,7 +358,11 @@ impl Shell {
                     && let Some(tab) = self.active()
                     && Page::parse(&tab.address).is_some()
                 {
-                    if let Err(e) = self.library.apply(change) {
+                    if let Change::Transfer(row, operation) = change {
+                        if tab.address == Page::Downloads.address() {
+                            self.transfers.control(row, operation);
+                        }
+                    } else if let Err(e) = self.library.apply(change) {
                         eprintln!("Cannot update the browser library: {e}");
                     } else if let Some(browser) = tab.view.browser() {
                         browser.reload_ignore_cache();
@@ -374,6 +383,7 @@ impl Shell {
             Action::Overview | Action::Menu => self.controls.menu(self, action),
             Action::Quit => self.window.close(),
             Action::Redraw => self.redraw(),
+            Action::RefreshDownloads => self.transfers.refresh(self),
             Action::Test => self.test.step(self),
         }
     }
@@ -468,6 +478,7 @@ wrap_client! {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(WindowLifetime::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplay::new()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(local::Visits::new()) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(downloads::WebDownloads::new()) }
         fn request_handler(&self) -> Option<RequestHandler> { Some(local::LocalNavigation::new()) }
     }
 }

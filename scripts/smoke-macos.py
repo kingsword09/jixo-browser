@@ -13,6 +13,9 @@ import threading
 import time
 
 
+ATTACHMENT = bytes(range(256)) * 8192
+
+
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/first", "/second", "/popup"):
@@ -32,7 +35,21 @@ requestAnimationFrame(() => document.title = reloaded ? 'nav-reloaded' : 'nav-se
             else:
                 title = "nav-first" if self.path == "/first" else "nav-popup"
                 page = f"<!doctype html><title>{title}</title><h1>{title}</h1>".encode()
+            if self.path == "/first":
+                page += b'<a style="position:fixed;inset:0" href="/attachment" download>Save attachment</a>'
             self.respond(200, "text/html", page)
+        elif self.path in ("/attachment", "/cancel-attachment", "/dialog-attachment"):
+            self.send_response(200)
+            self.send_header("Content-Disposition", 'attachment; filename="test-file.bin"')
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(ATTACHMENT)))
+            self.end_headers()
+            try:
+                for offset in range(0, len(ATTACHMENT), 16384):
+                    self.wfile.write(ATTACHMENT[offset:offset + 16384])
+                    time.sleep(0.027)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
         elif self.path == "/":
             self.server.page_requested.set()
             page = b"""<!doctype html><meta charset=utf-8><title>Fde2e acceptance</title>
@@ -99,6 +116,14 @@ def verify_library(profile, port):
         assert history == [(origin + path,) for path in ("/first", "/popup", "/second")], history
         provider = db.execute("SELECT value FROM settings WHERE key='provider'").fetchone()
         assert provider == ("https://www.baidu.com/s",), provider
+        rows = db.execute("SELECT status,received,total,path FROM downloads ORDER BY id").fetchall()
+        assert [row[0] for row in rows] == ["complete", "canceled", "canceled"], rows
+        assert rows[0][1:3] == (len(ATTACHMENT), len(ATTACHMENT)), rows
+        assert pathlib.Path(rows[0][3]).resolve() == (profile / "fixture.bin").resolve(), rows
+        assert (profile / "fixture.bin").read_bytes() == ATTACHMENT
+        assert not (profile / "cancel.bin").exists()
+        assert not (profile / "fde2e-dialog-fixture.bin").exists()
+        print(f"Download verified, {len(ATTACHMENT)} bytes match, second transfer canceled.")
     finally:
         db.close()
 
@@ -159,6 +184,9 @@ def main():
                             browser.wait()
             trace = log.read_text()
             if args.navigation:
+                assert "Native macOS save panel confirmed" in trace, trace
+                assert "CEF download paused" in trace and "CEF download resumed" in trace, trace
+                assert "CEF attachment completion and cancellation confirmed" in trace, trace
                 assert "CEF navigation and tab lifetime confirmed" in trace, trace
                 print(trace.strip())
             else:

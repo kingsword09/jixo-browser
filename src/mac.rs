@@ -82,6 +82,7 @@ wrap_app! {
                 // The local acceptance profile must never request access to a user's keychain.
                 command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
                 command_line.append_switch(Some(&CefString::from("disable-background-networking")));
+                command_line.append_switch_with_value(Some(&CefString::from("host-resolver-rules")),Some(&CefString::from("MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")));
             }
         }
 

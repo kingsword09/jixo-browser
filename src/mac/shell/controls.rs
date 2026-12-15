@@ -221,6 +221,7 @@ impl Controls {
                 (Action::Library(Page::Bookmarks), "书签    ⇧⌘B".into()),
                 (Action::Library(Page::History), "历史记录    ⌘Y".into()),
                 (Action::Library(Page::Engines), "搜索引擎".into()),
+                (Action::Library(Page::Downloads), "下载    ⌘J".into()),
                 (Action::New, "新建标签页    ⌘T".into()),
             ];
             if let Some(tab) = shell.active()
