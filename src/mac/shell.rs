@@ -2,6 +2,7 @@ mod acceptance;
 mod controls;
 mod downloads;
 mod javascript;
+mod links;
 mod local;
 mod ports;
 mod profiles;
@@ -13,6 +14,7 @@ use controls::Controls;
 use fde2e_browser::library::Library;
 use fde2e_browser::{
     LaunchOptions, SMOKE_TITLE,
+    browser_link::BrowserLink,
     library::{Change, PROVIDERS, Page},
     navigation::{self, HOME, TabSet},
 };
@@ -248,6 +250,9 @@ impl Shell {
                 url.query_pairs_mut().append_pair("tab", &index.to_string());
                 shell.open(url.as_str())?;
             }
+        } else if let Some(link) = &shell.options.initial_link {
+            let provider = PROVIDERS[shell.normal.library.provider_index().unwrap_or_default()];
+            shell.open(&link.destination(provider)?)?;
         } else {
             shell.open(&shell.options.url)?;
         }
@@ -492,7 +497,11 @@ impl Shell {
                 let input = CefString::from(&self.controls.address.text()).to_string();
                 let Some(tab) = self.active() else { return };
                 let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
-                if let Some(address) = navigation::resolve_with(&input, provider) {
+                if let Some(link) = BrowserLink::parse(&input) {
+                    if !self.dispatch_link(&link) {
+                        self.controls.address.select_all(0);
+                    }
+                } else if let Some(address) = navigation::resolve_with(&input, provider) {
                     self.navigate(&address);
                 } else {
                     self.controls.address.select_all(0);
@@ -698,7 +707,9 @@ wrap_display_handler! {
                 if !tab.session.profile.is_private() && let Err(e)=tab.session.library.update_title(&tab.address,&title) {eprintln!("Cannot update history title: {e}");}
                 Action::Redraw.later();
             }
-            if shell.options.navigation_test {
+            if shell.options.routes_test {
+                shell.test.on_title(&title, "route-start");
+            } else if shell.options.navigation_test {
                 shell.test.on_title(&title, "nav-first");
             } else if shell.options.profiles_test {
                 shell.test.on_title(&title, "scope-normal");

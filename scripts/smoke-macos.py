@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import urlencode, urlsplit
 
 
 ATTACHMENT = bytes(range(256)) * 8192
@@ -20,7 +21,38 @@ ATTACHMENT = bytes(range(256)) * 8192
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path in ("/javascript/first", "/javascript/second"):
+        if self.path.startswith("/routes/"):
+            self.server.visits.append(self.path)
+            path = urlsplit(self.path).path
+            if path == "/routes/start":
+                page = b"""<!doctype html><meta charset=utf-8>
+<a id="open" style="position:fixed;inset:0">Open in DWeb Browser</a>
+<script>
+const openLink = suffix => "dweb://openinbrowser?url=" + encodeURIComponent(location.origin + "/routes/" + suffix);
+document.getElementById('open').href = openLink("second?arg=a%2Bb&value=42#keep");
+const attempt = document.createElement("a");
+attempt.href = openLink("blocked");
+attempt.click();
+setTimeout(() => document.title = "route-start", 120);
+</script>"""
+            elif path == "/routes/private":
+                page = b"""<!doctype html><title>route-private</title>
+<a id="private" style="position:fixed;inset:0">Private link</a>
+<script>
+localStorage.setItem("private-route", "same-context");
+document.getElementById("private").href = "dweb://openinbrowser?url=" +
+    encodeURIComponent(location.origin + "/routes/inherited");
+</script>"""
+            elif path == "/routes/inherited":
+                page = b"""<!doctype html><script>
+document.title = localStorage.getItem("private-route") === "same-context" ? "route-inherited" : "wrong-profile";
+</script>"""
+            elif path in ("/routes/second", "/routes/third", "/routes/fourth"):
+                page = ("<!doctype html><title>route-" + path.split("/")[-1] + "</title>").encode()
+            else:
+                return self.respond(404, "text/plain", b"Unexpected browser route")
+            self.respond(200, "text/html", page)
+        elif self.path in ("/javascript/first", "/javascript/second"):
             self.server.visits.append(self.path)
             self.respond(200, "text/html", """<!doctype html><meta charset=utf-8>
 <script>
@@ -181,6 +213,21 @@ def verify_library(profile, port):
         db.close()
 
 
+def verify_routes(profile, port, visits):
+    expected = ["/routes/start", "/routes/second?arg=a%2Bb&value=42", "/routes/third", "/routes/fourth"]
+    # Back may hit the in-memory page cache or issue one more request.
+    assert visits[-2:] == ["/routes/private", "/routes/inherited"], visits
+    assert visits[:-2] in (expected, expected + ["/routes/third"]), visits
+    db = sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True)
+    try:
+        urls = [entry[0] for entry in db.execute("SELECT url FROM visits")]
+        origin = f"http://127.0.0.1:{port}"
+        assert len(urls) == 4 and all(url.startswith(origin + "/routes/") for url in urls), urls
+        assert set(url.split("#")[0] for url in urls) == {origin + path for path in expected}, urls
+    finally:
+        db.close()
+
+
 def verify_profiles(profile, port, visits):
     origin = f"http://127.0.0.1:{port}/scope/"
     assert visits == ["/scope/" + path for path in (
@@ -209,6 +256,7 @@ def main():
     group.add_argument("--navigation", action="store_true")
     group.add_argument("--profiles", action="store_true")
     group.add_argument("--javascript", action="store_true")
+    group.add_argument("--routes", action="store_true")
     args = parser.parse_args()
     page, mode = "", "--smoke-test"
     if args.navigation:
@@ -217,6 +265,8 @@ def main():
         page, mode = "scope/normal", "--profiles-test"
     elif args.javascript:
         page, mode = "javascript/first", "--javascript-test"
+    elif args.routes:
+        page, mode = "routes/start", "--routes-test"
     app = args.app.resolve()
     executable = app / "Contents/MacOS/Fde2e Browser"
     with tempfile.TemporaryDirectory(prefix="fde2e-smoke-") as temp, (
@@ -227,13 +277,16 @@ def main():
         server.renderer_ready = threading.Event()
         server.renderer_observed = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        address = f"http://127.0.0.1:{server.server_port}/{page}"
+        if args.routes:
+            address = "dweb://openinbrowser?" + urlencode({"url": address})
         log = pathlib.Path(temp) / "host.log"
         try:
             with log.open("w") as output:
                 browser = subprocess.Popen(
                     [
                         str(executable),
-                        f"--url=http://127.0.0.1:{server.server_port}/{page}",
+                        f"--url={address}",
                         f"--data-dir={temp}/profile",
                         mode,
                     ],
@@ -241,7 +294,10 @@ def main():
                     stderr=subprocess.STDOUT,
                 )
                 try:
-                    if args.javascript:
+                    if args.routes:
+                        assert browser.wait(timeout=35) == 0, "DWeb link acceptance failed."
+                        verify_routes(pathlib.Path(temp) / "profile", server.server_port, server.visits)
+                    elif args.javascript:
                         assert browser.wait(timeout=35) == 0, "JavaScript acceptance failed."
                         assert server.visits == ["/javascript/first", "/javascript/second"], server.visits
                     elif args.profiles:
@@ -273,7 +329,12 @@ def main():
                             browser.kill()
                             browser.wait()
             trace = log.read_text()
-            if args.javascript:
+            if args.routes:
+                assert "CEF DWeb link launch, click, search, module alias and tab targets confirmed" in trace, trace
+                assert "DWeb link inherited the private session and its same-origin marker" in trace, trace
+                assert "NSWorkspace found a browser for the system target" in trace, trace
+                print(trace.strip())
+            elif args.javascript:
                 assert "CEF initialization before both documents, main-frame scope confirmed" in trace, trace
                 assert "CEF awaited JS values, out-of-order completion" in trace, trace
                 assert "CEF nested MessagePort transfer, ordered text, 65539-byte subarray" in trace, trace
@@ -302,7 +363,9 @@ def main():
             raise
         finally:
             server.shutdown()
-    if args.javascript:
+    if args.routes:
+        print("macOS x64 acceptance passed: DWeb browser deep links, tab selection and history.")
+    elif args.javascript:
         print("macOS x64 acceptance passed: document-start scripts, awaited JS, message ports and view disposal.")
     elif args.profiles:
         print("macOS x64 acceptance passed: cookies, localStorage, named and private sessions, tabs and popup.")

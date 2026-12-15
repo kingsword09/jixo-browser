@@ -3,6 +3,7 @@
 pub(super) mod javascript;
 mod ports;
 mod profiles;
+mod routes;
 use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
 use cef::*;
 use fde2e_browser::library::{Page, downloads::Status};
@@ -10,6 +11,7 @@ use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Driver {
+    pub(super) system_handler: Cell<bool>,
     previous_port: std::cell::RefCell<Option<(super::ports::Ports, fde2e_browser::message::Port)>>,
     replies: std::cell::RefCell<Vec<(&'static str, fde2e_browser::javascript::Outcome)>>,
     stage: Cell<u8>,
@@ -109,6 +111,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.routes_test {
+            return self.routes_step(shell);
+        }
         if shell.options.javascript_test {
             return self.javascript_step(shell);
         }

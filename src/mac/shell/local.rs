@@ -78,6 +78,13 @@ wrap_request_handler! {
         fn on_before_browse(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32) -> i32 {
             let Some(request)=request else {return 0};
             let target=CefString::from(&request.url()).to_string();
+            if target.starts_with("dweb:") {
+                if let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame)
+                    && frame.is_main()!=0 && gesture!=0 && redirect==0 {
+                    shell.clicked_link(browser.identifier(), &target);
+                }
+                return 1;
+            }
             if !target.starts_with(ORIGIN) {return 0;}
             let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame) else {return 1;};
             if frame.is_main()==0 || redirect!=0 {return 1;}

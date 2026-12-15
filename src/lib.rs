@@ -1,8 +1,10 @@
+pub mod browser_link;
 pub mod javascript;
 pub mod library;
 pub mod message;
 pub mod navigation;
 pub mod profile;
+use browser_link::{BrowserLink, Target};
 use profile::ProfileName;
 
 use std::path::PathBuf;
@@ -13,6 +15,8 @@ pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
 pub struct LaunchOptions {
     pub url: String,
     pub data_dir: PathBuf,
+    pub initial_link: Option<BrowserLink>,
+    pub routes_test: bool,
     pub smoke: bool,
     pub navigation_test: bool,
     pub profiles_test: bool,
@@ -26,6 +30,8 @@ impl LaunchOptions {
         let mut url = navigation::HOME.to_owned();
         let mut profile = ProfileName::default();
         let mut profiles_test = false;
+        let mut routes_test = false;
+        let mut initial_link = None;
         let mut javascript_test = false;
         let mut benchmark_tabs = None;
         let mut navigation_test = false;
@@ -33,11 +39,19 @@ impl LaunchOptions {
         let mut smoke = false;
         for arg in args {
             if let Some(value) = arg.strip_prefix("--url=") {
-                if !matches!(url::Url::parse(value), Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host())
+                initial_link = BrowserLink::parse(value);
+                url = if let Some(link) = &initial_link {
+                    if link.target == Target::System {
+                        return Err("System-browser handoff requires an interactive link.".into());
+                    }
+                    link.destination(library::PROVIDERS[0])
+                        .ok_or("Invalid browser link.")?
+                } else if matches!(url::Url::parse(value), Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host())
                 {
-                    return Err("The initial URL must use HTTP or HTTPS.".into());
-                }
-                url = value.into();
+                    value.into()
+                } else {
+                    return Err("Expected HTTP, HTTPS or a browser DWeb link.".into());
+                };
             } else if let Some(value) = arg.strip_prefix("--data-dir=") {
                 let path = PathBuf::from(value);
                 if !path.is_absolute() {
@@ -53,6 +67,9 @@ impl LaunchOptions {
                     "10" => Some(10),
                     _ => return Err("The benchmark requires 1, 5 or 10 tabs.".into()),
                 };
+                smoke = true;
+            } else if arg == "--routes-test" {
+                routes_test = true;
                 smoke = true;
             } else if arg == "--javascript-test" {
                 javascript_test = true;
@@ -70,6 +87,7 @@ impl LaunchOptions {
             }
         }
         if [
+            routes_test,
             profiles_test,
             navigation_test,
             javascript_test,
@@ -100,6 +118,8 @@ impl LaunchOptions {
         Ok(Self {
             url,
             data_dir,
+            initial_link,
+            routes_test,
             smoke,
             navigation_test,
             profiles_test,

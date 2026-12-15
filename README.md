@@ -62,3 +62,14 @@ Run `./scripts/measure-macos.py` to measure one, five and ten live tabs with iso
 Use `./scripts/smoke-macos.py --javascript` to verify the Rust host interface against a real CEF renderer. It registers a top-level document initializer before loading the first URL, checks the first page script on two documents and tests concurrent awaited expressions, rejection, syntax errors, timeouts and cancellation. Only host code can request evaluation. The application does not expose a network debugging port.
 
 The same JavaScript flow also runs the Rust DWebView message-port API. It hands a real port to a page, receives a nested port, verifies ordered Unicode text and binary messages, and rejects handles after transfer, closure or document replacement. The renderer adapter is held through an opaque object reference. Payloads cross CEF's JSON interface using Base64 for bytes.
+
+## DWeb browser links
+
+The address bar understands `dweb://search?q=...` and `dweb://openinbrowser?url=...`. Search reuses the selected tab. Open defaults to a new tab in the same profile. The optional `target` also accepts `_self` and `_system`. Encode the entire inner URL as a query value. Browser chrome accepts the matching `file://web.browser.dweb/search` and `/openinbrowser` module routes.
+
+```sh
+"dist/Fde2e Browser.app/Contents/MacOS/Fde2e Browser" --url='dweb://openinbrowser?url=https%3A%2F%2Fexample.org%2F'
+./scripts/smoke-macos.py --routes
+```
+
+A launch link uses the initial tab and cannot hand off to the system browser. In-page DWeb navigation requires a user action in the selected main frame. The local test checks the macOS URL handler without opening the user's default browser. This build does not register a system-wide DWeb scheme.
