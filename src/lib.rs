@@ -24,6 +24,7 @@ pub struct LaunchOptions {
     pub management: Option<apps::Management>,
     fixture_store: Option<PathBuf>,
     pub bundle_test: bool,
+    pub manager_test: Option<PathBuf>,
     pub initial_link: Option<Link>,
     pub routes_test: bool,
     pub modules_test: bool,
@@ -49,6 +50,7 @@ impl LaunchOptions {
         let mut fixture_store = None;
         let mut has_url = false;
         let mut bundle_test = false;
+        let mut manager_test = None;
         let mut javascript_test = false;
         let mut benchmark_tabs = None;
         let mut navigation_test = false;
@@ -111,6 +113,12 @@ impl LaunchOptions {
                     return Err("Choose one local bundle per launch.".into());
                 }
                 manifest = Some(PathBuf::from(path));
+            } else if let Some(path) = arg.strip_prefix("--manager-test=") {
+                let directory = PathBuf::from(path);
+                if !directory.is_absolute() || manager_test.replace(directory).is_some() {
+                    return Err("Expected a single manager fixture directory.".into());
+                }
+                smoke = true;
             } else if arg == "--bundle-test" {
                 bundle_test = true;
                 smoke = true;
@@ -136,6 +144,7 @@ impl LaunchOptions {
             }
         }
         if [
+            manager_test.is_some(),
             bundle_test,
             modules_test,
             routes_test,
@@ -197,6 +206,7 @@ impl LaunchOptions {
             selected_app,
             management,
             fixture_store,
+            manager_test,
             bundle_test,
             initial_link,
             modules_test,

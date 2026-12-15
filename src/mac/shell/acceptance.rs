@@ -2,6 +2,7 @@
 //! web-exposed host commands or global macOS input permissions are required.
 mod bundle;
 pub(super) mod javascript;
+mod manager;
 mod modules;
 mod ports;
 mod profiles;
@@ -19,6 +20,7 @@ pub(super) struct Driver {
     stage: Cell<u8>,
     original: Cell<i32>,
     polls: Cell<u16>,
+    resolving_link: Cell<bool>,
 }
 
 fn click(browser: &Browser, x: i32, y: i32) {
@@ -113,6 +115,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.manager_test.is_some() {
+            return self.manager_step(shell);
+        }
         if shell.options.bundle_test {
             return self.bundle_step(shell);
         }

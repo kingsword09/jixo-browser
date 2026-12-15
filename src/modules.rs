@@ -6,6 +6,7 @@ use crate::{
     library::{Provider, escape},
     navigation::HOME,
 };
+pub use manager::{MANAGER_ACTIONS, ManagerAction};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt::Write};
 use url::Url;
@@ -41,6 +42,9 @@ impl WebApp {
 pub struct Registry {
     apps: BTreeMap<String, WebApp>,
     installations: BTreeMap<String, manager::Package>,
+    management: bool,
+    review: Option<(i32, crate::apps::Review)>,
+    notice: Option<String>,
 }
 
 impl Registry {

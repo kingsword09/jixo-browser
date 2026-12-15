@@ -7,6 +7,7 @@ use crate::{
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -17,7 +18,7 @@ pub const DATABASE: &str = "local-apps.sqlite3";
 pub type Catalog = BTreeMap<String, Entry>;
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Management {
     Install(PathBuf),
     Update(PathBuf),
@@ -156,6 +157,98 @@ fn version(text: &str) -> Result<Vec<i32>> {
         .collect()
 }
 
+/// A confirmation binds both the selected bytes and the version the user
+/// intends to replace. Reopening the source file must yield the same manifest.
+#[derive(Clone)]
+pub struct Review {
+    command: Management,
+    info: Manifest,
+    prior: Option<(String, String)>,
+    manifest_hash: Option<[u8; 32]>,
+    pub token: String,
+}
+
+impl Entry {
+    fn prior(&self) -> Result<(String, String)> {
+        match &self.source {
+            Source::Preview(_) => Err("请先关闭同名的临时预览".into()),
+            Source::Stored { revision, .. } => Ok((revision.clone(), self.app().version.clone())),
+        }
+    }
+}
+
+impl Review {
+    fn token() -> Result<String> {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
+    }
+    pub fn inspect(path: &Path, catalog: &Catalog) -> Result<Self> {
+        let (info, metadata, archive) = Manifest::read(path)?;
+        info.verify(&archive)?;
+        let prior = catalog.get(&info.app.id).map(Entry::prior).transpose()?;
+        let next = version(&info.app.version)?;
+        let command = if let Some((_, old)) = &prior {
+            if next <= version(old)? {
+                return Err("更新版本必须高于已安装版本".into());
+            }
+            Management::Update(path.to_owned())
+        } else {
+            Management::Install(path.to_owned())
+        };
+        Ok(Self {
+            command,
+            info,
+            prior,
+            manifest_hash: Some(Sha256::digest(&metadata).into()),
+            token: Self::token()?,
+        })
+    }
+    pub fn remove(entry: &Entry) -> Result<Self> {
+        Ok(Self {
+            command: Management::Remove(entry.app().id.clone()),
+            info: entry.info.clone(),
+            prior: Some(entry.prior()?),
+            manifest_hash: None,
+            token: Self::token()?,
+        })
+    }
+    pub fn app(&self) -> &WebApp {
+        &self.info.app
+    }
+    pub fn digest(&self) -> &str {
+        &self.info.digest
+    }
+    pub fn size(&self) -> u64 {
+        self.info.size
+    }
+    pub fn old_version(&self) -> Option<&str> {
+        self.prior.as_ref().map(|(_, v)| v.as_str())
+    }
+    pub fn removes_app(&self) -> bool {
+        matches!(self.command, Management::Remove(_))
+    }
+    pub fn label(&self) -> &'static str {
+        if self.removes_app() {
+            "卸载"
+        } else if self.prior.is_some() {
+            "更新"
+        } else {
+            "安装"
+        }
+    }
+    pub fn commit(&self, directory: &Path) -> Result<Option<Entry>> {
+        self.command.run_checked(directory, Some(self))?;
+        if self.removes_app() {
+            return Ok(None);
+        }
+        let installed = discover(directory)?
+            .remove(&self.info.app.id)
+            .ok_or("未找到已安装的应用")?;
+        Ok(Some(installed))
+    }
+}
+
 impl Management {
     pub fn parse(arg: &str) -> Option<Self> {
         if arg == "--list-apps" {
@@ -171,6 +264,11 @@ impl Management {
     }
 
     pub fn run(&self, directory: &Path) -> Result<String> {
+        self.run_checked(directory, None)
+    }
+
+    fn run_checked(&self, directory: &Path, review: Option<&Review>) -> Result<String> {
+        let expected = review.and_then(|r| r.prior.as_ref().map(|(rev, _)| rev));
         let path = directory.join(DATABASE);
         match self {
             Self::List => {
@@ -191,7 +289,10 @@ impl Management {
                 let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
                     .map_err(sql_error)?;
                 if db
-                    .execute("DELETE FROM applications WHERE id=?1", [id])
+                    .execute(
+                        "DELETE FROM applications WHERE id=?1 AND (?2 IS NULL OR revision=?2)",
+                        params![id, expected],
+                    )
                     .map_err(sql_error)?
                     != 1
                 {
@@ -201,6 +302,11 @@ impl Management {
             }
             Self::Install(manifest) | Self::Update(manifest) => {
                 let (info, metadata, archive) = Manifest::read(manifest)?;
+                if let Some(review) = review
+                    && review.manifest_hash != Some(Sha256::digest(&metadata).into())
+                {
+                    return Err("清单已更改，请重新选择安装包".into());
+                }
                 info.verify(&archive)?;
                 let next = version(&info.app.version)?;
                 let id = info.app.id.as_str();
@@ -220,11 +326,11 @@ impl Management {
                 )",
                 )
                 .map_err(sql_error)?;
-                let old: Option<Vec<u8>> = tx
+                let old: Option<(Vec<u8>, String)> = tx
                     .query_row(
-                        "SELECT metadata FROM applications WHERE id=?1",
+                        "SELECT metadata,revision FROM applications WHERE id=?1",
                         [id],
-                        |row| row.get(0),
+                        |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .optional()
                     .map_err(sql_error)?;
@@ -234,7 +340,10 @@ impl Management {
                         "Application already installed. Use --update-manifest for a newer version."
                             .into(),
                     ),
-                    (Some(bytes), true) => {
+                    (Some((bytes, revision)), true) => {
+                        if expected.is_some_and(|r| *r != revision) {
+                            return Err("已安装的版本发生变化，请重新确认".into());
+                        }
                         let current = Manifest::parse(&bytes)?;
                         if current.app.id != id || next <= version(&current.app.version)? {
                             return Err("An update requires a newer application version".into());
@@ -289,6 +398,36 @@ mod tests {
         let first = discover(&root).unwrap().remove(id).unwrap();
         let parent = ProfileName::default();
         assert!(first.load().is_ok());
+        let stale_removal = Review::remove(&first).unwrap();
+        let mut owner = crate::modules::Registry::default();
+        owner.enable_management();
+        let url = owner.request_review(4, stale_removal.clone());
+        let target = format!(
+            "{}confirm/{}",
+            crate::modules::MANAGER_ACTIONS,
+            stale_removal.token
+        );
+        assert!(owner.manager_action(4, &url, &target, true).is_some());
+        assert!(owner.manager_action(5, &url, &target, true).is_none());
+        assert!(owner.manager_action(4, &url, &target, false).is_none());
+        assert!(
+            owner
+                .manager_action(4, crate::modules::MANAGER, &target, true)
+                .is_none()
+        );
+        assert!(owner.take_review(5, &stale_removal.token).is_none());
+        assert!(owner.take_review(4, "incorrect").is_none());
+        assert!(owner.take_review(4, &stale_removal.token).is_some());
+        assert!(owner.manager_action(4, &url, &target, true).is_none());
+        assert_eq!(owner.respond("GET", &url).status, 404);
+        let mut next = metadata.clone();
+        next["version"] = json!("1.1");
+        std::fs::write(&path, next.to_string()).unwrap();
+        let stale_update = Review::inspect(&path, &discover(&root).unwrap()).unwrap();
+        next["name"] = json!("Different name");
+        std::fs::write(&path, next.to_string()).unwrap();
+        assert!(stale_update.commit(&root).is_err());
+        std::fs::write(&path, metadata.to_string()).unwrap();
         assert_ne!(first.profile(&parent), preview.profile(&parent));
         assert_ne!(
             first.profile(&parent),
@@ -298,6 +437,10 @@ mod tests {
         install.run(&root).unwrap();
         let second = discover(&root).unwrap().remove(id).unwrap();
         assert!(first.load().is_err());
+        next["name"] = metadata["name"].clone();
+        std::fs::write(&path, next.to_string()).unwrap();
+        assert!(stale_update.commit(&root).is_err());
+        assert!(stale_removal.commit(&root).is_err());
         assert!(second.load().is_ok());
         assert_ne!(first.profile(&parent), second.profile(&parent));
         std::fs::remove_dir_all(root).unwrap();

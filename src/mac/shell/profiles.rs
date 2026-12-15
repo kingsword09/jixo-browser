@@ -3,20 +3,33 @@
 use super::{Shell, current, local};
 use cef::*;
 use fde2e_browser::{bundle::Bundle, library::Library, modules::Registry, profile::ProfileName};
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 pub(super) struct Session {
     pub profile: ProfileName,
     pub context: RequestContext,
     pub library: Arc<Library>,
-    pub registry: Arc<Registry>,
+    registry: Arc<Mutex<Registry>>,
 }
 
 impl Session {
+    pub(super) fn registry(&self) -> MutexGuard<'_, Registry> {
+        self.registry.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn parse_link(&self, input: &str) -> Option<super::Link> {
+        super::Link::parse_in(input, &self.registry())
+    }
+
     pub(super) fn bind(
         profile: ProfileName,
         context: RequestContext,
         options: &super::LaunchOptions,
+        catalog: &fde2e_browser::apps::Catalog,
         assets: Option<Arc<Bundle>>,
     ) -> Option<Rc<Self>> {
         let library = match profile.library_dir(&options.data_dir) {
@@ -27,7 +40,10 @@ impl Session {
         .ok()?;
         let library = Arc::new(library);
         let mut registry = Registry::default();
-        for entry in options.apps.values() {
+        if profile == options.profile && (!options.smoke || options.manager_test.is_some()) {
+            registry.enable_management();
+        }
+        for entry in catalog.values() {
             let owns_assets = profile == entry.profile(&options.profile);
             if profile == options.profile || owns_assets {
                 registry.add(entry);
@@ -42,7 +58,7 @@ impl Session {
                 return None;
             }
         }
-        let registry = Arc::new(registry);
+        let registry = Arc::new(Mutex::new(registry));
         if !local::register(&context, Arc::clone(&library), Arc::clone(&registry)) {
             eprintln!("Cannot register local pages for the browser profile");
             return None;
@@ -135,6 +151,7 @@ impl Shell {
             profile.clone(),
             pending.context,
             &self.options,
+            &self.apps.borrow(),
             pending.assets,
         ) else {
             super::FAILED.set(true);

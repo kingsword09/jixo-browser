@@ -4,6 +4,7 @@ mod downloads;
 mod javascript;
 mod links;
 mod local;
+mod manager;
 mod ports;
 mod profiles;
 use profiles::Session;
@@ -207,6 +208,8 @@ struct Shell {
     window_close_id: Cell<Option<i32>>,
     test: acceptance::Driver,
     normal: Rc<Session>,
+    apps: RefCell<fde2e_browser::apps::Catalog>,
+    manager: manager::State,
     mounted: RefCell<std::rc::Weak<Session>>,
     opening: RefCell<profiles::Opening>,
     loading_apps: RefCell<std::collections::HashSet<String>>,
@@ -228,12 +231,15 @@ impl Shell {
             options.profile.clone(),
             request_context_get_global_context()?,
             &options,
+            &options.apps,
             None,
         )?;
         let shell = Rc::new(Shell {
             window: window.clone(),
             content,
             controls,
+            apps: RefCell::new(options.apps.clone()),
+            manager: manager::State::default(),
             options,
             tabs: RefCell::default(),
             closing: RefCell::default(),
@@ -252,6 +258,9 @@ impl Shell {
             if shell.options.bundle_test {
                 Action::Test.later();
             }
+        } else if shell.options.manager_test.is_some() {
+            shell.open(&shell.options.url)?;
+            Action::Test.later();
         } else if shell.options.javascript_test {
             shell.open_scripted(&shell.options.url, acceptance::javascript::INITIALIZER)?;
             Action::Test.later();
@@ -508,7 +517,7 @@ impl Shell {
                 let input = CefString::from(&self.controls.address.text()).to_string();
                 let Some(tab) = self.active() else { return };
                 let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
-                if let Some(link) = Link::parse_in(&input, &tab.session.registry) {
+                if let Some(link) = tab.session.parse_link(&input) {
                     if !self.dispatch_link(&link) {
                         self.controls.address.select_all(0);
                     }
@@ -728,7 +737,7 @@ wrap_display_handler! {
                 shell.test.on_title(&title, "nav-first");
             } else if shell.options.profiles_test {
                 shell.test.on_title(&title, "scope-normal");
-            } else if shell.options.smoke && !shell.options.bundle_test && title == SMOKE_TITLE {
+            } else if shell.options.smoke && !shell.options.bundle_test && shell.options.manager_test.is_none() && title == SMOKE_TITLE {
                 SMOKE_PASSED.set(true);
                 println!("CEF renderer confirmed JavaScript and animation frames");
                 Action::Quit.later();

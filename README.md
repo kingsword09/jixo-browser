@@ -98,7 +98,7 @@ This is a frontend preview. Choose packages from sources you trust. The checksum
 
 ## Persist local applications
 
-Use the signed executable to manage a local installation. Each command operates on the default profile unless you pass `--profile="工作"` or another name. Quit any existing window before changing the catalogue. A running browser takes its catalogue snapshot at launch.
+Use the signed executable to manage a local installation. Each command operates on the default profile unless you pass `--profile="工作"` or another name. When using these commands, quit existing browser windows first. The window reads external catalogue changes on startup.
 
 ```sh
 browser="dist/Fde2e Browser.app/Contents/MacOS/Fde2e Browser"
@@ -122,4 +122,6 @@ The profile's `local-apps.sqlite3` stores the verified ZIP and manifest in one t
 
 Choose **安装管理** from the menu or open `dweb://open?app_id=jmm.browser.dweb`. Select an app for its version, local ZIP size, SHA-256 and publisher verification status. **打开** activates the module profile. The [installed list](docs/evidence/macos-x64-jmm-list.png) and [application detail](docs/evidence/macos-x64-jmm-detail.png) screenshots show the signed application on the acceptance Mac with two fixture IDs sharing a display name. The manager artwork comes from the upstream MIT-licensed `assets/browser-icons/jmm.browser.dweb.svg`.
 
-Browser chrome also accepts `file://jmm.browser.dweb/detail?app_id=local.demo.dweb` and `file://jmm.browser.dweb/isInstalled?app_id=local.demo.dweb`. The second returns a JSON boolean. The list excludes previews. Private sessions show an empty list, and an application session can inspect only its own record. The manager currently provides read and open actions. Use the local commands above for catalogue changes.
+Browser chrome also accepts `file://jmm.browser.dweb/detail?app_id=local.demo.dweb` and `file://jmm.browser.dweb/isInstalled?app_id=local.demo.dweb`. The second returns a JSON boolean. The list excludes previews. Private sessions show an empty list, and an application session can inspect only its own record. In an ordinary browser tab, choose **选择文件** and select the local metadata.json beside its ZIP. Check the ID, version, size and SHA-256 and confirm the installation or update. To remove an app, select **卸载应用** in its detail view and confirm. Close its application tabs first. The manager and directory reflect successful changes immediately. A package selected for review is checked again before writing. Cancelling a review leaves the stored package unchanged.
+
+Run `./scripts/test-manager-macos.py` with the desktop visible. This flow opens and cancels a real macOS chooser, passes deterministic fixture paths through the CEF callback and clicks the rendered controls. It exercises installation, cancellation, a version upgrade, removal, the private manager and the stored records in a disposable profile. Native selection of a file is separate from this callback test.

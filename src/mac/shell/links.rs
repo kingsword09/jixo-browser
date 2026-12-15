@@ -14,7 +14,7 @@ impl Shell {
             return false;
         };
         if let Link::OpenApp(id) = link {
-            if !tab.session.registry.contains(id) {
+            if !tab.session.registry().contains(id) {
                 return false;
             }
             return self.activate_app(id, false);
@@ -49,7 +49,10 @@ impl Shell {
     }
 
     pub(super) fn activate_app(&self, id: &str, launching: bool) -> bool {
-        let Some(bundle) = self.options.apps.get(id) else {
+        if self.manager.writing.get() {
+            return false;
+        }
+        let Some(bundle) = self.apps.borrow().get(id).cloned() else {
             return false;
         };
         let profile = bundle.profile(&self.normal.profile);
@@ -91,7 +94,7 @@ impl Shell {
             return;
         }
         if let Some(tab) = self.active()
-            && let Some(link) = Link::parse_in(raw, &tab.session.registry)
+            && let Some(link) = tab.session.parse_link(raw)
             && let Some(document) = tab.scripts.document()
         {
             post_task(ThreadId::UI, Some(&mut Dispatch::new(id, document, link)));
@@ -130,7 +133,7 @@ wrap_task! {
         fn execute(&self) {
             let Some(shell)=current() else {return;};
             shell.loading_apps.borrow_mut().remove(&self.id);
-            let Some(entry)=shell.options.apps.get(&self.id) else {return;};
+            let Some(entry)=shell.apps.borrow().get(&self.id).cloned() else {return;};
             let opened=match &self.result {
                 Ok(assets)=>shell.open_with_assets(entry.profile(&shell.normal.profile),&entry.origin(),Some(Arc::clone(assets))).is_some(),
                 Err(e)=>{eprintln!("Cannot open {}: {e}",self.id);false}

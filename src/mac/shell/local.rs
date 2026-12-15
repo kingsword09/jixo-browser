@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 pub(super) fn register(
     context: &RequestContext,
     library: Arc<Library>,
-    registry: Arc<modules::Registry>,
+    registry: Arc<Mutex<modules::Registry>>,
 ) -> bool {
     context.register_scheme_handler_factory(
         Some(&CefString::from("https")),
@@ -65,12 +65,12 @@ const LIBRARY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; bas
 const MODULE_POLICY: &str = "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 wrap_scheme_handler_factory! {
-    struct ModulePages { registry:Arc<modules::Registry> }
+    struct ModulePages { registry:Arc<Mutex<modules::Registry>> }
     impl SchemeHandlerFactory {
         fn create(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
             _scheme:Option<&CefString>,request:Option<&mut Request>) -> Option<ResourceHandler> {
             let request=request?;
-            let reply=self.registry.respond(
+            let reply=self.registry.lock().unwrap_or_else(|e|e.into_inner()).respond(
                 &CefString::from(&request.method()).to_string(),
                 &CefString::from(&request.url()).to_string());
             Some(Document::new(reply.status,reply.mime,MODULE_POLICY,Arc::new(reply.body.into_bytes()),Arc::new(Mutex::new(0))))
@@ -148,6 +148,13 @@ wrap_request_handler! {
         fn on_before_browse(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32) -> i32 {
             let Some(request)=request else {return 0};
             let target=CefString::from(&request.url()).to_string();
+            if target.starts_with(modules::MANAGER_ACTIONS) {
+                if let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame)
+                    && frame.is_main()!=0 && gesture!=0 && redirect==0 {
+                    shell.manager_click(browser.identifier(),&CefString::from(&frame.url()).to_string(),&target);
+                }
+                return 1;
+            }
             if target.starts_with("dweb:") {
                 if let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame)
                     && frame.is_main()!=0 && gesture!=0 && redirect==0 {
