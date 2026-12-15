@@ -1,0 +1,19 @@
+# Fde2e Browser
+
+Rust port of [DWeb Browser `next/kmp`](https://github.com/BioforestChain/dweb_browser/tree/c3ea988e886b1944ade56017cb9bfc6a48862033/next/kmp). The first acceptance target is Intel macOS 13 or later. Upstream reference code is MIT licensed.
+
+## Build on Intel macOS
+
+Install the macOS Command Line Tools, Rustup, Python 3 and OpenSpec. The repository pins Rust nightly and enables Cargo's `shared-object-storage` feature in `.cargo/config.toml`. Nightly Cargo uses the object store in the active Cargo home.
+
+```sh
+./scripts/package-macos.sh
+./scripts/smoke-macos.py
+open "dist/Fde2e Browser.app"
+```
+
+Packaging retrieves the official CEF 156.0.35 Intel Client archive, checks its SHA-256 and bundles the framework with Rust helpers. To reuse a previously downloaded copy, set `FDE2E_CEF_ARCHIVE` to its absolute path. The same checksum check applies. The output is ad hoc signed for local acceptance.
+
+See the [OpenSpec requirements](openspec/specs) and [macOS parity checklist](openspec/macos-parity.md) for the accepted behavior and outstanding work.
+
+The acceptance script uses a fresh profile and Chromium's test keychain to avoid prompting for real credentials on each ad hoc build. Normal launches keep the macOS Keychain enabled. When the locally signed binary changes, macOS may ask for access again.

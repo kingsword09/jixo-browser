@@ -1,0 +1,7 @@
+schema: spec-driven
+context: |
+  Rust reimplementation of BioforestChain/dweb_browser next/kmp at
+  c3ea988e886b1944ade56017cb9bfc6a48862033 (MIT).
+  The first acceptance platform is Intel macOS 13.7.8.
+  Use official CEF and pinned Rust nightly with Cargo shared object storage.
+  Validate and archive each accepted change, then make a separate Git commit.
