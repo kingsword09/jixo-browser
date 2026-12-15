@@ -2,7 +2,7 @@
 //! module metadata are shared with the resource handler on the IO thread.
 use super::{Shell, current, local};
 use cef::*;
-use fde2e_browser::{library::Library, modules::Registry, profile::ProfileName};
+use fde2e_browser::{bundle::Bundle, library::Library, modules::Registry, profile::ProfileName};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 pub(super) struct Session {
@@ -17,6 +17,7 @@ impl Session {
         profile: ProfileName,
         context: RequestContext,
         options: &super::LaunchOptions,
+        assets: Option<Arc<Bundle>>,
     ) -> Option<Rc<Self>> {
         let library = match profile.library_dir(&options.data_dir) {
             Some(path) => Library::open(&path),
@@ -26,24 +27,24 @@ impl Session {
         .ok()?;
         let library = Arc::new(library);
         let mut registry = Registry::default();
-        if let Some(bundle) = &options.bundle
-            && (profile == options.profile || profile == bundle.profile(&options.profile))
-        {
-            registry.register(&bundle.app);
+        for entry in options.apps.values() {
+            let owns_assets = profile == entry.profile(&options.profile);
+            if profile == options.profile || owns_assets {
+                registry.register(entry.app());
+            }
+            let bundle = if owns_assets {
+                Some(Arc::clone(assets.as_ref()?))
+            } else {
+                None
+            };
+            if !local::register_bundle(&context, &entry.host(), bundle) {
+                eprintln!("Cannot reserve a local application origin");
+                return None;
+            }
         }
         let registry = Arc::new(registry);
         if !local::register(&context, Arc::clone(&library), Arc::clone(&registry)) {
             eprintln!("Cannot register local pages for the browser profile");
-            return None;
-        }
-        if let Some(bundle) = &options.bundle
-            && !local::register_bundle(
-                &context,
-                bundle,
-                profile == bundle.profile(&options.profile),
-            )
-        {
-            eprintln!("Cannot register the local application origin");
             return None;
         }
         Some(Rc::new(Self {
@@ -58,6 +59,7 @@ impl Session {
 pub(super) struct Pending {
     context: RequestContext,
     urls: Vec<String>,
+    assets: Option<Arc<Bundle>>,
 }
 
 pub(super) type Opening = HashMap<ProfileName, Pending>;
@@ -78,6 +80,15 @@ impl Shell {
     }
 
     pub(super) fn open_profile(&self, profile: ProfileName, address: &str) -> Option<()> {
+        self.open_with_assets(profile, address, None)
+    }
+
+    pub(super) fn open_with_assets(
+        &self,
+        profile: ProfileName,
+        address: &str,
+        assets: Option<Arc<Bundle>>,
+    ) -> Option<()> {
         if profile == self.normal.profile {
             return self.open_in(Rc::clone(&self.normal), address);
         }
@@ -111,6 +122,7 @@ impl Shell {
             Pending {
                 context,
                 urls: vec![address.into()],
+                assets,
             },
         );
         Some(())
@@ -119,7 +131,12 @@ impl Shell {
     fn profile_ready(&self, profile: &ProfileName) {
         let pending = self.opening.borrow_mut().remove(profile);
         let Some(pending) = pending else { return };
-        let Some(session) = Session::bind(profile.clone(), pending.context, &self.options) else {
+        let Some(session) = Session::bind(
+            profile.clone(),
+            pending.context,
+            &self.options,
+            pending.assets,
+        ) else {
             super::FAILED.set(true);
             self.window.close();
             return;

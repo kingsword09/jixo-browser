@@ -12,7 +12,7 @@ const LOOKUP: &str = r#"(async () => {
   if (app === null) return !a && apps.length === 1 && apps[0].id === "web.browser.dweb";
   if (app.id !== "local.demo.dweb" || app.short_name !== "Demo" || app.version !== "1.0.0" ||
       app.bundle_url || app.server || app.dweb_permissions.length || app.dweb_deeplinks.length ||
-      apps.length !== 2 || apps[1].id !== app.id || !a || !a.textContent.includes(app.short_name))
+      apps.length < 2 || !apps.some(m=>m.id===app.id) || !a || !a.textContent.includes(app.short_name))
     throw Error("Unexpected directory record");
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const r = a.getBoundingClientRect();
@@ -36,7 +36,12 @@ fn enter_link(shell: &Shell) {
 
 impl Driver {
     pub(super) fn bundle_step(&self, shell: &Shell) {
-        let Some(bundle) = &shell.options.bundle else {
+        let Some(bundle) = shell
+            .options
+            .selected_app
+            .as_ref()
+            .and_then(|id| shell.options.apps.get(id))
+        else {
             return;
         };
         let Some(tab) = shell.active() else { return };

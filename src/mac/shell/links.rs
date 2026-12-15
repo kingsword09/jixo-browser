@@ -1,9 +1,12 @@
 //! Host entry points for web.browser.dweb and dns.std.dweb.
 use super::{Action, Shell, current};
 use cef::*;
-use fde2e_browser::{browser_link::Target, library::PROVIDERS, modules::Link};
+use fde2e_browser::{
+    apps::Entry, browser_link::Target, bundle::Bundle, library::PROVIDERS, modules::Link,
+};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
+use std::sync::Arc;
 
 impl Shell {
     pub(super) fn dispatch_link(&self, link: &Link) -> bool {
@@ -14,7 +17,7 @@ impl Shell {
             if !tab.session.registry.contains(id) {
                 return false;
             }
-            return self.activate_app(id);
+            return self.activate_app(id, false);
         }
         let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
         let Some(address) = link.destination(provider) else {
@@ -45,8 +48,8 @@ impl Shell {
         true
     }
 
-    fn activate_app(&self, id: &str) -> bool {
-        let Some(bundle) = self.options.bundle.as_ref().filter(|b| b.app.id == id) else {
+    pub(super) fn activate_app(&self, id: &str, launching: bool) -> bool {
+        let Some(bundle) = self.options.apps.get(id) else {
             return false;
         };
         let profile = bundle.profile(&self.normal.profile);
@@ -69,7 +72,18 @@ impl Shell {
         if self.opening.borrow().contains_key(&profile) {
             return true;
         }
-        self.open_profile(profile, &origin).is_some()
+        if !self.loading_apps.borrow_mut().insert(id.to_owned()) {
+            return true;
+        }
+        if post_task(
+            ThreadId::FILE_USER_BLOCKING,
+            Some(&mut LoadApp::new(bundle.clone(), launching)),
+        ) == 0
+        {
+            self.loading_apps.borrow_mut().remove(id);
+            return false;
+        }
+        true
     }
 
     pub(super) fn clicked_link(&self, id: i32, raw: &str) {
@@ -93,6 +107,37 @@ wrap_task! {
                 && shell.tabs.borrow().active()==Some(self.id)
                 && shell.active().and_then(|t| t.scripts.document())==Some(self.document) {
                 shell.dispatch_link(&self.link);
+            }
+        }
+    }
+}
+
+// No CEF views or UI-owned state cross the thread boundary. Each activation
+// loads the pinned revision, rechecks its digest and inflates only that ZIP.
+wrap_task! {
+    struct LoadApp { entry: Entry, launching:bool }
+    impl Task {
+        fn execute(&self) {
+            let result=self.entry.load();
+            post_task(ThreadId::UI,Some(&mut ShowApp::new(self.entry.app().id.clone(),result,self.launching)));
+        }
+    }
+}
+
+wrap_task! {
+    struct ShowApp { id:String, result:Result<Arc<Bundle>,String>, launching:bool }
+    impl Task {
+        fn execute(&self) {
+            let Some(shell)=current() else {return;};
+            shell.loading_apps.borrow_mut().remove(&self.id);
+            let Some(entry)=shell.options.apps.get(&self.id) else {return;};
+            let opened=match &self.result {
+                Ok(assets)=>shell.open_with_assets(entry.profile(&shell.normal.profile),&entry.origin(),Some(Arc::clone(assets))).is_some(),
+                Err(e)=>{eprintln!("Cannot open {}: {e}",self.id);false}
+            };
+            if !opened && self.launching {
+                super::FAILED.set(true);
+                Action::Quit.later();
             }
         }
     }

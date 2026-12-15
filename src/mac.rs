@@ -108,11 +108,17 @@ wrap_browser_process_handler! {
 }
 
 pub fn run() -> Result<(), String> {
-    let options = Rc::new(LaunchOptions::parse(std::env::args().skip(1))?);
+    let mut options = LaunchOptions::parse(std::env::args().skip(1))?;
+    if let Some(command) = &options.management {
+        println!("{}", command.run(&options.catalog_dir())?);
+        return Ok(());
+    }
     if options.smoke {
         std::fs::create_dir(&options.data_dir)
             .map_err(|e| format!("Acceptance requires a fresh profile directory: {e}"))?;
     }
+    options.discover_apps()?;
+    let options = Rc::new(options);
     let cache_dir = options
         .profile
         .cache_dir(&options.data_dir)

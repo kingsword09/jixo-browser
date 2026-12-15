@@ -94,4 +94,26 @@ The second test command requires the upstream `plaoc` executable in PATH. The ap
 
 Choose the app in **DWeb 模块** or type `dweb://open?app_id=local.demo.dweb` with its actual ID. This restores the running app page when available. After you close all its tabs, opening the app again starts a new document in the same storage profile. Run either bundle test above to verify this behavior and private-session isolation.
 
-This is a frontend preview. Choose packages from sources you trust. The checksum verifies the supplied bytes and does not authenticate a publisher. Installation, automatic updates and the PLAOC server process are outside this preview.
+This is a frontend preview. Choose packages from sources you trust. The checksum verifies the supplied bytes and does not authenticate a publisher. The preview leaves the installation catalogue unchanged. Automatic updates and the PLAOC server process remain outstanding.
+
+## Persist local applications
+
+Use the signed executable to manage a local installation. Each command operates on the default profile unless you pass `--profile="工作"` or another name. Quit any existing window before changing the catalogue. A running browser takes its catalogue snapshot at launch.
+
+```sh
+browser="dist/Fde2e Browser.app/Contents/MacOS/Fde2e Browser"
+"$browser" --install-manifest="/absolute/path/to/metadata.json"
+"$browser" --list-apps
+"$browser" --open-app=local.demo.dweb
+```
+
+Replace the example ID with the value from the list. You can also use the DWeb 模块 menu, the address bar or `--url='dweb://open?app_id=local.demo.dweb'`. Quit the app before running the following management commands.
+
+```sh
+"$browser" --update-manifest="/absolute/path/to/newer/metadata.json"
+"$browser" --uninstall-app=local.demo.dweb
+```
+
+The profile's `local-apps.sqlite3` stores the verified ZIP and manifest in one transaction. The original files may then be moved. A replacement must have a strictly higher version using decimal components in KMP order. A new install, update or reinstall gets a separate web storage identity because these packages lack publisher authentication. Removal deletes the stored package record. Old CEF site data remains on disk. Preview a conflicting ID under a separate browser profile.
+
+`./scripts/test-bundle-macos.py --installed` exercises the release executable across processes. Add `--plaoc` to use the installed upstream packager. Both use disposable directories for the catalogue, each CEF run and the intentional database corruption test.

@@ -133,10 +133,20 @@ pub enum Link {
 
 impl Link {
     pub fn parse(raw: &str) -> Option<Self> {
-        Self::parse_in(raw, &Registry::default())
+        Self::parse_with(raw, |_| false)
+    }
+
+    // Startup arguments arrive before the profile catalogue is available.
+    // discover_apps must resolve this ID before CEF initialization.
+    pub(crate) fn launch(raw: &str) -> Option<Self> {
+        Self::parse_with(raw, crate::bundle::valid_id)
     }
 
     pub fn parse_in(raw: &str, registry: &Registry) -> Option<Self> {
+        Self::parse_with(raw, |id| registry.contains(id))
+    }
+
+    fn parse_with(raw: &str, accepts: impl Fn(&str) -> bool) -> Option<Self> {
         if raw.chars().any(char::is_control) {
             return None;
         }
@@ -149,7 +159,7 @@ impl Link {
                     let id = field(&url, "app_id")?;
                     return query(&id)
                         .map(Self::Open)
-                        .or_else(|| registry.contains(&id).then_some(Self::OpenApp(id)));
+                        .or_else(|| accepts(&id).then_some(Self::OpenApp(id)));
                 }
                 if !matches!(url.path(), "/" | "/query" | "/queryDeeplink" | "/search") {
                     return None;

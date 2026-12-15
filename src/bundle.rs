@@ -1,6 +1,6 @@
 //! Read the static frontend in a PLAOC/JMM distribution. No archive entry is
 //! extracted to disk and the server program is never served as a web asset.
-use crate::{modules, profile::ProfileName};
+use crate::modules;
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -14,15 +14,21 @@ use std::{
 use url::Url;
 use zip::ZipArchive;
 
-const MIB: u64 = 1024 * 1024;
-const ARCHIVE_LIMIT: u64 = 128 * MIB;
+pub(crate) const MIB: u64 = 1024 * 1024;
+pub(crate) const ARCHIVE_LIMIT: u64 = 128 * MIB;
 const WEB_LIMIT: u64 = 256 * MIB;
 const FILE_LIMIT: usize = 16_384;
 
-pub struct Bundle {
+#[derive(Clone)]
+pub(crate) struct Manifest {
     pub app: modules::WebApp,
-    pub host: String,
-    digest: String,
+    pub digest: String,
+    archive_name: String,
+    size: u64,
+}
+
+pub struct Bundle {
+    host: String,
     assets: HashMap<String, Arc<Vec<u8>>>,
 }
 
@@ -50,7 +56,7 @@ fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.ends_with(".dweb")
         && id.len() <= 249
         && modules::query(id).is_none()
@@ -84,10 +90,17 @@ fn regular_path(name: &str) -> bool {
         && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-impl Bundle {
-    pub fn load(manifest: &Path) -> Result<Self, String> {
-        let metadata: Value = serde_json::from_slice(&read_file(manifest, MIB)?)
-            .map_err(|e| format!("Invalid PLAOC metadata: {e}"))?;
+impl Manifest {
+    pub(crate) fn read(path: &Path) -> Result<(Self, Vec<u8>, Vec<u8>), String> {
+        let metadata = read_file(path, MIB)?;
+        let info = Self::parse(&metadata)?;
+        let zip = read_file(&path.with_file_name(&info.archive_name), ARCHIVE_LIMIT)?;
+        Ok((info, metadata, zip))
+    }
+
+    pub(crate) fn parse(metadata: &[u8]) -> Result<Self, String> {
+        let metadata: Value =
+            serde_json::from_slice(metadata).map_err(|e| format!("Invalid PLAOC metadata: {e}"))?;
         let field = |key: &str| {
             metadata[key]
                 .as_str()
@@ -110,15 +123,15 @@ impl Bundle {
             .as_u64()
             .filter(|n| *n > 0 && *n <= ARCHIVE_LIMIT)
             .ok_or("Invalid bundle_size")?;
-        let archive = read_file(&manifest.with_file_name(archive), ARCHIVE_LIMIT)?;
-        if archive.len() as u64 != size {
-            return Err("PLAOC bundle_size mismatch".into());
-        }
-        let digest = format!("{:x}", Sha256::digest(&archive));
-        if field("bundle_hash")? != format!("sha256:{digest}") {
-            return Err("PLAOC bundle_hash mismatch".into());
-        }
-        let assets = read_assets(&archive)?;
+        let digest = field("bundle_hash")?
+            .strip_prefix("sha256:")
+            .filter(|s| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+            .ok_or("Invalid PLAOC bundle_hash")?
+            .to_owned();
         Ok(Self {
             app: modules::WebApp {
                 id: id.into(),
@@ -126,26 +139,27 @@ impl Bundle {
                 short_name,
                 version,
             },
-            host: format!("www.{id}"),
             digest,
-            assets,
+            archive_name: archive,
+            size,
         })
     }
 
-    pub fn origin(&self) -> String {
-        format!("https://{}/", self.host)
+    pub(crate) fn verify(&self, archive: &[u8]) -> Result<Bundle, String> {
+        if archive.len() as u64 != self.size {
+            return Err("PLAOC bundle_size mismatch".into());
+        }
+        if self.digest != format!("{:x}", Sha256::digest(archive)) {
+            return Err("PLAOC bundle_hash mismatch".into());
+        }
+        Ok(Bundle {
+            host: format!("www.{}", self.app.id),
+            assets: read_assets(archive)?,
+        })
     }
+}
 
-    /// A local checksum identifies content, not a publisher. A different ZIP
-    /// claiming the same ID must not inherit the old package's credentials.
-    pub fn profile(&self, parent: &ProfileName) -> ProfileName {
-        ProfileName::new(
-            &self.app.id,
-            &format!("local:{}:{}", parent.key(), self.digest),
-        )
-        .expect("validated module and nonempty local content identity")
-    }
-
+impl Bundle {
     pub fn resource(&self, method: &str, raw: &str) -> Asset {
         let error = |status| Asset {
             status,
@@ -332,32 +346,21 @@ mod tests {
     #[test]
     fn scopes_url_decoding_and_binary_content() {
         let b = Bundle {
-            app: modules::WebApp {
-                id: "a.dweb".into(),
-                name: "Demo".into(),
-                short_name: "D".into(),
-                version: "1".into(),
-            },
             host: "www.a.dweb".into(),
-            digest: "1".into(),
             assets: HashMap::from([
                 ("index.html".into(), Arc::new(b"main".to_vec())),
                 ("子/a b.wasm".into(), Arc::new(vec![0, 42, 255])),
             ]),
         };
-        let get = |path: &str| b.resource("GET", &format!("{}{path}", b.origin()));
+        let get = |path: &str| b.resource("GET", &format!("https://www.a.dweb/{path}"));
         assert_eq!(&**get("?version=2").bytes, b"main");
         let wasm = get("%E5%AD%90/a%20b.wasm?v=3");
         assert_eq!(wasm.mime, "application/wasm");
         assert_eq!(*wasm.bytes, [0, 42, 255]);
         assert_eq!(get("a%2fb").status, 400);
         assert_eq!(get("usr/server/index.js").status, 404);
-        assert_eq!(b.resource("POST", &b.origin()).status, 405);
+        assert_eq!(b.resource("POST", "https://www.a.dweb/").status, 405);
         assert_eq!(b.resource("GET", "https://www.a.dweb:81/").status, 404);
         assert_eq!(b.resource("GET", "https://www.b.dweb/").status, 404);
-        assert_ne!(
-            b.profile(&ProfileName::default()),
-            b.profile(&ProfileName::browser("work").unwrap())
-        );
     }
 }

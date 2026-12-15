@@ -28,15 +28,13 @@ pub(super) fn register(
 
 pub(super) fn register_bundle(
     context: &RequestContext,
-    bundle: &Arc<Bundle>,
-    authorized: bool,
+    host: &str,
+    bundle: Option<Arc<Bundle>>,
 ) -> bool {
     context.register_scheme_handler_factory(
         Some(&CefString::from("https")),
-        Some(&CefString::from(bundle.host.as_str())),
-        Some(&mut BundleAssets::new(
-            authorized.then(|| Arc::clone(bundle)),
-        )),
+        Some(&CefString::from(host)),
+        Some(&mut BundleAssets::new(bundle)),
     ) != 0
 }
 

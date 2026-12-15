@@ -1,3 +1,4 @@
+pub mod apps;
 pub mod browser_link;
 pub mod bundle;
 pub mod javascript;
@@ -10,7 +11,7 @@ use browser_link::Target;
 use modules::Link;
 use profile::ProfileName;
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 pub const MAC_CEF_API_HASH: &[u8] = b"e01e9208f887490aa249d57f56761ab9c0c3f7ac";
 pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
@@ -18,7 +19,10 @@ pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
 pub struct LaunchOptions {
     pub url: String,
     pub data_dir: PathBuf,
-    pub bundle: Option<Arc<bundle::Bundle>>,
+    pub apps: apps::Catalog,
+    pub selected_app: Option<String>,
+    pub management: Option<apps::Management>,
+    fixture_store: Option<PathBuf>,
     pub bundle_test: bool,
     pub initial_link: Option<Link>,
     pub routes_test: bool,
@@ -40,6 +44,10 @@ impl LaunchOptions {
         let mut modules_test = false;
         let mut initial_link = None;
         let mut manifest = None;
+        let mut management = None;
+        let mut selected_app = None;
+        let mut fixture_store = None;
+        let mut has_url = false;
         let mut bundle_test = false;
         let mut javascript_test = false;
         let mut benchmark_tabs = None;
@@ -48,8 +56,14 @@ impl LaunchOptions {
         let mut smoke = false;
         for arg in args {
             if let Some(value) = arg.strip_prefix("--url=") {
-                initial_link = Link::parse(value);
-                url = if let Some(link) = &initial_link {
+                if has_url {
+                    return Err("Choose only one launch URL.".into());
+                }
+                has_url = true;
+                initial_link = Link::launch(value);
+                url = if matches!(initial_link, Some(Link::OpenApp(_))) {
+                    navigation::HOME.to_owned()
+                } else if let Some(link) = &initial_link {
                     if link.target() == Target::System {
                         return Err("System-browser handoff requires an interactive link.".into());
                     }
@@ -76,6 +90,21 @@ impl LaunchOptions {
                     "10" => Some(10),
                     _ => return Err("The benchmark requires 1, 5 or 10 tabs.".into()),
                 };
+                smoke = true;
+            } else if let Some(cmd) = apps::Management::parse(&arg) {
+                if management.replace(cmd).is_some() {
+                    return Err("Choose one application management command.".into());
+                }
+            } else if let Some(id) = arg.strip_prefix("--open-app=") {
+                if !bundle::valid_id(id) || selected_app.replace(id.to_owned()).is_some() {
+                    return Err("Choose one valid installed application ID.".into());
+                }
+            } else if let Some(directory) = arg.strip_prefix("--installed-bundle-test=") {
+                let directory = PathBuf::from(directory);
+                if !directory.is_absolute() || fixture_store.replace(directory).is_some() {
+                    return Err("Expected an absolute fixture catalogue directory.".into());
+                }
+                bundle_test = true;
                 smoke = true;
             } else if let Some(path) = arg.strip_prefix("--app-manifest=") {
                 if manifest.is_some() {
@@ -132,16 +161,30 @@ impl LaunchOptions {
                 "The smoke test needs a loopback URL and a separate data directory.".into(),
             );
         }
-        if (bundle_test && manifest.is_none())
-            || (manifest.is_some() && !bundle_test && (smoke || url != navigation::HOME))
+        if management.is_some()
+            && (has_url || smoke || manifest.is_some() || selected_app.is_some())
         {
-            return Err("Use --app-manifest by itself or with the dedicated bundle test.".into());
+            return Err("Application management cannot be combined with a browser launch.".into());
         }
-        let bundle = manifest
-            .as_deref()
-            .map(bundle::Bundle::load)
-            .transpose()?
-            .map(Arc::new);
+        if (manifest.is_some() && selected_app.is_some())
+            || (bundle_test
+                && (manifest.is_some() == fixture_store.is_some()
+                    || fixture_store.is_some() != selected_app.is_some()))
+            || (!bundle_test
+                && (manifest.is_some() || selected_app.is_some())
+                && (smoke || has_url))
+        {
+            return Err("Choose one app launch mode or its matching dedicated bundle test.".into());
+        }
+        if let Some(Link::OpenApp(id)) = &initial_link {
+            selected_app = Some(id.clone());
+        }
+        let mut apps = apps::Catalog::new();
+        if let Some(path) = manifest {
+            let preview = apps::Entry::preview(&path)?;
+            selected_app = Some(preview.app().id.clone());
+            apps.insert(preview.app().id.clone(), preview);
+        }
         let data_dir = match data_dir {
             Some(path) => path,
             None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set.")?)
@@ -150,7 +193,10 @@ impl LaunchOptions {
         Ok(Self {
             url,
             data_dir,
-            bundle,
+            apps,
+            selected_app,
+            management,
+            fixture_store,
             bundle_test,
             initial_link,
             modules_test,
@@ -162,6 +208,33 @@ impl LaunchOptions {
             benchmark_tabs,
             profile,
         })
+    }
+
+    pub fn catalog_dir(&self) -> PathBuf {
+        self.profile
+            .library_dir(&self.data_dir)
+            .expect("launch profile is persistent")
+    }
+
+    pub fn discover_apps(&mut self) -> Result<(), String> {
+        let directory = self
+            .fixture_store
+            .clone()
+            .unwrap_or_else(|| self.catalog_dir());
+        let installed = apps::discover(&directory)?;
+        for (id, entry) in installed {
+            if self.apps.insert(id, entry).is_some() {
+                return Err("This application is installed. Use --open-app or choose a separate preview profile.".into());
+            }
+        }
+        if self
+            .selected_app
+            .as_ref()
+            .is_some_and(|id| !self.apps.contains_key(id))
+        {
+            return Err("Application is not installed in this profile.".into());
+        }
+        Ok(())
     }
 }
 
@@ -183,6 +256,49 @@ mod tests {
         let options = parse("5", "http://127.0.0.1:4343/").unwrap();
         assert!(options.smoke);
         assert_eq!(options.benchmark_tabs, Some(5));
+    }
+
+    #[test]
+    fn separates_store_operations_from_launch_and_fixture_modes() {
+        for args in [
+            vec!["--list-apps", "--uninstall-app=demo.dweb"],
+            vec!["--open-app=demo.dweb", "--install-manifest=a"],
+            vec!["--update-manifest=a", "--url=https://example.org"],
+            vec!["--open-app=web.browser.dweb"],
+            vec![
+                "--open-app=demo.dweb",
+                "--bundle-test",
+                "--url=http://127.0.0.1:80/",
+                "--data-dir=/tmp/fde2e",
+            ],
+            vec![
+                "--installed-bundle-test=/tmp/example",
+                "--open-app=demo.dweb",
+            ],
+        ] {
+            assert!(LaunchOptions::parse(args.into_iter().map(String::from)).is_err());
+        }
+    }
+
+    #[test]
+    fn requires_a_registered_app_for_launch_links() {
+        let mut options = LaunchOptions::parse([
+            "--url=dweb://open?app_id=local.demo.dweb".into(),
+            format!(
+                "--data-dir={}",
+                std::env::temp_dir()
+                    .join(format!("fde2e-empty-{}", getrandom::u64().unwrap()))
+                    .display()
+            ),
+        ])
+        .unwrap();
+        assert_eq!(options.selected_app.as_deref(), Some("local.demo.dweb"));
+        assert!(
+            options
+                .discover_apps()
+                .unwrap_err()
+                .contains("not installed")
+        );
     }
 
     #[test]

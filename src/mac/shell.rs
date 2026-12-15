@@ -208,6 +208,7 @@ struct Shell {
     normal: Rc<Session>,
     mounted: RefCell<std::rc::Weak<Session>>,
     opening: RefCell<profiles::Opening>,
+    loading_apps: RefCell<std::collections::HashSet<String>>,
     transfers: downloads::Transfers,
 }
 
@@ -226,6 +227,7 @@ impl Shell {
             options.profile.clone(),
             request_context_get_global_context()?,
             &options,
+            None,
         )?;
         let shell = Rc::new(Shell {
             window: window.clone(),
@@ -240,11 +242,12 @@ impl Shell {
             mounted: RefCell::new(Rc::downgrade(&normal)),
             normal,
             opening: RefCell::default(),
+            loading_apps: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
-        if let Some(bundle) = &shell.options.bundle {
+        if let Some(id) = &shell.options.selected_app {
             shell.open(&shell.options.url)?;
-            shell.open_profile(bundle.profile(&shell.normal.profile), &bundle.origin())?;
+            shell.activate_app(id, true).then_some(())?;
             if shell.options.bundle_test {
                 Action::Test.later();
             }

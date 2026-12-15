@@ -58,6 +58,94 @@ def pack_with_cli(folder):
     return folder / "packed/metadata.json"
 
 
+class Installation:
+    """Every command goes through the release executable in a new process."""
+
+    def __init__(self, binary, root):
+        self.binary = binary
+        self.directory = root / "installed"
+        self.db = self.directory / "local-apps.sqlite3"
+
+    def run(self, *args, reject=None):
+        result = subprocess.run([self.binary, f"--data-dir={self.directory}", *args],
+                                text=True, capture_output=True, timeout=12)
+        if reject is None:
+            assert result.returncode == 0, (result.stderr, args)
+        else:
+            assert result.returncode != 0 and reject in result.stderr, (result.stderr, args)
+        return result.stdout.strip()
+
+    def versions(self, *args):
+        return {item["id"]: item["version"] for item in json.loads(self.run("--list-apps", *args))}
+
+    def snapshot(self):
+        with sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True) as db:
+            return db.execute("SELECT revision, metadata, archive FROM applications WHERE id=?", (APP_ID,)).fetchone()
+
+    def prepare(self, source):
+        root = self.directory.parent
+        old = root / "old.zip"
+        with zipfile.ZipFile(old, "w", zipfile.ZIP_DEFLATED) as output:
+            output.writestr("usr/www/index.html", "<title>old-version</title>")
+        valid = json.loads(source.read_text())
+        archive = source.parent / valid["bundle_url"]
+        legacy = valid | {"version": "0.9.9", "bundle_url": "./old.zip", "bundle_size": old.stat().st_size,
+                          "bundle_hash": "sha256:" + hashlib.sha256(old.read_bytes()).hexdigest()}
+        old_manifest = root / "previous.json"
+        install = f"--install-manifest={old_manifest}"
+        update = f"--update-manifest={source}"
+        old_manifest.write_text(json.dumps(legacy))
+        assert self.versions() == {} and not self.directory.exists()
+        self.run(update, reject="not installed")
+        self.run(install)
+        self.run(install, reject="already installed")
+        self.run(f"--update-manifest={old_manifest}", reject="newer application version")
+        assert self.versions("--profile=工作") == {}
+        self.run(install, "--profile=工作")
+        self.other = "second.demo.dweb"
+        old_manifest.write_text(json.dumps(legacy | {"id": self.other}))
+        self.run(install)
+        assert self.versions() == {APP_ID: "0.9.9", self.other: "0.9.9"}
+        previous = self.snapshot()
+        old_manifest.write_text(json.dumps(legacy | {"version": "0.9.1"}))
+        self.run(f"--update-manifest={old_manifest}", reject="newer application version")
+        old_manifest.write_text(json.dumps(legacy | {"version": "2.0", "bundle_hash": "sha256:" + "0" * 64}))
+        self.run(f"--update-manifest={old_manifest}", reject="bundle_hash mismatch")
+        assert self.snapshot() == previous
+        # Force an error inside the real write transaction on this throwaway database.
+        with sqlite3.connect(self.db) as db:
+            db.execute("CREATE TRIGGER reject_write BEFORE INSERT ON applications "
+                       "BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END")
+        self.run(update, reject="fixture write failure")
+        assert self.snapshot() == previous
+        with sqlite3.connect(self.db) as db:
+            db.execute("DROP TRIGGER reject_write")
+        self.run(update)
+        current = self.snapshot()
+        assert current[0] != previous[0] and current[2] == archive.read_bytes()
+        for path in [source, archive, old, old_manifest]:
+            path.unlink()
+        assert self.versions() == {APP_ID: "1.0.0", self.other: "0.9.9"}
+        assert self.versions("--profile=工作") == {APP_ID: "0.9.9"}
+        print("Two installed apps, isolated profiles, rollback and upgrade confirmed after source removal.", flush=True)
+
+    def finish(self, launch):
+        # Damage only a fresh temporary installation and verify the real host refuses to serve it.
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE applications SET archive=zeroblob(length(archive)) WHERE id=?", (APP_ID,))
+        corrupt = list(launch)
+        corrupt[1] = f"--data-dir={self.directory.parent / 'corrupt-profile'}"
+        result = subprocess.run(corrupt, capture_output=True, text=True, timeout=20)
+        assert result.returncode != 0 and "bundle_hash mismatch" in result.stderr, result.stderr
+        assert "Bundle report" not in result.stdout
+        self.run(f"--uninstall-app={APP_ID}")
+        self.run(f"--uninstall-app={APP_ID}", reject="not installed")
+        self.run(f"--open-app={APP_ID}", reject="not installed in this profile")
+        assert self.snapshot() is None and self.versions() == {self.other: "0.9.9"}
+        assert self.versions("--profile=工作") == {APP_ID: "0.9.9"}
+        print("Stored ZIP corruption refused. Uninstall left the second app and named profile intact.")
+
+
 class StartPage(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = b"<!doctype html><title>Ordinary profile</title>"
@@ -75,6 +163,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
     parser.add_argument("--plaoc", action="store_true", help="use the installed plaoc CLI for the valid package")
+    parser.add_argument("--installed", action="store_true", help="exercise the persistent application store")
     args = parser.parse_args()
     app = args.app.resolve() / "Contents/MacOS/Fde2e Browser"
     with tempfile.TemporaryDirectory(prefix="fde2e-package-") as temp, (
@@ -99,12 +188,20 @@ def main():
             assert result.returncode != 0 and expected in result.stderr and not profile.exists(), result.stderr
         print("Rejected six malformed packages before creating a browser profile.", flush=True)
         if args.plaoc:
-            command[2] = f"--app-manifest={pack_with_cli(root)}"
+            manifest = pack_with_cli(root)
         else:
             manifest.write_text(json.dumps(pack(root)))
+        if args.installed:
+            installation = Installation(app, root)
+            installation.prepare(manifest)
+            command[2:4] = [f"--open-app={APP_ID}", f"--installed-bundle-test={installation.directory}"]
+        else:
+            command[2] = f"--app-manifest={manifest}"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=35)
+            if result.returncode == 0 and args.installed:
+                installation.finish(command)
         finally:
             server.shutdown()
         print(result.stdout.strip())
