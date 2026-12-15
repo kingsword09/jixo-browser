@@ -23,6 +23,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAp
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSObject"] }
 
 [dependencies]
+base64 = "0.23.1"
+sha2 = "0.10.9"
 getrandom = "0.4"
 rusqlite = "0.37"
 url = "2.5"

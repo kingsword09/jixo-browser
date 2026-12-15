@@ -5,8 +5,8 @@ use cef::*;
 use fde2e_browser::library::{DOMAIN, Library, ORIGIN};
 use std::sync::{Arc, Mutex};
 
-pub(super) fn register(library: Arc<Library>) -> bool {
-    register_scheme_handler_factory(
+pub(super) fn register(context: &RequestContext, library: Arc<Library>) -> bool {
+    context.register_scheme_handler_factory(
         Some(&CefString::from("https")),
         Some(&CefString::from(DOMAIN)),
         Some(&mut LocalPages::new(library)),
@@ -73,7 +73,7 @@ wrap_resource_handler! {
 }
 
 wrap_request_handler! {
-    pub(super) struct LocalNavigation;
+    pub(super) struct LocalNavigation { library: Arc<Library> }
     impl RequestHandler {
         fn on_before_browse(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32) -> i32 {
             let Some(request)=request else {return 0};
@@ -81,11 +81,11 @@ wrap_request_handler! {
             if !target.starts_with(ORIGIN) {return 0;}
             let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame) else {return 1;};
             if frame.is_main()==0 || redirect!=0 {return 1;}
-            if shell.library.page(&target).is_some() {return 0;}
             let id=browser.identifier();
+            if self.library.page(&target).is_some() {return 0;}
             let source=CefString::from(&frame.url()).to_string();
             if shell.tabs.borrow().active()==Some(id)
-                && let Some(change)=shell.library.action(&source,&target,gesture!=0) {
+                && let Some(change)=self.library.action(&source,&target,gesture!=0) {
                 Action::ChangeLibrary(id,change).later();
             }
             1
@@ -100,9 +100,10 @@ wrap_load_handler! {
             if !(200..300).contains(&status) {return;}
             if let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame)
                 && frame.is_main()!=0
-                && let Some(tab)=shell.tabs.borrow().get(browser.identifier()) {
+                && let Some(tab)=shell.tabs.borrow().get(browser.identifier())
+                && !tab.session.profile.is_private() {
                 let url=CefString::from(&frame.url()).to_string();
-                if let Err(e)=shell.library.visit(&url,&tab.title) {eprintln!("Cannot save history: {e}");}
+                if let Err(e)=tab.session.library.visit(&url,&tab.title) {eprintln!("Cannot save history: {e}");}
             }
         }
     }

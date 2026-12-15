@@ -1,5 +1,7 @@
 pub mod library;
 pub mod navigation;
+pub mod profile;
+use profile::ProfileName;
 
 use std::path::PathBuf;
 
@@ -11,11 +13,15 @@ pub struct LaunchOptions {
     pub data_dir: PathBuf,
     pub smoke: bool,
     pub navigation_test: bool,
+    pub profiles_test: bool,
+    pub profile: ProfileName,
 }
 
 impl LaunchOptions {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut url = navigation::HOME.to_owned();
+        let mut profile = ProfileName::default();
+        let mut profiles_test = false;
         let mut navigation_test = false;
         let mut data_dir = None;
         let mut smoke = false;
@@ -32,6 +38,11 @@ impl LaunchOptions {
                     return Err("The data directory must be an absolute path.".into());
                 }
                 data_dir = Some(path);
+            } else if let Some(name) = arg.strip_prefix("--profile=") {
+                profile = ProfileName::browser(name).ok_or("The profile needs a name.")?;
+            } else if arg == "--profiles-test" {
+                profiles_test = true;
+                smoke = true;
             } else if arg == "--navigation-test" {
                 navigation_test = true;
                 smoke = true;
@@ -40,6 +51,9 @@ impl LaunchOptions {
             } else {
                 return Err(format!("Unknown argument {arg}"));
             }
+        }
+        if profiles_test && navigation_test {
+            return Err("Run one acceptance flow at a time.".into());
         }
         let local_fixture = url
             .strip_prefix("http://127.0.0.1:")
@@ -61,6 +75,8 @@ impl LaunchOptions {
             data_dir,
             smoke,
             navigation_test,
+            profiles_test,
+            profile,
         })
     }
 }

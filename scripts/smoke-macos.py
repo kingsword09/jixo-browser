@@ -2,6 +2,8 @@
 """Verify a sandboxed CEF renderer, its page frames and orderly host exit."""
 
 import argparse
+import base64
+import hashlib
 import ctypes
 import http.server
 import pathlib
@@ -18,7 +20,26 @@ ATTACHMENT = bytes(range(256)) * 8192
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path in ("/first", "/second", "/popup"):
+        if self.path.startswith("/scope/"):
+            self.server.visits.append(self.path)
+            self.respond(200, "text/html", b"""<!doctype html><meta charset=utf-8>
+<a style="position:fixed;inset:0" href="/scope/popup" target="_blank">Open popup</a>
+<script>
+const name = location.pathname.split("/").pop();
+const cookie = () => document.cookie.split("; ").find(c => c.startsWith("scope="))?.slice(6) || "";
+const stored = () => localStorage.getItem("scope") || "";
+const expected = name === "popup" ? "a" : name.startsWith("read-") ? name.slice(5) : "";
+let valid = cookie() === expected && stored() === expected;
+if (valid && !expected) {
+  document.cookie = "scope=" + name + "; Max-Age=3600; Path=/; SameSite=Lax";
+  localStorage.setItem("scope", name);
+  valid = cookie() === name && stored() === name;
+}
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  document.title = (valid ? "scope-" : "storage-failed-") + name;
+}));
+</script>""")
+        elif self.path in ("/first", "/second", "/popup"):
             self.server.visits.append(self.path)
             if self.path == "/second":
                 page = b"""<!doctype html><meta charset=utf-8>
@@ -128,11 +149,39 @@ def verify_library(profile, port):
         db.close()
 
 
+def verify_profiles(profile, port, visits):
+    origin = f"http://127.0.0.1:{port}/scope/"
+    assert visits == ["/scope/" + path for path in (
+        "normal", "named", "a", "read-a", "popup", "b", "reset", "read-named", "read-normal"
+    )], visits
+    key = b"web.browser.dweb/" + base64.urlsafe_b64encode("工作 / Mac".encode())
+    named = profile / ("Profile-" + hashlib.sha256(key).hexdigest())
+    databases = list(profile.rglob("browser-library.sqlite3"))
+    assert len(databases) == 2, databases
+    for directory, name in ((profile, "normal"), (named, "named")):
+        db = sqlite3.connect((directory / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True)
+        try:
+            history = set(db.execute("SELECT url FROM visits"))
+            assert history == {(origin + name,), (origin + "read-" + name,)}, history
+            bookmarks = db.execute("SELECT url FROM bookmarks").fetchall()
+            assert bookmarks == [(origin + name,)], bookmarks
+        finally:
+            db.close()
+    print("Two persistent libraries verified. No private visits or private bookmarks found.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Fde2e Browser.app"))
-    parser.add_argument("--navigation", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--navigation", action="store_true")
+    group.add_argument("--profiles", action="store_true")
     args = parser.parse_args()
+    page, mode = "", "--smoke-test"
+    if args.navigation:
+        page, mode = "first", "--navigation-test"
+    elif args.profiles:
+        page, mode = "scope/normal", "--profiles-test"
     app = args.app.resolve()
     executable = app / "Contents/MacOS/Fde2e Browser"
     with tempfile.TemporaryDirectory(prefix="fde2e-smoke-") as temp, (
@@ -149,15 +198,18 @@ def main():
                 browser = subprocess.Popen(
                     [
                         str(executable),
-                        f"--url=http://127.0.0.1:{server.server_port}/" + ("first" if args.navigation else ""),
+                        f"--url=http://127.0.0.1:{server.server_port}/{page}",
                         f"--data-dir={temp}/profile",
-                        "--navigation-test" if args.navigation else "--smoke-test",
+                        mode,
                     ],
                     stdout=output,
                     stderr=subprocess.STDOUT,
                 )
                 try:
-                    if args.navigation:
+                    if args.profiles:
+                        assert browser.wait(timeout=45) == 0, "Profile acceptance failed."
+                        verify_profiles(pathlib.Path(temp) / "profile", server.server_port, server.visits)
+                    elif args.navigation:
                         assert browser.wait(timeout=45) == 0, "Navigation acceptance failed."
                         assert server.visits[0] == server.visits[-1] == "/first", server.visits
                         assert "/popup" in server.visits, server.visits
@@ -183,7 +235,11 @@ def main():
                             browser.kill()
                             browser.wait()
             trace = log.read_text()
-            if args.navigation:
+            if args.profiles:
+                assert "Observers can only be added once" not in trace, trace
+                assert "CEF profile contexts, private session reset and popup inheritance confirmed" in trace, trace
+                print(trace.strip())
+            elif args.navigation:
                 assert "Native macOS save panel confirmed" in trace, trace
                 assert "Mac window controls, resize and restore confirmed" in trace, trace
                 assert "CEF download paused" in trace and "CEF download resumed" in trace, trace
@@ -201,7 +257,9 @@ def main():
             raise
         finally:
             server.shutdown()
-    if args.navigation:
+    if args.profiles:
+        print("macOS x64 acceptance passed: cookies, localStorage, named and private sessions, tabs and popup.")
+    elif args.navigation:
         print("macOS x64 acceptance passed: navigation, tabs, popup, home, bookmarks, history and provider.")
     else:
         print("macOS x64 acceptance passed: renderer, JavaScript, animation and clean shutdown.")

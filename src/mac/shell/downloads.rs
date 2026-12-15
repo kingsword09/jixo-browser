@@ -2,7 +2,9 @@
 //! on the UI thread. No DownloadItem reference survives its callback.
 use super::{Action, Command, Page, Shell, current};
 use cef::*;
+use fde2e_browser::library::Library;
 use fde2e_browser::library::downloads::{Control, Status};
+use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -11,6 +13,7 @@ use std::{
 };
 
 struct Transfer {
+    library: Arc<Library>,
     row: i64,
     status: Status,
     rendered: Instant,
@@ -19,17 +22,17 @@ struct Transfer {
 
 #[derive(Default)]
 pub(super) struct Transfers {
-    active: RefCell<HashMap<u32, Transfer>>,
+    active: RefCell<HashMap<(i32, u32), Transfer>>,
     refresh_pending: Cell<bool>,
 }
 
 impl Transfers {
-    pub(super) fn control(&self, row: i64, control: Control) {
+    pub(super) fn control(&self, library: &Arc<Library>, row: i64, control: Control) {
         let callback = self
             .active
             .borrow()
             .values()
-            .find(|transfer| transfer.row == row)
+            .find(|transfer| transfer.row == row && Arc::ptr_eq(&transfer.library, library))
             .and_then(|transfer| transfer.callback.clone());
         if current().is_some_and(|s| s.options.navigation_test) {
             println!(
@@ -116,23 +119,26 @@ wrap_download_handler! {
             i32::from(matches!(url::Url::parse(&url),Ok(parsed) if matches!(parsed.scheme(),"https"|"http"|"blob"|"data")))
         }
 
-        fn on_before_download(&self,_browser:Option<&mut Browser>,item:Option<&mut DownloadItem>,suggestion:Option<&CefString>,callback:Option<&mut BeforeDownloadCallback>) -> i32 {
+        fn on_before_download(&self,browser:Option<&mut Browser>,item:Option<&mut DownloadItem>,suggestion:Option<&CefString>,callback:Option<&mut BeforeDownloadCallback>) -> i32 {
             let (Some(shell),Some(item),Some(callback))=(current(),item,callback) else {return 0};
             let name=suggestion.map(ToString::to_string).unwrap_or_default();
             let url=CefString::from(&item.url()).to_string();
             let Some((path,show_dialog))=destination(&shell,&url,&name) else {return 0};
             let mime=CefString::from(&item.mime_type()).to_string();
-            let row=match shell.library.begin_download(&name,&mime,item.total_bytes()) {
+            let Some(browser)=browser else {return 0};
+            let Some(session)=shell.session_for(browser.identifier()) else {return 0};
+            let library=Arc::clone(&session.library);
+            let row=match library.begin_download(&name,&mime,item.total_bytes()) {
                 Ok(id)=>id,
                 Err(e)=>{eprintln!("Cannot create download record: {e}");return 0}
             };
-            shell.transfers.active.borrow_mut().insert(item.id(),Transfer{row,callback:None,status:Status::Choosing,rendered:Instant::now()});
+            shell.transfers.active.borrow_mut().insert((browser.identifier(),item.id()),Transfer{library,row,callback:None,status:Status::Choosing,rendered:Instant::now()});
             callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())),i32::from(show_dialog));
             shell.transfers.schedule_refresh();
             1
         }
 
-        fn on_download_updated(&self,_browser:Option<&mut Browser>,item:Option<&mut DownloadItem>,callback:Option<&mut DownloadItemCallback>) {
+        fn on_download_updated(&self,browser:Option<&mut Browser>,item:Option<&mut DownloadItem>,callback:Option<&mut DownloadItemCallback>) {
             let (Some(shell),Some(item))=(current(),item) else {return};
             if item.is_valid()==0 {return;}
             let status=if item.is_complete()!=0 {Status::Complete}
@@ -141,11 +147,13 @@ wrap_download_handler! {
                 else if item.is_paused()!=0 {Status::Paused}
                 else if item.is_in_progress()!=0 {Status::Running}
                 else {return};
-            let id=item.id();
-            let (row,redraw)={
+            let Some(browser)=browser else {return};
+            let id=(browser.identifier(),item.id());
+            let (library,row,redraw)={
                 let mut live=shell.transfers.active.borrow_mut();
                 // CEF may send the first change before on_before_download.
                 let Some(transfer)=live.get_mut(&id) else {return};
+                let library=Arc::clone(&transfer.library);
                 let row=transfer.row;
                 let redraw=status!=transfer.status || transfer.rendered.elapsed()>=Duration::from_secs(2);
                 if redraw {
@@ -155,10 +163,10 @@ wrap_download_handler! {
                 }
                 if !status.active() {live.remove(&id);}
                 else if let Some(callback)=callback { transfer.callback=Some(callback.clone()); }
-                (row,redraw)
+                (library,row,redraw)
             };
             let path=CefString::from(&item.full_path()).to_string();
-            if let Err(e)=shell.library.update_download(row,status,item.received_bytes(),item.total_bytes(),&path) {
+            if let Err(e)=library.update_download(row,status,item.received_bytes(),item.total_bytes(),&path) {
                 eprintln!("Cannot update download: {e}");
             }
             if redraw {shell.transfers.schedule_refresh();}

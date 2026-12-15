@@ -113,7 +113,11 @@ pub fn run() -> Result<(), String> {
         std::fs::create_dir(&options.data_dir)
             .map_err(|e| format!("Acceptance requires a fresh profile directory: {e}"))?;
     }
-    std::fs::create_dir_all(options.data_dir.join("Default"))
+    let cache_dir = options
+        .profile
+        .cache_dir(&options.data_dir)
+        .ok_or("A persistent launch profile is required.")?;
+    std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
     let api = unsafe { sys::cef_api_hash(sys::CEF_API_VERSION_LAST, 0) };
     if api.is_null() || unsafe { CStr::from_ptr(api) }.to_bytes() != MAC_CEF_API_HASH {
@@ -124,7 +128,7 @@ pub fn run() -> Result<(), String> {
     let settings = Settings {
         command_line_args_disabled: 1,
         root_cache_path: CefString::from(options.data_dir.to_string_lossy().as_ref()),
-        cache_path: CefString::from(options.data_dir.join("Default").to_string_lossy().as_ref()),
+        cache_path: CefString::from(cache_dir.to_string_lossy().as_ref()),
         ..Settings::default()
     };
     let mut app = DesktopApp::new(Rc::clone(&options));

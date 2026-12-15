@@ -150,6 +150,7 @@ impl Controls {
                     *id,
                     t.label().chars().take(80).collect::<String>(),
                     t.address.clone(),
+                    t.session.library.bookmarked(&t.address).unwrap_or(false),
                 )
             })
             .collect::<Vec<_>>();
@@ -160,7 +161,7 @@ impl Controls {
         self.count
             .set_text(Some(&CefString::from(len.to_string().as_str())));
         self.tabs.remove_all_child_views();
-        for (id, title, address) in visible {
+        for (id, title, address, saved) in visible {
             let selected = id == active;
             let color = if selected { SELECTED } else { SURFACE };
             let close = address != HOME || len > 1;
@@ -169,7 +170,7 @@ impl Controls {
             } else {
                 title.trim()
             };
-            let label = if shell.library.bookmarked(&address).unwrap_or(false) {
+            let label = if saved {
                 format!("★ {label}")
             } else {
                 label.into()
@@ -223,11 +224,18 @@ impl Controls {
                 (Action::Library(Page::Engines), "搜索引擎".into()),
                 (Action::Library(Page::Downloads), "下载    ⌘J".into()),
                 (Action::New, "新建标签页    ⌘T".into()),
+                (Action::NewPrivate, "新建无痕会话    ⇧⌘N".into()),
+                (Action::NewNormal, "新建普通标签页    ⌘N".into()),
             ];
             if let Some(tab) = shell.active()
                 && recordable(&tab.address)
             {
-                let label = if shell.library.bookmarked(&tab.address).unwrap_or(false) {
+                let label = if tab
+                    .session
+                    .library
+                    .bookmarked(&tab.address)
+                    .unwrap_or(false)
+                {
                     "移除书签    ⌘D"
                 } else {
                     "添加书签    ⌘D"

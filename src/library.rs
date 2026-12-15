@@ -139,7 +139,14 @@ pub fn recordable(input: &str) -> bool {
 
 impl Library {
     pub fn open(profile: &Path) -> Result<Self> {
-        let db = Connection::open(profile.join(DATABASE))?;
+        Self::from_connection(Connection::open(profile.join(DATABASE))?)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(db: Connection) -> Result<Self> {
         db.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS bookmarks (

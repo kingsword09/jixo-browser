@@ -1,5 +1,6 @@
 //! Runs only with the isolated loopback navigation fixture. No debugging port,
 //! web-exposed host commands or global macOS input permissions are required.
+mod profiles;
 use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
 use cef::*;
 use fde2e_browser::library::{Page, downloads::Status};
@@ -32,7 +33,11 @@ fn click_local_link(
     let Some(frame) = browser.main_frame() else {
         return false;
     };
-    if shell
+    let Some(tab) = shell.active() else {
+        return false;
+    };
+    if tab
+        .session
         .library
         .page(&CefString::from(&frame.url()).to_string())
         != Some(page)
@@ -87,8 +92,8 @@ fn cancel_fixture_dialog() -> bool {
 }
 
 impl Driver {
-    pub(super) fn on_title(&self, title: &str) {
-        if self.stage.get() == 0 && title == "nav-first" {
+    pub(super) fn on_title(&self, title: &str, start: &str) {
+        if self.stage.get() == 0 && title == start {
             self.stage.set(1);
             Action::Test.later();
         }
@@ -100,6 +105,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.profiles_test {
+            return self.profile_step(shell);
+        }
         if !shell.options.navigation_test {
             return;
         }
@@ -112,7 +120,7 @@ impl Driver {
         let stage = self.stage.get();
         let title = tab.title.as_str();
         let transfer = || {
-            shell
+            tab.session
                 .library
                 .latest_download()
                 .ok()
@@ -233,7 +241,9 @@ impl Driver {
             {
                 self.advance()
             }
-            17 if shell.library.provider_index().ok() == Some(1) && browser.is_loading() == 0 => {
+            17 if tab.session.library.provider_index().ok() == Some(1)
+                && browser.is_loading() == 0 =>
+            {
                 shell.navigate(&shell.options.url);
                 self.advance();
             }

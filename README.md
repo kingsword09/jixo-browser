@@ -37,3 +37,16 @@ Press ⌘D to save or remove a bookmark, ⇧⌘B to show bookmarks and ⌘Y to s
 Choose 下载 on the home page or press ⌘J to see transfers. A regular download opens the macOS save dialog. Active transfers support pause, resume and cancellation. Removing a completed record leaves the saved file intact. A transfer without a live CEF callback after restart is marked interrupted.
 
 The navigation acceptance flow serves three local transfers. It compares a 2 MiB attachment byte-for-byte after pause and resume, cancels the second transfer through the downloads page, and checks that a third transfer opens a real macOS save panel before canceling it. All suggested test destinations are under the disposable profile.
+
+## Browser profiles
+
+Use ⇧⌘N for a new private session, ⌘T to add a tab to the current session, and ⌘N for a tab in the ordinary launch profile. Private tabs show 无痕 in the tab strip, overview and window title. Their web storage and application library are memory-only. Private visits are skipped. Closing the last private tab ends the session. Files saved to disk remain at the chosen destination.
+
+To choose a persistent profile at launch, quit the application and run the executable with a name.
+
+```sh
+"dist/Fde2e Browser.app/Contents/MacOS/Fde2e Browser" --profile="工作"
+./scripts/smoke-macos.py --profiles
+```
+
+The default profile uses the original library location and CEF's Default directory. Named profiles have separate directories derived from the module and name. The test verifies storage and bookmarks across tabs and popups, reopens a private session after closing its last view, switches back to a live document and inspects the two disk databases after exit.

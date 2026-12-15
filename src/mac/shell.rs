@@ -2,20 +2,23 @@ mod acceptance;
 mod controls;
 mod downloads;
 mod local;
+mod profiles;
+use profiles::Session;
 
 use super::{BROWSERS, FAILED, SMOKE_PASSED};
 use cef::*;
 use controls::Controls;
+use fde2e_browser::library::Library;
 use fde2e_browser::{
     LaunchOptions, SMOKE_TITLE,
-    library::{Change, Library, PROVIDERS, Page},
+    library::{Change, PROVIDERS, Page},
     navigation::{self, HOME, TabSet},
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
+use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::Arc,
 };
 
 thread_local! {
@@ -45,10 +48,13 @@ pub(super) fn close_window() {
 #[derive(Clone, Copy, Debug)]
 enum Action {
     New,
+    NewPrivate,
+    NewNormal,
     Select(i32),
     Close(i32),
     Detach(i32),
     ReleaseView(i32),
+    CloseDetached(i32),
     Back,
     Forward,
     Reload,
@@ -100,6 +106,7 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
     if key.is_empty() {
         key = match event.keyCode() {
             17 => "t",
+            45 => "n",
             13 => "w",
             12 => "q",
             37 => "l",
@@ -112,6 +119,8 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
     }
     let action = match key.as_str() {
         "t" => Action::New,
+        "n" if flags.contains(Flags::Shift) => Action::NewPrivate,
+        "n" => Action::NewNormal,
         "w" if flags.contains(Flags::Shift) => Action::Quit,
         "w" => match shell.tabs.borrow().active() {
             Some(id) => Action::Close(id),
@@ -148,13 +157,23 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
 
 #[derive(Clone)]
 struct Tab {
+    session: Rc<Session>,
     view: BrowserView,
     address: String,
     title: String,
 }
 
 impl Tab {
-    fn label(&self) -> &str {
+    fn label(&self) -> String {
+        let label = self.page_title();
+        if self.session.profile.is_private() {
+            format!("无痕 · {label}")
+        } else {
+            label.to_owned()
+        }
+    }
+
+    fn page_title(&self) -> &str {
         if self.address == HOME {
             "首页"
         } else if !self.title.is_empty() {
@@ -176,7 +195,9 @@ struct Shell {
     closing: RefCell<std::collections::HashMap<i32, BrowserView>>,
     window_close_id: Cell<Option<i32>>,
     test: acceptance::Driver,
-    library: Arc<Library>,
+    normal: Rc<Session>,
+    mounted: RefCell<std::rc::Weak<Session>>,
+    opening: RefCell<profiles::Opening>,
     transfers: downloads::Transfers,
 }
 
@@ -191,16 +212,11 @@ impl Shell {
         window.add_child_view(Some(&mut View::from(&content)));
         layout.set_flex_for_view(Some(&mut View::from(&content)), 1);
         let controls = Controls::install(window)?;
-        let library = match Library::open(&options.data_dir) {
-            Ok(library) => Arc::new(library),
-            Err(error) => {
-                eprintln!("Unable to open the browser library: {error}");
-                return None;
-            }
-        };
-        if !local::register(Arc::clone(&library)) {
-            return None;
-        }
+        let normal = Session::bind(
+            options.profile.clone(),
+            request_context_get_global_context()?,
+            &options.data_dir,
+        )?;
         let shell = Rc::new(Shell {
             window: window.clone(),
             content,
@@ -211,7 +227,9 @@ impl Shell {
             window_close_id: Cell::new(None),
             test: acceptance::Driver::default(),
             transfers: downloads::Transfers::default(),
-            library,
+            mounted: RefCell::new(Rc::downgrade(&normal)),
+            normal,
+            opening: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
         shell.open(&shell.options.url)?;
@@ -221,26 +239,69 @@ impl Shell {
     }
 
     fn open(&self, address: &str) -> Option<()> {
-        let view = browser_view_create(
-            Some(&mut DesktopClient::new()),
-            Some(&CefString::from(self.library.document(address).as_str())),
-            Some(&BrowserSettings::default()),
-            None,
-            None,
-            Some(&mut ContentView::new()),
-        )?;
-        self.attach(&view, address)
+        let session = self
+            .active()
+            .map_or_else(|| Rc::clone(&self.normal), |t| t.session);
+        self.open_in(session, address)
     }
 
-    fn attach(&self, view: &BrowserView, address: &str) -> Option<()> {
+    fn open_in(&self, session: Rc<Session>, address: &str) -> Option<()> {
+        let view = browser_view_create(
+            Some(&mut DesktopClient::new(Arc::clone(&session.library))),
+            Some(&CefString::from(session.library.document(address).as_str())),
+            Some(&BrowserSettings::default()),
+            None,
+            Some(&mut session.context.clone()),
+            Some(&mut ContentView::new()),
+        )?;
+        self.attach(&view, address, session)
+    }
+
+    // CEF registers a theme observer per profile in each widget. Off-the-record
+    // contexts may use the same theme service. Only mount one session at a
+    // time, retaining the BrowserView objects and their live documents.
+    fn mount_session(&self, session: &Rc<Session>) {
+        if self
+            .mounted
+            .borrow()
+            .upgrade()
+            .is_some_and(|old| Rc::ptr_eq(&old, session))
+        {
+            return;
+        }
+        let views: Vec<_> = self
+            .tabs
+            .borrow()
+            .entries()
+            .iter()
+            .map(|(_, t)| (t.view.clone(), Rc::ptr_eq(&t.session, session)))
+            .collect();
+        for (view, _) in &views {
+            if view.is_attached() != 0 {
+                view.set_visible(0);
+            }
+        }
+        self.content.remove_all_child_views();
+        self.mounted.replace(Rc::downgrade(session));
+        for (view, belongs) in views {
+            if belongs {
+                self.content.add_child_view(Some(&mut View::from(&view)));
+            }
+        }
+    }
+
+    fn attach(&self, view: &BrowserView, address: &str, session: Rc<Session>) -> Option<()> {
+        self.mount_session(&session);
         self.content.add_child_view(Some(&mut View::from(view)));
         let Some(browser) = view.browser() else {
             self.content.remove_child_view(Some(&mut View::from(view)));
+            self.activate();
             return None;
         };
         self.tabs.borrow_mut().insert(
             browser.identifier(),
             Tab {
+                session,
                 view: view.clone(),
                 address: address.into(),
                 title: String::new(),
@@ -263,6 +324,9 @@ impl Shell {
 
     fn activate(&self) {
         self.controls.set_editing(false);
+        if let Some(tab) = self.active() {
+            self.mount_session(&tab.session);
+        }
         let tabs = self.tabs.borrow();
         let views = tabs
             .entries()
@@ -282,7 +346,8 @@ impl Shell {
             return;
         }
         if let Some(tab) = self.active() {
-            self.window.set_title(Some(&CefString::from(tab.label())));
+            self.window
+                .set_title(Some(&CefString::from(tab.label().as_str())));
         }
         self.controls.refresh(self);
         self.window.layout();
@@ -313,7 +378,9 @@ impl Shell {
 
     fn release_view(&self, id: i32) {
         let view = self.closing.borrow_mut().remove(&id);
-        if let Some(view) = view {
+        if let Some(view) = view
+            && view.is_attached() != 0
+        {
             self.content.remove_child_view(Some(&mut View::from(&view)));
         }
     }
@@ -326,6 +393,16 @@ impl Shell {
             Action::New => {
                 if self.open(HOME).is_none() {
                     eprintln!("Unable to create a tab");
+                }
+            }
+            Action::NewPrivate => {
+                if self.open_private().is_none() {
+                    eprintln!("Unable to create a private tab");
+                }
+            }
+            Action::NewNormal => {
+                if self.open_in(Rc::clone(&self.normal), HOME).is_none() {
+                    eprintln!("Unable to create an ordinary tab");
                 }
             }
             Action::Select(id) => {
@@ -344,6 +421,13 @@ impl Shell {
             }
             Action::Detach(id) => self.detach(id),
             Action::ReleaseView(id) => self.release_view(id),
+            Action::CloseDetached(id) => {
+                // Drop the last view reference outside the CEF callback and the
+                // RefCell borrow so destruction can synchronously notify us.
+                let removed = self.tabs.borrow_mut().remove(id);
+                drop(removed);
+                self.window.close();
+            }
             Action::Edit => {
                 if let Some(tab) = self.active() {
                     self.controls.edit(&self.window, &tab.address);
@@ -356,7 +440,8 @@ impl Shell {
             }
             Action::Submit => {
                 let input = CefString::from(&self.controls.address.text()).to_string();
-                let provider = PROVIDERS[self.library.provider_index().unwrap_or_default()];
+                let Some(tab) = self.active() else { return };
+                let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
                 if let Some(address) = navigation::resolve_with(&input, provider) {
                     self.navigate(&address);
                 } else {
@@ -366,7 +451,11 @@ impl Shell {
             Action::Home => self.navigate(HOME),
             Action::Bookmark => {
                 if let Some(tab) = self.active() {
-                    if let Err(e) = self.library.toggle_bookmark(&tab.address, &tab.title) {
+                    if let Err(e) = tab
+                        .session
+                        .library
+                        .toggle_bookmark(&tab.address, &tab.title)
+                    {
                         eprintln!("Cannot save bookmark: {e}");
                     }
                     self.redraw();
@@ -380,9 +469,9 @@ impl Shell {
                 {
                     if let Change::Transfer(row, operation) = change {
                         if tab.address == Page::Downloads.address() {
-                            self.transfers.control(row, operation);
+                            self.transfers.control(&tab.session.library, row, operation);
                         }
-                    } else if let Err(e) = self.library.apply(change) {
+                    } else if let Err(e) = tab.session.library.apply(change) {
                         eprintln!("Cannot update the browser library: {e}");
                     } else if let Some(browser) = tab.view.browser() {
                         browser.reload_ignore_cache();
@@ -409,14 +498,12 @@ impl Shell {
     }
 
     fn navigate(&self, address: &str) {
-        if let Some(frame) = self
-            .active()
-            .and_then(|t| t.view.browser())
-            .and_then(|b| b.main_frame())
+        if let Some(tab) = self.active()
+            && let Some(frame) = tab.view.browser().and_then(|b| b.main_frame())
         {
             self.perform(Action::Cancel);
             frame.load_url(Some(&CefString::from(
-                self.library.document(address).as_str(),
+                tab.session.library.document(address).as_str(),
             )));
         }
     }
@@ -487,9 +574,11 @@ wrap_browser_view_delegate! {
         fn delegate_for_popup_browser_view(&self, _view: Option<&mut BrowserView>, _settings: Option<&BrowserSettings>, _client: Option<&mut Client>, _is_devtools: i32) -> Option<BrowserViewDelegate> {
             Some(ContentView::new())
         }
-        fn on_popup_browser_view_created(&self, _view: Option<&mut BrowserView>, popup: Option<&mut BrowserView>, is_devtools: i32) -> i32 {
-            if is_devtools==0 && let (Some(shell), Some(view)) = (current(), popup) {
-                return i32::from(shell.attach(view, "").is_some());
+        fn on_popup_browser_view_created(&self, parent: Option<&mut BrowserView>, popup: Option<&mut BrowserView>, is_devtools: i32) -> i32 {
+            if is_devtools==0 && let (Some(shell), Some(view)) = (current(), popup)
+                && let Some(opener) = parent.and_then(|p|p.browser())
+                && let Some(session) = shell.session_for(opener.identifier()) {
+                return i32::from(shell.attach(view, "", session).is_some());
             }
             0
         }
@@ -497,13 +586,13 @@ wrap_browser_view_delegate! {
 }
 
 wrap_client! {
-    struct DesktopClient;
+    struct DesktopClient { library: Arc<Library> }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(WindowLifetime::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplay::new()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(local::Visits::new()) }
         fn download_handler(&self) -> Option<DownloadHandler> { Some(downloads::WebDownloads::new()) }
-        fn request_handler(&self) -> Option<RequestHandler> { Some(local::LocalNavigation::new()) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(local::LocalNavigation::new(Arc::clone(&self.library))) }
     }
 }
 
@@ -516,7 +605,14 @@ wrap_life_span_handler! {
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             if let (Some(shell),Some(browser)) = (current(),browser) {
                 let id=browser.identifier();
-                if shell.window_close_id.get()!=Some(id) && shell.tabs.borrow().get(id).is_some() {
+                if shell.window_close_id.get()==Some(id) {
+                    // A detached view has no native window to notify after beforeunload.
+                    let tab = shell.tabs.borrow().get(id).cloned();
+                    if tab.is_some_and(|t| t.view.is_attached()==0) {
+                        Action::CloseDetached(id).later();
+                        return 1;
+                    }
+                } else if shell.tabs.borrow().get(id).is_some() {
                     // Alloy's default close action closes the whole window. Detach
                     // the individual view on the next UI tick after beforeunload.
                     Action::Detach(id).later();
@@ -540,7 +636,7 @@ wrap_display_handler! {
             if let (Some(shell),Some(browser),Some(url))=(current(),browser,url)
                 && let Some(tab)=shell.tabs.borrow_mut().get_mut(browser.identifier()) {
                 let url=url.to_string();
-                tab.address=shell.library.page(&url).map_or(url,|p|p.address().to_owned());
+                tab.address=tab.session.library.page(&url).map_or(url,|p|p.address().to_owned());
                 Action::Redraw.later();
             }
         }
@@ -549,11 +645,13 @@ wrap_display_handler! {
             let title=title.to_string();
             if let Some(tab) = shell.tabs.borrow_mut().get_mut(browser.identifier()) {
                 tab.title=title.clone();
-                if let Err(e)=shell.library.update_title(&tab.address,&title) {eprintln!("Cannot update history title: {e}");}
+                if !tab.session.profile.is_private() && let Err(e)=tab.session.library.update_title(&tab.address,&title) {eprintln!("Cannot update history title: {e}");}
                 Action::Redraw.later();
             }
             if shell.options.navigation_test {
-                shell.test.on_title(&title);
+                shell.test.on_title(&title, "nav-first");
+            } else if shell.options.profiles_test {
+                shell.test.on_title(&title, "scope-normal");
             } else if shell.options.smoke && title == SMOKE_TITLE {
                 SMOKE_PASSED.set(true);
                 println!("CEF renderer confirmed JavaScript and animation frames");
