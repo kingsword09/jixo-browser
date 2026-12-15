@@ -225,7 +225,7 @@ impl Shell {
         let normal = Session::bind(
             options.profile.clone(),
             request_context_get_global_context()?,
-            &options.data_dir,
+            &options,
         )?;
         let shell = Rc::new(Shell {
             window: window.clone(),
@@ -242,7 +242,13 @@ impl Shell {
             opening: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
-        if shell.options.javascript_test {
+        if let Some(bundle) = &shell.options.bundle {
+            shell.open(&shell.options.url)?;
+            shell.open_profile(bundle.profile(&shell.normal.profile), &bundle.origin())?;
+            if shell.options.bundle_test {
+                Action::Test.later();
+            }
+        } else if shell.options.javascript_test {
             shell.open_scripted(&shell.options.url, acceptance::javascript::INITIALIZER)?;
             Action::Test.later();
         } else if let Some(count) = shell.options.benchmark_tabs {
@@ -717,7 +723,7 @@ wrap_display_handler! {
                 shell.test.on_title(&title, "nav-first");
             } else if shell.options.profiles_test {
                 shell.test.on_title(&title, "scope-normal");
-            } else if shell.options.smoke && title == SMOKE_TITLE {
+            } else if shell.options.smoke && !shell.options.bundle_test && title == SMOKE_TITLE {
                 SMOKE_PASSED.set(true);
                 println!("CEF renderer confirmed JavaScript and animation frames");
                 Action::Quit.later();

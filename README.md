@@ -79,3 +79,17 @@ A launch link uses the initial tab and cannot hand off to the system browser. In
 Choose DWeb 模块 in the browser menu or visit `https://dns.std.dweb/`. The Rust handler serves this origin inside each CEF request context. It lists the browser and DWeb Name System modules and exposes read-only `/query?app_id=...`, `/queryDeeplink?deeplink=...` and `/search?category=...` endpoints. Use `dweb://open?app_id=web.browser.dweb` to open a browser tab. Browser chrome also accepts the matching `file://dns.std.dweb/` module routes. No system host-file or DNS change is needed.
 
 Run `./scripts/smoke-macos.py --modules` for the real renderer origin, fetch, launch, history and private-context checks. Discovery currently covers the two implemented built-ins. Dynamic installation and the full KMP IPC protocol remain outstanding.
+
+## Local PLAOC frontend
+
+Quit the browser and select a local PLAOC distribution. Keep the ZIP alongside its metadata.
+
+```sh
+"dist/Fde2e Browser.app/Contents/MacOS/Fde2e Browser" --app-manifest="/absolute/path/to/metadata.json"
+./scripts/test-bundle-macos.py
+./scripts/test-bundle-macos.py --plaoc
+```
+
+The second test command requires the upstream `plaoc` executable in PATH. The application checks the neighboring ZIP against `bundle_size` and the SHA-256 in `bundle_hash`. The limits are 1 MiB of metadata, 128 MiB of archive data, 16,384 ZIP entries and 256 MiB of expanded web assets. Only `usr/www` is served in the application profile at `https://www.<id>/`. Other profiles get a local 404 for that host during this launch. The browser stores the application's data separately for each launch profile, module ID and ZIP digest. Changing the archive selects fresh web storage.
+
+This is a frontend preview. Choose packages from sources you trust. The checksum verifies the supplied bytes and does not authenticate a publisher. Installation, automatic updates and the PLAOC server process are outside this preview.

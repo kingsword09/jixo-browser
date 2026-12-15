@@ -1,5 +1,6 @@
 //! Runs only with the isolated loopback navigation fixture. No debugging port,
 //! web-exposed host commands or global macOS input permissions are required.
+mod bundle;
 pub(super) mod javascript;
 mod modules;
 mod ports;
@@ -112,6 +113,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.bundle_test {
+            return self.bundle_step(shell);
+        }
         if shell.options.modules_test {
             return self.modules_step(shell);
         }

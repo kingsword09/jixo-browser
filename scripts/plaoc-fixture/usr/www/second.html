@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><p id="app-marker">Second application view</p>
+<script>
+document.title = localStorage.getItem("test") === "42" && document.cookie === "local=ok"
+  ? "bundle-shared" : "bundle-empty";
+</script>

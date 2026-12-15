@@ -1,4 +1,5 @@
 pub mod browser_link;
+pub mod bundle;
 pub mod javascript;
 pub mod library;
 pub mod message;
@@ -9,7 +10,7 @@ use browser_link::Target;
 use modules::Link;
 use profile::ProfileName;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 pub const MAC_CEF_API_HASH: &[u8] = b"e01e9208f887490aa249d57f56761ab9c0c3f7ac";
 pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
@@ -17,6 +18,8 @@ pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
 pub struct LaunchOptions {
     pub url: String,
     pub data_dir: PathBuf,
+    pub bundle: Option<Arc<bundle::Bundle>>,
+    pub bundle_test: bool,
     pub initial_link: Option<Link>,
     pub routes_test: bool,
     pub modules_test: bool,
@@ -36,6 +39,8 @@ impl LaunchOptions {
         let mut routes_test = false;
         let mut modules_test = false;
         let mut initial_link = None;
+        let mut manifest = None;
+        let mut bundle_test = false;
         let mut javascript_test = false;
         let mut benchmark_tabs = None;
         let mut navigation_test = false;
@@ -72,6 +77,14 @@ impl LaunchOptions {
                     _ => return Err("The benchmark requires 1, 5 or 10 tabs.".into()),
                 };
                 smoke = true;
+            } else if let Some(path) = arg.strip_prefix("--app-manifest=") {
+                if manifest.is_some() {
+                    return Err("Choose one local bundle per launch.".into());
+                }
+                manifest = Some(PathBuf::from(path));
+            } else if arg == "--bundle-test" {
+                bundle_test = true;
+                smoke = true;
             } else if arg == "--modules-test" {
                 modules_test = true;
                 smoke = true;
@@ -94,6 +107,7 @@ impl LaunchOptions {
             }
         }
         if [
+            bundle_test,
             modules_test,
             routes_test,
             profiles_test,
@@ -118,6 +132,16 @@ impl LaunchOptions {
                 "The smoke test needs a loopback URL and a separate data directory.".into(),
             );
         }
+        if (bundle_test && manifest.is_none())
+            || (manifest.is_some() && !bundle_test && (smoke || url != navigation::HOME))
+        {
+            return Err("Use --app-manifest by itself or with the dedicated bundle test.".into());
+        }
+        let bundle = manifest
+            .as_deref()
+            .map(bundle::Bundle::load)
+            .transpose()?
+            .map(Arc::new);
         let data_dir = match data_dir {
             Some(path) => path,
             None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set.")?)
@@ -126,6 +150,8 @@ impl LaunchOptions {
         Ok(Self {
             url,
             data_dir,
+            bundle,
+            bundle_test,
             initial_link,
             modules_test,
             routes_test,

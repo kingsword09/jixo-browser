@@ -3,6 +3,7 @@
 use super::{Action, current};
 use cef::*;
 use fde2e_browser::{
+    bundle::Bundle,
     library::{DOMAIN, Library, ORIGIN},
     modules,
 };
@@ -19,6 +20,41 @@ pub(super) fn register(context: &RequestContext, library: Arc<Library>) -> bool 
             Some(&CefString::from(modules::DNS)),
             Some(&mut ModulePages::new()),
         ) != 0
+}
+
+pub(super) fn register_bundle(
+    context: &RequestContext,
+    bundle: &Arc<Bundle>,
+    authorized: bool,
+) -> bool {
+    context.register_scheme_handler_factory(
+        Some(&CefString::from("https")),
+        Some(&CefString::from(bundle.host.as_str())),
+        Some(&mut BundleAssets::new(
+            authorized.then(|| Arc::clone(bundle)),
+        )),
+    ) != 0
+}
+
+wrap_scheme_handler_factory! {
+    struct BundleAssets { bundle:Option<Arc<Bundle>> }
+    impl SchemeHandlerFactory {
+        fn create(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
+            _scheme:Option<&CefString>,request:Option<&mut Request>) -> Option<ResourceHandler> {
+            let request=request?;
+            // Reserve the selected application origin in every context. A
+            // browser tab has no asset handle and must never fall back to DNS.
+            let Some(bundle)=&self.bundle else {
+                return Some(Document::new(404,"text/html",LIBRARY_POLICY,
+                    Arc::new(b"<!doctype html><title>DWeb 404</title><p>Application unavailable in this profile.</p>".to_vec()),
+                    Arc::new(Mutex::new(0))));
+            };
+            let asset=bundle.resource(
+                &CefString::from(&request.method()).to_string(),
+                &CefString::from(&request.url()).to_string());
+            Some(Document::new(asset.status,asset.mime,"frame-ancestors 'none'; object-src 'none'",asset.bytes,Arc::new(Mutex::new(0))))
+        }
+    }
 }
 
 const LIBRARY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
@@ -70,9 +106,11 @@ wrap_resource_handler! {
             if let Some(response)=response {
                 response.set_status(self.status);
                 response.set_mime_type(Some(&CefString::from(self.mime)));
-                response.set_charset(Some(&CefString::from("utf-8")));
                 // The CEF MIME metadata alone is not exposed in Fetch.headers.
-                let content_type=format!("{}; charset=utf-8",self.mime);
+                let content_type=if self.mime.starts_with("text/") || self.mime=="application/json" {
+                    response.set_charset(Some(&CefString::from("utf-8")));
+                    format!("{}; charset=utf-8",self.mime)
+                } else {self.mime.to_owned()};
                 for (name,value) in [
                     ("Content-Type",content_type.as_str()),
                     ("Cache-Control","no-store"),("Referrer-Policy","no-referrer"),

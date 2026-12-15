@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Generate a local PLAOC distribution, check rejection paths and run its frontend."""
+
+import argparse
+import hashlib
+import http.server
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import zipfile
+
+
+FIXTURE = Path(__file__).parent / "plaoc-fixture"
+APP_ID = "local.demo.dweb"
+
+
+def pack(folder, extra=None):
+    archive = folder / "demo.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as output:
+        for path in sorted(FIXTURE.rglob("*")):
+            if path.is_file() and path.name != ".DS_Store":
+                output.writestr(str(path.relative_to(FIXTURE)), path.read_bytes())
+        output.writestr("usr/www/测试 data.bin", bytes([0, 42, 255, 128]))
+        if extra == "traversal":
+            output.writestr("usr/www/../server/private", b"private")
+        elif extra == "symlink":
+            link = zipfile.ZipInfo("usr/www/link")
+            link.create_system = 3
+            link.external_attr = 0o120777 << 16
+            output.writestr(link, "../server/plaoc.server.js")
+    return {
+        "id": APP_ID, "name": "Local demo", "version": "1.0.0",
+        "short_name": "Demo", "categories": ["application"],
+        "server": {"root": "/usr", "entry": "/server/plaoc.server.js"},
+        "minTarget": 3, "maxTarget": 3,
+        "bundle_url": "./demo.zip",
+        "bundle_hash": "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest(),
+        "bundle_size": archive.stat().st_size,
+    }
+
+
+def pack_with_cli(folder):
+    """Run the installed upstream packager in a disposable working directory."""
+    web = folder / "web"
+    shutil.copytree(FIXTURE / "usr/www", web)
+    (web / "测试 data.bin").write_bytes(bytes([0, 42, 255, 128]))
+    (folder / "manifest.json").write_text(json.dumps({
+        "id": APP_ID, "name": "Local demo", "short_name": "Demo",
+        "version": "1.0.0", "categories": ["application"],
+    }))
+    subprocess.run(["plaoc", "--version"], cwd=folder, check=True, timeout=30)
+    subprocess.run(["plaoc", "bundle", "./web", "--out", "./packed"], cwd=folder,
+                   check=True, timeout=60, stdout=subprocess.DEVNULL)
+    return folder / "packed/metadata.json"
+
+
+class StartPage(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"<!doctype html><title>Ordinary profile</title>"
+        self.send_response(200 if self.path == "/" else 404)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("--plaoc", action="store_true", help="use the installed plaoc CLI for the valid package")
+    args = parser.parse_args()
+    app = args.app.resolve() / "Contents/MacOS/Fde2e Browser"
+    with tempfile.TemporaryDirectory(prefix="fde2e-package-") as temp, (
+        http.server.ThreadingHTTPServer(("127.0.0.1", 0), StartPage)
+    ) as server:
+        root = Path(temp)
+        profile = root / "profile"
+        manifest = root / "metadata.json"
+        command = [str(app), f"--data-dir={profile}", f"--app-manifest={manifest}",
+                   "--bundle-test", f"--url=http://127.0.0.1:{server.server_port}/"]
+        valid = pack(root)
+        for change, expected in [
+            ({"bundle_hash": "sha256:" + "0" * 64}, "bundle_hash mismatch"),
+            ({"bundle_size": 1}, "bundle_size mismatch"),
+            ({"bundle_url": "../demo.zip"}, "neighboring ZIP"),
+            ({"id": "dns.std.dweb"}, "reserved"),
+            ("traversal", "Unsafe ZIP"),
+            ("symlink", "Unsafe ZIP"),
+        ]:
+            manifest.write_text(json.dumps(pack(root, change) if isinstance(change, str) else valid | change))
+            result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+            assert result.returncode != 0 and expected in result.stderr and not profile.exists(), result.stderr
+        print("Rejected six malformed packages before creating a browser profile.", flush=True)
+        if args.plaoc:
+            command[2] = f"--app-manifest={pack_with_cli(root)}"
+        else:
+            manifest.write_text(json.dumps(pack(root)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=35)
+        finally:
+            server.shutdown()
+        print(result.stdout.strip())
+        assert result.returncode == 0, result.stderr
+        assert "CEF shutdown completed" in result.stdout
+        assert "CEF application assets unavailable in the ordinary browser" in result.stdout
+        report = json.loads(next(line.removeprefix("Bundle report ") for line in result.stdout.splitlines()
+                                 if line.startswith("Bundle report ")))
+        assert report["origin"] == f"https://www.{APP_ID}" and report["secure"] and report["empty"], report
+        assert report["worker"] == [42, 127, 255] and report["detached"], report
+        assert report["bytes"] == [0, 42, 255, 128] and report["mime"] == "application/octet-stream", report
+        assert [report[k] for k in ["serverPath", "missing", "write"]] == [404, 404, 405], report
+        assert report["serviceWorker"] == "worker-intercepted", report
+        with sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+            assert not db.execute("SELECT url FROM visits WHERE url LIKE '%demo.dweb%'").fetchall()
+        print("macOS x64 acceptance passed: verified bundle, isolated origin, binary, workers and storage.")
+
+
+if __name__ == "__main__":
+    main()

@@ -3,7 +3,7 @@
 use super::{Shell, current, local};
 use cef::*;
 use fde2e_browser::{library::Library, profile::ProfileName};
-use std::{collections::HashMap, path::Path, rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 pub(super) struct Session {
     pub profile: ProfileName,
@@ -15,9 +15,9 @@ impl Session {
     pub(super) fn bind(
         profile: ProfileName,
         context: RequestContext,
-        root: &Path,
+        options: &super::LaunchOptions,
     ) -> Option<Rc<Self>> {
-        let library = match profile.library_dir(root) {
+        let library = match profile.library_dir(&options.data_dir) {
             Some(path) => Library::open(&path),
             None => Library::in_memory(),
         }
@@ -26,6 +26,16 @@ impl Session {
         let library = Arc::new(library);
         if !local::register(&context, Arc::clone(&library)) {
             eprintln!("Cannot register local pages for the browser profile");
+            return None;
+        }
+        if let Some(bundle) = &options.bundle
+            && !local::register_bundle(
+                &context,
+                bundle,
+                profile == bundle.profile(&options.profile),
+            )
+        {
+            eprintln!("Cannot register the local application origin");
             return None;
         }
         Some(Rc::new(Self {
@@ -100,8 +110,9 @@ impl Shell {
     fn profile_ready(&self, profile: &ProfileName) {
         let pending = self.opening.borrow_mut().remove(profile);
         let Some(pending) = pending else { return };
-        let Some(session) = Session::bind(profile.clone(), pending.context, &self.options.data_dir)
-        else {
+        let Some(session) = Session::bind(profile.clone(), pending.context, &self.options) else {
+            super::FAILED.set(true);
+            self.window.close();
             return;
         };
         for url in pending.urls {
