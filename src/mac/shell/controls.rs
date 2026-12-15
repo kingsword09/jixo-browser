@@ -1,5 +1,6 @@
 use super::{Action, HOME, Shell};
 use cef::*;
+use fde2e_browser::library::{Page, recordable};
 
 const SURFACE: u32 = 0xfff2f4fa;
 const SELECTED: u32 = 0xffd9e7ff;
@@ -168,6 +169,11 @@ impl Controls {
             } else {
                 title.trim()
             };
+            let label = if shell.library.bookmarked(&address).unwrap_or(false) {
+                format!("★ {label}")
+            } else {
+                label.into()
+            };
             let tooltip = if address == HOME {
                 "搜索或输入网址"
             } else {
@@ -177,7 +183,7 @@ impl Controls {
             button(
                 &self.tabs,
                 Action::Select(id),
-                label,
+                &label,
                 tooltip,
                 label_width,
                 color,
@@ -206,14 +212,28 @@ impl Controls {
                 .map(|(id, tab)| (Action::Select(*id), tab.label().chars().take(80).collect()))
                 .collect()
         } else {
-            vec![
+            let mut items = vec![
                 (Action::Edit, "搜索或输入网址    ⌘L".into()),
                 (Action::Back, "后退    ⌘[".into()),
                 (Action::Forward, "前进    ⌘]".into()),
                 (Action::Reload, "重新加载    ⌘R".into()),
                 (Action::Home, "主页".into()),
+                (Action::Library(Page::Bookmarks), "书签    ⇧⌘B".into()),
+                (Action::Library(Page::History), "历史记录    ⌘Y".into()),
+                (Action::Library(Page::Engines), "搜索引擎".into()),
                 (Action::New, "新建标签页    ⌘T".into()),
-            ]
+            ];
+            if let Some(tab) = shell.active()
+                && recordable(&tab.address)
+            {
+                let label = if shell.library.bookmarked(&tab.address).unwrap_or(false) {
+                    "移除书签    ⌘D"
+                } else {
+                    "添加书签    ⌘D"
+                };
+                items.insert(4, (Action::Bookmark, label.into()));
+            }
+            items
         };
         let actions = entries.iter().map(|(a, _)| *a).collect::<Vec<_>>();
         let Some(menu) = menu_model_create(Some(&mut Menu::new(actions))) else {

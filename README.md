@@ -27,3 +27,7 @@ Run the navigation flow with a fresh loopback server and disposable profile.
 ```sh
 ./scripts/smoke-macos.py --navigation
 ```
+
+## Browser library
+
+Press ⌘D to save or remove a bookmark, ⇧⌘B to show bookmarks and ⌘Y to show history. The home page and the menu also open `about:bookmarks`, `about:history` and `about:engines`. Search uses Bing's HTTPS template until a different engine is selected. These pages are rendered in CEF with no external web server. Browser library data is stored in `browser-library.sqlite3` under the selected data directory, separately from CEF's own browsing data. Removing a library entry only changes this application database.

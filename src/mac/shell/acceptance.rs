@@ -2,6 +2,7 @@
 //! web-exposed host commands or global macOS input permissions are required.
 use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
 use cef::*;
+use fde2e_browser::library::Page;
 use std::cell::Cell;
 
 #[derive(Default)]
@@ -9,6 +10,55 @@ pub(super) struct Driver {
     stage: Cell<u8>,
     original: Cell<i32>,
     polls: Cell<u16>,
+}
+
+fn click(browser: &Browser, x: i32, y: i32) {
+    if let Some(host) = browser.host() {
+        let mouse = MouseEvent { x, y, modifiers: 0 };
+        host.send_mouse_click_event(Some(&mouse), MouseButtonType::LEFT, 0, 1);
+        host.send_mouse_click_event(Some(&mouse), MouseButtonType::LEFT, 1, 1);
+    }
+}
+
+// Resolve the actual target in the rendered document after two animation
+// frames. Title notification alone is too early to dispatch a mouse event.
+fn click_local_link(
+    shell: &Shell,
+    browser: &Browser,
+    page: Page,
+    title: &str,
+    selector: &str,
+) -> bool {
+    let Some(frame) = browser.main_frame() else {
+        return false;
+    };
+    if shell
+        .library
+        .page(&CefString::from(&frame.url()).to_string())
+        != Some(page)
+        || browser.is_loading() != 0
+    {
+        return false;
+    }
+    if let Some(coords) = title.strip_prefix("target@")
+        && let Some((x, y)) = coords.split_once(',')
+        && let (Ok(x), Ok(y)) = (x.parse::<i32>(), y.parse::<i32>())
+    {
+        click(browser, x, y);
+        return true;
+    }
+    if title == page.name() {
+        let probe = format!(
+            r#"requestAnimationFrame(() => requestAnimationFrame(() => {{
+          const el = document.querySelector('{selector}');
+          if (!el) return;
+          const r = el.getBoundingClientRect();
+          document.title = 'target@' + Math.round(r.x+r.width/2) + ',' + Math.round(r.y+r.height/2);
+        }}))"#
+        );
+        frame.execute_java_script(Some(&CefString::from(probe.as_str())), None, 1);
+    }
+    false
 }
 
 impl Driver {
@@ -49,6 +99,7 @@ impl Driver {
                     Action::Quit.later();
                     return;
                 }
+                shell.perform(Action::Bookmark);
                 self.original.set(id);
                 shell.perform(Action::Select(id));
                 self.advance();
@@ -97,15 +148,7 @@ impl Driver {
                 && browser.can_go_back() != 0 =>
             {
                 // The entire loopback page is a target=_blank anchor.
-                if let Some(host) = browser.host() {
-                    let mouse = MouseEvent {
-                        x: 32,
-                        y: 32,
-                        modifiers: 0,
-                    };
-                    host.send_mouse_click_event(Some(&mouse), MouseButtonType::LEFT, 0, 1);
-                    host.send_mouse_click_event(Some(&mouse), MouseButtonType::LEFT, 1, 1);
-                }
+                click(&browser, 32, 32);
                 self.advance();
             }
             9 if title == "nav-popup" && count == 3 => {
@@ -123,8 +166,41 @@ impl Driver {
             12 if count == 1
                 && id != self.original.get()
                 && tab.address == HOME
-                && title == "Dweb Browser" =>
+                && click_local_link(
+                    shell,
+                    &browser,
+                    Page::Home,
+                    title,
+                    ".shortcuts a:first-child",
+                ) =>
             {
+                self.advance()
+            }
+            13 if tab.address == Page::Bookmarks.address()
+                && click_local_link(shell, &browser, Page::Bookmarks, title, "a.primary") =>
+            {
+                self.advance()
+            }
+            14 if title == "nav-first" && tab.address == shell.options.url => {
+                shell.perform(Action::Library(Page::History));
+                self.advance();
+            }
+            15 if tab.address == Page::History.address() && title == Page::History.name() => {
+                shell.perform(Action::Library(Page::Engines));
+                self.advance();
+            }
+            16 if tab.address == Page::Engines.address()
+                && click_local_link(
+                    shell,
+                    &browser,
+                    Page::Engines,
+                    title,
+                    "a.row:nth-of-type(2)",
+                ) =>
+            {
+                self.advance()
+            }
+            17 if shell.library.provider_index().ok() == Some(1) && browser.is_loading() == 0 => {
                 SMOKE_PASSED.set(true);
                 println!("CEF navigation and tab lifetime confirmed");
                 Action::Quit.later();

@@ -1,57 +1,27 @@
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use std::sync::LazyLock;
+use crate::library::{PROVIDERS, Page, Provider};
 use url::{Host, Url};
 
 pub const HOME: &str = "about:newtab";
 
-pub static HOME_DOCUMENT: LazyLock<String> = LazyLock::new(|| {
-    let html = format!(
-        r#"<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>Dweb Browser</title>
-<style>
-:root {{ color-scheme:light dark; font:500 16px -apple-system,system-ui,sans-serif }}
-body {{margin:0;display:grid;align-content:center;justify-items:center;min-height:78vh;gap:16px}}
-svg {{width:min(280px,48vw,40vh);display:block}}
-h1 {{font:inherit;margin:0}}
-</style><body>{}<h1>Dweb Browser</h1></body></html>"#,
-        include_str!("../assets/dweb.svg")
-    );
-    format!(
-        "data:text/html;charset=utf-8,{}",
-        utf8_percent_encode(&html, NON_ALPHANUMERIC)
-    )
-});
-
-pub fn document(address: &str) -> &str {
-    if address == HOME {
-        &HOME_DOCUMENT
-    } else {
-        address
-    }
-}
-
-pub fn display_address(address: &str) -> &str {
-    if address == HOME_DOCUMENT.as_str() {
-        HOME
-    } else {
-        address
-    }
-}
-
 pub fn resolve(input: &str) -> Option<String> {
+    resolve_with(input, PROVIDERS[0])
+}
+
+pub fn resolve_with(input: &str, provider: Provider) -> Option<String> {
     let input = input.trim();
     if input.is_empty() || input.chars().any(char::is_control) {
         return None;
     }
-    if input == HOME {
-        return Some(HOME.into());
+    if let Some(page) = Page::parse(input) {
+        return Some(page.address().into());
     }
     let lower = input.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         let url = Url::parse(input).ok()?;
         return url.has_host().then(|| url.into());
+    }
+    if input.contains("://") || input.starts_with("//") {
+        return None;
     }
     if !input.contains(char::is_whitespace)
         && !input.starts_with(['/', '\\'])
@@ -67,12 +37,10 @@ pub fn resolve(input: &str) -> Option<String> {
         return Some(url.into());
     }
     // Local protocols and malformed explicit URLs must not become search terms.
-    if Url::parse(input).is_ok() || input.contains("://") || input.starts_with("//") {
+    if Url::parse(input).is_ok() {
         return None;
     }
-    let mut url = Url::parse("https://www.bing.com/search").ok()?;
-    url.query_pairs_mut().append_pair("q", input);
-    Some(url.into())
+    Some(provider.search(input))
 }
 
 #[derive(Debug)]
@@ -178,13 +146,14 @@ mod tests {
         ] {
             assert_eq!(resolve(src).as_deref(), Some(target));
         }
-        assert_eq!(display_address(document(HOME)), HOME);
+        assert_eq!(resolve(HOME).as_deref(), Some(HOME));
     }
     #[test]
     fn does_not_forward_protocols_to_search() {
         for input in [
             "",
             "dweb://open/foo",
+            "private.scheme://host/path",
             "file:///tmp/private",
             "javascript:alert(1)",
             "data:text/plain,private",

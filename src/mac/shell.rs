@@ -1,17 +1,20 @@
 mod acceptance;
 mod controls;
+mod local;
 
 use super::{BROWSERS, FAILED, SMOKE_PASSED};
 use cef::*;
 use controls::Controls;
 use fde2e_browser::{
     LaunchOptions, SMOKE_TITLE,
+    library::{Change, Library, PROVIDERS, Page},
     navigation::{self, HOME, TabSet},
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::Arc,
 };
 
 thread_local! {
@@ -51,6 +54,9 @@ enum Action {
     Submit,
     Cancel,
     Home,
+    Bookmark,
+    Library(Page),
+    ChangeLibrary(i32, Change),
     Overview,
     Menu,
     Redraw,
@@ -109,6 +115,9 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
             None => return false,
         },
         "q" => Action::Quit,
+        "d" => Action::Bookmark,
+        "y" => Action::Library(Page::History),
+        "b" if flags.contains(Flags::Shift) => Action::Library(Page::Bookmarks),
         "l" => Action::Edit,
         "r" => Action::Reload,
         "[" => Action::Back,
@@ -162,6 +171,7 @@ struct Shell {
     tabs: RefCell<TabSet<Tab>>,
     window_close_id: Cell<Option<i32>>,
     test: acceptance::Driver,
+    library: Arc<Library>,
 }
 
 impl Shell {
@@ -175,6 +185,16 @@ impl Shell {
         window.add_child_view(Some(&mut View::from(&content)));
         layout.set_flex_for_view(Some(&mut View::from(&content)), 1);
         let controls = Controls::install(window)?;
+        let library = match Library::open(&options.data_dir) {
+            Ok(library) => Arc::new(library),
+            Err(error) => {
+                eprintln!("Unable to open the browser library: {error}");
+                return None;
+            }
+        };
+        if !local::register(Arc::clone(&library)) {
+            return None;
+        }
         let shell = Rc::new(Shell {
             window: window.clone(),
             content,
@@ -183,6 +203,7 @@ impl Shell {
             tabs: RefCell::default(),
             window_close_id: Cell::new(None),
             test: acceptance::Driver::default(),
+            library,
         });
         SHELL.set(Some(Rc::clone(&shell)));
         shell.open(&shell.options.url)?;
@@ -194,7 +215,7 @@ impl Shell {
     fn open(&self, address: &str) -> Option<()> {
         let view = browser_view_create(
             Some(&mut DesktopClient::new()),
-            Some(&CefString::from(navigation::document(address))),
+            Some(&CefString::from(self.library.document(address).as_str())),
             Some(&BrowserSettings::default()),
             None,
             None,
@@ -310,13 +331,35 @@ impl Shell {
             }
             Action::Submit => {
                 let input = CefString::from(&self.controls.address.text()).to_string();
-                if let Some(address) = navigation::resolve(&input) {
+                let provider = PROVIDERS[self.library.provider_index().unwrap_or_default()];
+                if let Some(address) = navigation::resolve_with(&input, provider) {
                     self.navigate(&address);
                 } else {
                     self.controls.address.select_all(0);
                 }
             }
             Action::Home => self.navigate(HOME),
+            Action::Bookmark => {
+                if let Some(tab) = self.active() {
+                    if let Err(e) = self.library.toggle_bookmark(&tab.address, &tab.title) {
+                        eprintln!("Cannot save bookmark: {e}");
+                    }
+                    self.redraw();
+                }
+            }
+            Action::Library(page) => self.navigate(page.address()),
+            Action::ChangeLibrary(id, change) => {
+                if self.tabs.borrow().active() == Some(id)
+                    && let Some(tab) = self.active()
+                    && Page::parse(&tab.address).is_some()
+                {
+                    if let Err(e) = self.library.apply(change) {
+                        eprintln!("Cannot update the browser library: {e}");
+                    } else if let Some(browser) = tab.view.browser() {
+                        browser.reload_ignore_cache();
+                    }
+                }
+            }
             Action::Back | Action::Forward | Action::Reload => {
                 if let Some(browser) = self.active().and_then(|t| t.view.browser()) {
                     self.perform(Action::Cancel);
@@ -342,7 +385,9 @@ impl Shell {
             .and_then(|b| b.main_frame())
         {
             self.perform(Action::Cancel);
-            frame.load_url(Some(&CefString::from(navigation::document(address))));
+            frame.load_url(Some(&CefString::from(
+                self.library.document(address).as_str(),
+            )));
         }
     }
 
@@ -422,6 +467,8 @@ wrap_client! {
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(WindowLifetime::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplay::new()) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(local::Visits::new()) }
+        fn request_handler(&self) -> Option<RequestHandler> { Some(local::LocalNavigation::new()) }
     }
 }
 
@@ -457,7 +504,8 @@ wrap_display_handler! {
             if !frame.is_some_and(|f|f.is_main()!=0) { return; }
             if let (Some(shell),Some(browser),Some(url))=(current(),browser,url)
                 && let Some(tab)=shell.tabs.borrow_mut().get_mut(browser.identifier()) {
-                tab.address=navigation::display_address(&url.to_string()).into();
+                let url=url.to_string();
+                tab.address=shell.library.page(&url).map_or(url,|p|p.address().to_owned());
                 Action::Redraw.later();
             }
         }
@@ -466,6 +514,7 @@ wrap_display_handler! {
             let title=title.to_string();
             if let Some(tab) = shell.tabs.borrow_mut().get_mut(browser.identifier()) {
                 tab.title=title.clone();
+                if let Err(e)=shell.library.update_title(&tab.address,&title) {eprintln!("Cannot update history title: {e}");}
                 Action::Redraw.later();
             }
             if shell.options.navigation_test {

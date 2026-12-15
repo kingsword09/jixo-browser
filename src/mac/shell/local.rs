@@ -1,0 +1,109 @@
+//! Internal browser pages use CEF's resource pipeline. The IO-thread factory
+//! holds only a synchronized database and immutable configuration.
+use super::{Action, current};
+use cef::*;
+use fde2e_browser::library::{DOMAIN, Library, ORIGIN};
+use std::sync::{Arc, Mutex};
+
+pub(super) fn register(library: Arc<Library>) -> bool {
+    register_scheme_handler_factory(
+        Some(&CefString::from("https")),
+        Some(&CefString::from(DOMAIN)),
+        Some(&mut LocalPages::new(library)),
+    ) != 0
+}
+
+wrap_scheme_handler_factory! {
+    struct LocalPages { library: Arc<Library> }
+    impl SchemeHandlerFactory {
+        fn create(&self,_browser:Option<&mut Browser>, _frame:Option<&mut Frame>,
+            _scheme:Option<&CefString>, request:Option<&mut Request>) -> Option<ResourceHandler> {
+            let result=if let Some(request)=request
+                && request.resource_type()==ResourceType::MAIN_FRAME
+                && CefString::from(&request.method()).to_string()=="GET" {
+                    self.library.render(&CefString::from(&request.url()).to_string())
+                } else { Ok(None) };
+            let (status,body)=match result {
+                Ok(Some(body))=>(200,body),
+                Ok(None)=>(404,String::new()),
+                Err(error)=>{eprintln!("Cannot render library page: {error}"); (500,"本地页面读取失败".to_owned())}
+            };
+            Some(Document::new(status,Arc::new(body.into_bytes()),Arc::new(Mutex::new(0))))
+        }
+    }
+}
+
+wrap_resource_handler! {
+    struct Document { status:i32, bytes:Arc<Vec<u8>>, position:Arc<Mutex<usize>> }
+    impl ResourceHandler {
+        fn open(&self,_request: Option<&mut Request>,handle_request: Option<&mut i32>,_callback: Option<&mut Callback>) -> i32 {
+            if let Some(handle)=handle_request { *handle=1; }
+            1
+        }
+        fn response_headers(&self,response:Option<&mut Response>,length:Option<&mut i64>,_redirect:Option<&mut CefString>) {
+            if let Some(length)=length { *length=self.bytes.len() as i64; }
+            if let Some(response)=response {
+                response.set_status(self.status);
+                response.set_mime_type(Some(&CefString::from("text/html")));
+                response.set_charset(Some(&CefString::from("utf-8")));
+                for (name,value) in [
+                    ("Cache-Control","no-store"),("Referrer-Policy","no-referrer"),
+                    ("X-Content-Type-Options","nosniff"), ("Cross-Origin-Resource-Policy","same-origin"),
+                    ("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                ] {
+                    response.set_header_by_name(Some(&CefString::from(name)),Some(&CefString::from(value)),1);
+                }
+            }
+        }
+        fn read(&self,output:*mut u8,capacity:i32,read:Option<&mut i32>,_callback:Option<&mut ResourceReadCallback>) -> i32 {
+            let Some(read)=read else {return 0};
+            *read=0;
+            if output.is_null() || capacity<=0 {return 0;}
+            let mut offset=self.position.lock().unwrap_or_else(|e|e.into_inner());
+            let bytes=&self.bytes[*offset..];
+            let length=bytes.len().min(capacity as usize);
+            if length==0 {return 0;}
+            // CEF provides a writable buffer of capacity bytes for this callback.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(),output,length); }
+            *offset+=length;
+            *read=length as i32;
+            1
+        }
+    }
+}
+
+wrap_request_handler! {
+    pub(super) struct LocalNavigation;
+    impl RequestHandler {
+        fn on_before_browse(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32) -> i32 {
+            let Some(request)=request else {return 0};
+            let target=CefString::from(&request.url()).to_string();
+            if !target.starts_with(ORIGIN) {return 0;}
+            let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame) else {return 1;};
+            if frame.is_main()==0 || redirect!=0 {return 1;}
+            if shell.library.page(&target).is_some() {return 0;}
+            let id=browser.identifier();
+            let source=CefString::from(&frame.url()).to_string();
+            if shell.tabs.borrow().active()==Some(id)
+                && let Some(change)=shell.library.action(&source,&target,gesture!=0) {
+                Action::ChangeLibrary(id,change).later();
+            }
+            1
+        }
+    }
+}
+
+wrap_load_handler! {
+    pub(super) struct Visits;
+    impl LoadHandler {
+        fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,status:i32) {
+            if !(200..300).contains(&status) {return;}
+            if let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame)
+                && frame.is_main()!=0
+                && let Some(tab)=shell.tabs.borrow().get(browser.identifier()) {
+                let url=CefString::from(&frame.url()).to_string();
+                if let Err(e)=shell.library.visit(&url,&tab.title) {eprintln!("Cannot save history: {e}");}
+            }
+        }
+    }
+}

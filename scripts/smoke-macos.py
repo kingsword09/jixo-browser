@@ -5,6 +5,7 @@ import argparse
 import ctypes
 import http.server
 import pathlib
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,20 @@ def observe_renderer(browser_pid):
     return False
 
 
+def verify_library(profile, port):
+    origin = f"http://127.0.0.1:{port}"
+    db = sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True)
+    try:
+        bookmarks = db.execute("SELECT title,url FROM bookmarks").fetchall()
+        assert bookmarks == [("nav-first", origin + "/first")], bookmarks
+        history = db.execute("SELECT url FROM visits ORDER BY url").fetchall()
+        assert history == [(origin + path,) for path in ("/first", "/popup", "/second")], history
+        provider = db.execute("SELECT value FROM settings WHERE key='provider'").fetchone()
+        assert provider == ("https://www.baidu.com/s",), provider
+    finally:
+        db.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Fde2e Browser.app"))
@@ -119,7 +134,9 @@ def main():
                 try:
                     if args.navigation:
                         assert browser.wait(timeout=45) == 0, "Navigation acceptance failed."
-                        assert server.visits[0] == "/first" and server.visits[-1] == "/popup", server.visits
+                        assert server.visits[0] == server.visits[-1] == "/first", server.visits
+                        assert "/popup" in server.visits, server.visits
+                        verify_library(pathlib.Path(temp) / "profile", server.server_port)
                         assert server.visits.count("/second") >= 2, server.visits
                     else:
                         deadline = time.monotonic() + 65
@@ -156,7 +173,7 @@ def main():
         finally:
             server.shutdown()
     if args.navigation:
-        print("macOS x64 acceptance passed: navigation, live tabs, popup, close and home.")
+        print("macOS x64 acceptance passed: navigation, tabs, popup, home, bookmarks, history and provider.")
     else:
         print("macOS x64 acceptance passed: renderer, JavaScript, animation and clean shutdown.")
 
