@@ -5,6 +5,7 @@ pub mod javascript;
 pub mod library;
 pub mod message;
 pub mod modules;
+pub mod motion;
 pub mod navigation;
 pub mod profile;
 use browser_link::Target;

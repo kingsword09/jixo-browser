@@ -32,6 +32,8 @@ On Intel macOS the browser, ordinary installer and each verified application hav
 
 Run `./scripts/test-windows-macos.py` with the desktop visible. The test installs two local fixtures into a temporary catalogue and checks native window numbers, movability, programmatic movement and resizing, the yellow titlebar button, restoration of an unsaved draft, fullscreen and closing windows independently. The Ventura test machine uses Stage Manager. If AppKit leaves a minimized application visible and another window is available, the host orders that application off screen until reactivation. This path does not create a minimized Dock thumbnail.
 
+Native window transitions honor Reduce Motion. Repeated fullscreen commands wait for AppKit completion, and reactivating an application cancels its pending minimize. The [Intel Mac motion report](docs/macos-window-motion.md) includes continuous resizing, resource use, a plain AppKit fullscreen control and measurement limits.
+
 Run `./scripts/test-drag-macos.py` to exercise the actual macOS titlebar with a short synthetic mouse drag. Keep the Mac unlocked and leave the pointer idle. This optional test requires Accessibility and mouse event access. The helper checks the foreground fixture, records the window movement and confirms that four sibling frames and the live draft survive. The helper is excluded from the signed app.
 
 ## Browser navigation

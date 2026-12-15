@@ -24,12 +24,18 @@ use fde2e_browser::{
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 use std::sync::Arc;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 thread_local! {
     // All CEF Views and AppKit events run on the main thread. Clone the Rc
     // before calling CEF, which can re-enter a delegate synchronously.
     static SHELL: RefCell<Option<Rc<Shell>>> = const { RefCell::new(None) };
+    // AppKit may make a sibling key briefly while leaving a fullscreen Space.
+    // A later click or explicit activation always wins over focus restoration.
+    static FOCUS_INTENT: Cell<u64> = const { Cell::new(0) };
 }
 
 fn current() -> Option<Rc<Shell>> {
@@ -98,11 +104,11 @@ enum Action {
     ChangeLibrary(i32, Change),
     Overview,
     Menu,
-    Redraw,
+    Refresh(i32),
+    ResizeBrowser,
     RefreshDownloads,
     CloseWindow,
     Minimize,
-    FinishMinimize(i32),
     Fullscreen,
     Quit,
     Test,
@@ -126,6 +132,12 @@ wrap_task! {
 }
 
 pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
+    if matches!(
+        event.r#type(),
+        NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown
+    ) {
+        FOCUS_INTENT.set(FOCUS_INTENT.get().wrapping_add(1));
+    }
     if event.r#type() != NSEventType::KeyDown {
         return false;
     }
@@ -222,6 +234,7 @@ struct Tab {
     view: BrowserView,
     address: String,
     title: String,
+    bookmarked: bool,
 }
 
 impl Tab {
@@ -313,8 +326,6 @@ impl Shell {
         } else {
             shell.open(shell.options.start_url())?;
         }
-        window.show();
-        shell.focus_content();
         Some(shell)
     }
 
@@ -432,6 +443,8 @@ impl Shell {
         self.tabs.borrow_mut().insert(
             browser.identifier(),
             Tab {
+                bookmarked: surface.key == modules::BROWSER
+                    && session.library.bookmarked(address).unwrap_or(false),
                 surface,
                 return_to,
                 scripts: javascript::Scripts::default(),
@@ -464,6 +477,7 @@ impl Shell {
     fn activate(&self) {
         let Some(tab) = self.active() else { return };
         let surface = &tab.surface;
+        FOCUS_INTENT.set(FOCUS_INTENT.get().wrapping_add(1));
         surface.selected.set(self.tabs.borrow().active());
         surface.finish_edit();
         self.mount_session(surface, &tab.session);
@@ -478,29 +492,39 @@ impl Shell {
         for (view, selected) in views {
             view.set_visible(i32::from(selected));
         }
-        self.redraw();
+        self.refresh_surface(surface);
+        surface.window.layout();
         surface.front();
         self.focus_content();
     }
 
-    fn redraw(&self) {
-        let surfaces: Vec<_> = self.windows.borrow().values().cloned().collect();
-        for surface in surfaces {
-            if surface.window.is_closed() != 0 || surface.minimized() {
-                continue;
+    fn bookmarks_changed(&self, session: &Rc<Session>) {
+        let mut tabs = self.tabs.borrow_mut();
+        let changes: Vec<_> = tabs
+            .entries()
+            .iter()
+            .filter(|(_, t)| t.surface.key == modules::BROWSER && Rc::ptr_eq(&t.session, session))
+            .map(|(id, t)| (*id, session.library.bookmarked(&t.address).unwrap_or(false)))
+            .collect();
+        for (id, saved) in changes {
+            if let Some(tab) = tabs.get_mut(id) {
+                tab.bookmarked = saved;
             }
-            let tab = surface
-                .selected
-                .get()
-                .and_then(|id| self.tabs.borrow().get(id).cloned());
-            if let Some(tab) = tab {
-                surface
-                    .window
-                    .set_title(Some(&CefString::from(tab.label().as_str())));
-                if surface.key == modules::BROWSER {
-                    surface.controls.refresh(self, &surface);
-                }
-                surface.window.layout();
+        }
+        drop(tabs);
+        if let Some(surface) = self.surface_for(modules::BROWSER) {
+            self.refresh_surface(&surface);
+        }
+    }
+
+    fn refresh_surface(&self, surface: &Surface) {
+        if surface.window.is_closed() != 0 {
+            return;
+        }
+        if let Some(tab) = surface.selected.get().and_then(|id| self.tab(id)) {
+            surface.set_title(tab.label());
+            if surface.key == modules::BROWSER {
+                surface.controls.refresh(self, surface);
             }
         }
     }
@@ -561,8 +585,13 @@ impl Shell {
         }
         if was_active {
             self.activate();
-        } else {
-            self.redraw();
+        }
+        if !was_active
+            || self
+                .active()
+                .is_some_and(|t| !Rc::ptr_eq(&t.surface, &surface))
+        {
+            self.refresh_surface(&surface);
         }
         // A synchronous drop can invalidate a GPU overlay still on screen.
         // Leave the hidden view in the hierarchy until the next frames commit.
@@ -691,7 +720,7 @@ impl Shell {
                     {
                         eprintln!("Cannot save bookmark: {e}");
                     }
-                    self.redraw();
+                    self.bookmarks_changed(&tab.session);
                 }
             }
             Action::Library(page) => self.navigate(page.address()),
@@ -707,6 +736,9 @@ impl Shell {
                     } else if let Err(e) = tab.session.library.apply(change) {
                         eprintln!("Cannot update the browser library: {e}");
                     } else if let Some(browser) = tab.view.browser() {
+                        if matches!(change, Change::RemoveBookmark(_)) {
+                            self.bookmarks_changed(&tab.session);
+                        }
                         browser.reload_ignore_cache();
                     }
                 }
@@ -733,13 +765,19 @@ impl Shell {
                     }
                 }
             }
-            Action::FinishMinimize(id) => {
+            Action::Quit => self.close_all(),
+            Action::Refresh(id) => {
                 if let Some(tab) = self.tab(id) {
-                    tab.surface.finish_minimize();
+                    self.refresh_surface(&tab.surface);
                 }
             }
-            Action::Quit => self.close_all(),
-            Action::Redraw => self.redraw(),
+            Action::ResizeBrowser => {
+                if let Some(surface) = self.surface_for(modules::BROWSER)
+                    && surface.window.is_closed() == 0
+                {
+                    surface.controls.resize(surface.window.size().width);
+                }
+            }
             Action::RefreshDownloads => self.transfers.refresh(self),
             Action::Test => self.test.step(self),
         }
@@ -871,8 +909,13 @@ wrap_display_handler! {
             if let (Some(shell),Some(browser),Some(url))=(current(),browser,url)
                 && let Some(tab)=shell.tabs.borrow_mut().get_mut(browser.identifier()) {
                 let url=url.to_string();
-                tab.address=tab.session.library.page(&url).map_or(url,|p|p.address().to_owned());
-                Action::Redraw.later();
+                let address=tab.session.library.page(&url).map_or(url,|p|p.address().to_owned());
+                if tab.address != address {
+                    tab.address=address;
+                    tab.bookmarked = tab.surface.key == modules::BROWSER &&
+                        tab.session.library.bookmarked(&tab.address).unwrap_or(false);
+                    Action::Refresh(browser.identifier()).later();
+                }
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -881,7 +924,7 @@ wrap_display_handler! {
             if let Some(tab) = shell.tabs.borrow_mut().get_mut(browser.identifier()) {
                 tab.title=title.clone();
                 if !tab.session.profile.is_private() && let Err(e)=tab.session.library.update_title(&tab.address,&title) {eprintln!("Cannot update history title: {e}");}
-                Action::Redraw.later();
+                Action::Refresh(browser.identifier()).later();
             }
             if shell.options.modules_test {
                 shell.test.on_title(&title, "module-origin-blocked");
@@ -892,6 +935,9 @@ wrap_display_handler! {
             } else if shell.options.profiles_test {
                 shell.test.on_title(&title, "scope-normal");
             } else if shell.options.smoke && !shell.options.windows_test && !shell.options.bundle_test && shell.options.manager_test.is_none() && title == SMOKE_TITLE {
+                if shell.options.benchmark_tabs.is_some() && let Some(surface) = shell.surface_for(modules::BROWSER) {
+                    println!("Browser resize rebuilds={} visible_tabs={}",surface.controls.resize_rebuilds.get(),surface.controls.visible_tab_count());
+                }
                 SMOKE_PASSED.set(true);
                 println!("CEF renderer confirmed JavaScript and animation frames");
                 Action::Quit.later();

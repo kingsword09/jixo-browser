@@ -2,9 +2,11 @@
 //! borrow while AppKit or CEF may synchronously dispatch another callback.
 use super::{Action, Controls, Session, Shell, current};
 use cef::*;
-use fde2e_browser::{LaunchOptions, modules};
+use fde2e_browser::{LaunchOptions, modules, motion::Motion};
 use objc2::{Message, rc::Retained, runtime::AnyObject};
-use objc2_app_kit::{NSView, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSView, NSWindow, NSWindowAnimationBehavior as Behavior, NSWindowStyleMask, NSWorkspace,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -19,7 +21,11 @@ pub(super) struct Surface {
     pub mounted: RefCell<Weak<Session>>,
     pub closing: Cell<Option<i32>>,
     pub previous: Cell<Option<i32>>,
-    minimizing: Cell<bool>,
+    motion: RefCell<Motion>,
+    pub fullscreen_completions: Cell<u32>,
+    transition_started: Cell<Option<std::time::Instant>>,
+    reverse_focus: Cell<Option<u64>>,
+    title: RefCell<String>,
     hidden: Cell<bool>,
 }
 
@@ -46,9 +52,14 @@ impl Surface {
             mounted: RefCell::default(),
             closing: Cell::default(),
             previous: Cell::default(),
-            minimizing: Cell::default(),
+            motion: RefCell::default(),
+            fullscreen_completions: Cell::default(),
+            transition_started: Cell::default(),
+            reverse_focus: Cell::default(),
+            title: RefCell::default(),
             hidden: Cell::default(),
         });
+        surface.apply_motion_preference();
         if let Some(window) = surface.native()
             && let Some(button) =
                 window.standardWindowButton(objc2_app_kit::NSWindowButton::MiniaturizeButton)
@@ -79,6 +90,35 @@ impl Surface {
             .map(|window| window.retain())
     }
 
+    pub fn set_title(&self, title: String) {
+        if *self.title.borrow() != title {
+            self.window
+                .set_title(Some(&CefString::from(title.as_str())));
+            self.title.replace(title);
+        }
+    }
+
+    pub fn configure_motion(&self, reduce: bool) {
+        if let Some(window) = self.native() {
+            let behavior = if reduce {
+                Behavior::None
+            } else if self.key == modules::JMM {
+                Behavior::UtilityWindow
+            } else {
+                Behavior::DocumentWindow
+            };
+            if window.animationBehavior() != behavior {
+                window.setAnimationBehavior(behavior);
+            }
+        }
+    }
+
+    pub fn apply_motion_preference(&self) {
+        self.configure_motion(
+            NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion(),
+        );
+    }
+
     pub fn minimized(&self) -> bool {
         self.native().map_or_else(
             || self.window.is_minimized() != 0,
@@ -93,51 +133,98 @@ impl Surface {
         )
     }
 
-    pub fn minimize(&self) {
-        if self.fullscreen() || self.minimized() || self.minimizing.replace(true) {
+    pub fn minimize(self: &Rc<Self>) {
+        if self.fullscreen() || self.minimized() {
             return;
         }
+        let Some(ticket) = self.motion.borrow_mut().begin_minimize() else {
+            return;
+        };
+        // Coalesce a restore issued during the same dispatch turn before
+        // AppKit moves focus to a different Stage Manager group.
+        post_task(
+            ThreadId::UI,
+            Some(&mut Minimize::new(Rc::downgrade(self), ticket, false)),
+        );
+    }
+
+    fn start_minimize(self: &Rc<Self>, ticket: u64) {
+        if !self.motion.borrow().pending_minimize(ticket) {
+            return;
+        }
+        self.apply_motion_preference();
         if let Some(window) = self.native() {
             window.miniaturize(None);
         } else {
             self.window.minimize();
         }
-        if let Some(id) = self.selected.get() {
-            post_delayed_task(
-                ThreadId::UI,
-                Some(&mut super::Command::new(Action::FinishMinimize(id))),
-                800,
-            );
-        }
+        post_delayed_task(
+            ThreadId::UI,
+            Some(&mut Minimize::new(Rc::downgrade(self), ticket, true)),
+            300,
+        );
     }
 
-    pub fn finish_minimize(&self) {
-        // With Stage Manager, AppKit can move the window into a group while
-        // leaving it visible and reporting isMiniaturized == false. Ensure
-        // this specific window is put away until explicitly reactivated.
-        if self.minimizing.replace(false)
+    fn finish_minimize(&self, ticket: u64) {
+        // Stage Manager can keep this window visible without marking it
+        // miniaturized. Only put it away if a sibling remains accessible.
+        let pending = self.motion.borrow_mut().finish_minimize(ticket);
+        if pending
             && let Some(window) = self.native()
+            && !window.isMiniaturized()
+            && window.isVisible()
+            && !self.fullscreen()
             && current().is_some_and(|shell| {
-                shell.windows.borrow().values().any(|s| {
+                let windows: Vec<_> = shell.windows.borrow().values().cloned().collect();
+                windows.iter().any(|s| {
                     s.key != self.key
                         && s.native()
                             .is_some_and(|w| w.isVisible() && !w.isMiniaturized())
                 })
             })
-            && !window.isMiniaturized()
-            && window.isVisible()
-            && !self.fullscreen()
         {
             self.hidden.set(true);
+            self.apply_motion_preference();
             window.orderOut(None);
         }
     }
 
+    pub fn transitioning(&self) -> bool {
+        self.motion.borrow().transitioning()
+    }
+
     pub fn toggle_fullscreen(&self) {
+        let current = self.fullscreen();
+        if self.transitioning() {
+            self.reverse_focus.set(Some(super::FOCUS_INTENT.get()));
+        }
+        let next = self.motion.borrow_mut().toggle(current);
+        if let Some(target) = next {
+            self.set_fullscreen(target);
+        }
+    }
+
+    fn set_fullscreen(&self, target: bool) {
+        self.apply_motion_preference();
         if let Some(window) = self.native() {
             window.toggleFullScreen(None);
         } else {
-            self.window.set_fullscreen(i32::from(!self.fullscreen()));
+            self.window.set_fullscreen(i32::from(target));
+        }
+    }
+
+    fn fullscreen_ended(self: &Rc<Self>) {
+        let current = self.fullscreen();
+        let next = self.motion.borrow_mut().native_end(current);
+        self.fullscreen_completions
+            .set(self.fullscreen_completions.get() + 1);
+        if let Some(target) = next {
+            self.set_fullscreen(target);
+        } else if let Some(intent) = self.reverse_focus.take() {
+            post_task(
+                ThreadId::UI,
+                Some(&mut ReconcileFocus::new(Rc::downgrade(self), intent)),
+            );
         }
     }
 
@@ -145,24 +232,28 @@ impl Surface {
         if self.window.is_closed() != 0 {
             return;
         }
-        self.minimizing.set(false);
-        if self.hidden.replace(false)
-            && let Some(window) = self.native()
-        {
-            window.makeKeyAndOrderFront(None);
-        }
-        if self.minimized() {
+        let interrupted = self.motion.borrow_mut().restore();
+        let hidden = self.hidden.replace(false);
+        if interrupted || self.minimized() || hidden || self.window.is_visible() == 0 {
+            self.apply_motion_preference();
             if let Some(window) = self.native() {
-                window.deminiaturize(None);
-            } else {
+                if window.isMiniaturized() {
+                    window.deminiaturize(None);
+                } else if interrupted || hidden {
+                    window.makeKeyAndOrderFront(None);
+                } else {
+                    self.window.show();
+                }
+            } else if self.window.is_minimized() != 0 {
                 self.window.restore();
+            } else {
+                self.window.show();
             }
         }
-        if self.window.is_visible() == 0 {
-            self.window.show();
+        if self.window.is_active() == 0 {
+            self.window.bring_to_top();
+            self.window.activate();
         }
-        self.window.bring_to_top();
-        self.window.activate();
     }
 
     pub fn finish_edit(&self) {
@@ -170,6 +261,56 @@ impl Surface {
             self.controls.set_editing(false);
         } else {
             self.controls.hide();
+        }
+    }
+}
+
+// Delayed work belongs to the original window, even if a tab is closed
+// or a new window later opens under the same module identifier.
+wrap_task! {
+    struct Minimize { surface: Weak<Surface>, ticket: u64, finish: bool }
+    impl Task {
+        fn execute(&self) {
+            if let Some(surface) = self.surface.upgrade() {
+                if self.finish {
+                    surface.finish_minimize(self.ticket);
+                } else {
+                    surface.start_minimize(self.ticket);
+                }
+            }
+        }
+    }
+}
+
+wrap_task! {
+    struct FinishFullscreen { surface: Weak<Surface> }
+    impl Task {
+        fn execute(&self) {
+            if let Some(surface) = self.surface.upgrade() {
+                surface.fullscreen_ended();
+            }
+        }
+    }
+}
+
+wrap_task! {
+    struct ReconcileFocus { surface: Weak<Surface>, intent: u64 }
+    impl Task {
+        fn execute(&self) {
+            if self.intent == super::FOCUS_INTENT.get()
+                && let Some(surface) = self.surface.upgrade()
+                && !surface.transitioning() && !surface.minimized()
+                && let Some(window) = surface.native()
+                && window.isVisible() && window.isOnActiveSpace()
+                && crate::mac::DesktopApplication::shared_application().isActive() {
+                if !window.isKeyWindow() {
+                    window.makeKeyAndOrderFront(None);
+                }
+                if window.isKeyWindow() && let Some(shell) = current()
+                    && let Some(id) = surface.selected.get() {
+                    shell.tabs.borrow_mut().select(id);
+                }
+            }
         }
     }
 }
@@ -276,7 +417,6 @@ impl Shell {
                 self.tabs.borrow_mut().select(id);
             }
         }
-        Action::Redraw.later();
         Action::SyncTasks.later();
     }
 
@@ -284,6 +424,7 @@ impl Shell {
         let Some(surface) = self.surface_for(key) else {
             return 1;
         };
+        surface.apply_motion_preference();
         let views: Vec<_> = self
             .tabs
             .borrow()
@@ -332,11 +473,37 @@ wrap_window_delegate! {
         fn on_window_activation_changed(&self,_window:Option<&mut Window>,active:i32) {
             if active!=0 && let Some(shell)=current() && let Some(surface)=shell.surface_for(&self.key)
                 && let Some(id)=surface.selected.get() && shell.tabs.borrow_mut().select(id) {
-                surface.minimizing.set(false);
-                Action::Redraw.later();
+                surface.motion.borrow_mut().restore();
             }
         }
-        fn on_window_bounds_changed(&self,_window:Option<&mut Window>,_bounds:Option<&Rect>){Action::Redraw.later();}
+        fn on_window_fullscreen_transition(&self,_window:Option<&mut Window>,is_completed:i32) {
+            if let Some(shell)=current() && let Some(surface)=shell.surface_for(&self.key) {
+                let fullscreen = surface.fullscreen();
+                if shell.options.windows_test {
+                    if is_completed == 0 {
+                        surface.transition_started.set(Some(std::time::Instant::now()));
+                    } else if let Some(started) = surface.transition_started.take() {
+                        // Intel macOS uses a 1 ns mach timebase. Record the same
+                        // monotonic clock as SCStreamFrameInfoDisplayTime.
+                        unsafe extern "C" { fn mach_absolute_time() -> u64; }
+                        let end = unsafe { mach_absolute_time() };
+                        println!("Native transition {} fullscreen={fullscreen} elapsed_ms={:.1} end_ns={end}",self.key, started.elapsed().as_secs_f64()*1000.);
+                    }
+                }
+                if is_completed == 0 {
+                    surface.motion.borrow_mut().native_start(!fullscreen);
+                } else {
+                    // Leave the native notification stack before reversing.
+                    post_task(ThreadId::UI,Some(&mut FinishFullscreen::new(Rc::downgrade(&surface))));
+                }
+            }
+        }
+        fn on_window_bounds_changed(&self,_window:Option<&mut Window>,bounds:Option<&Rect>){
+            if self.key == modules::BROWSER && let Some(bounds)=bounds
+                && let Some(surface)=current().and_then(|shell|shell.surface_for(&self.key)) {
+                surface.controls.queue_resize(bounds.width);
+            }
+        }
         fn with_standard_window_buttons(&self,_window:Option<&mut Window>)->i32 {1}
         fn can_resize(&self,_window:Option<&mut Window>)->i32 {1}
         fn can_maximize(&self,_window:Option<&mut Window>)->i32 {1}

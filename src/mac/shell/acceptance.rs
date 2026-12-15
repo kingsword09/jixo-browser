@@ -21,6 +21,7 @@ pub(super) struct Driver {
     stage: Cell<u8>,
     original: Cell<i32>,
     other_bounds: Cell<Option<[i32; 4]>>,
+    strip_rebuilds: Cell<u32>,
     polls: Cell<u16>,
     resolving_link: Cell<bool>,
 }
@@ -171,6 +172,11 @@ impl Driver {
                     return;
                 }
                 shell.perform(Action::Bookmark);
+                if !shell.tab(id).is_some_and(|t| t.bookmarked) {
+                    eprintln!("Bookmark indicator failed to refresh");
+                    Action::Quit.later();
+                    return;
+                }
                 self.original.set(id);
                 shell.perform(Action::Select(id));
                 self.advance();
@@ -253,7 +259,7 @@ impl Driver {
             {
                 self.advance()
             }
-            14 if title == "nav-first" && tab.address == shell.options.url => {
+            14 if title == "nav-first" && tab.address == shell.options.url && tab.bookmarked => {
                 shell.perform(Action::Library(Page::History));
                 self.advance();
             }

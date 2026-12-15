@@ -12,6 +12,27 @@ fn bounds(window: &Window) -> [i32; 4] {
     [r.x, r.y, r.width, r.height]
 }
 
+// Only the isolated Desk renderer receives this temporary preference.
+fn emulate_motion(browser: &Browser, reduce: bool) -> bool {
+    let json = if reduce {
+        r#"{"features":[{"name":"prefers-reduced-motion","value":"reduce"}]}"#
+    } else {
+        r#"{"features":[]}"#
+    };
+    let Some(mut params) = parse_json_buffer(Some(json.as_bytes()), JsonParserOptions::RFC)
+        .and_then(|v| v.dictionary())
+    else {
+        return false;
+    };
+    browser.host().is_some_and(|host| {
+        host.execute_dev_tools_method(
+            0,
+            Some(&CefString::from("Emulation.setEmulatedMedia")),
+            Some(&mut params),
+        ) != 0
+    })
+}
+
 impl Driver {
     pub(super) fn windows_step(&self, shell: &Shell) {
         let stage = self.stage.get();
@@ -153,6 +174,8 @@ impl Driver {
             }
             12 if front(A) && count == 5 => {
                 let window = &a.as_ref().unwrap().window;
+                self.strip_rebuilds
+                    .set(surface(BROWSER).unwrap().controls.rebuilds.get());
                 println!("Initial application bounds {:?}", bounds(window));
                 window.set_bounds(Some(&Rect {
                     x: 104,
@@ -167,6 +190,11 @@ impl Driver {
                 && b.as_ref()
                     .is_some_and(|s| Some(bounds(&s.window)) == self.other_bounds.get()) =>
             {
+                if surface(BROWSER).unwrap().controls.rebuilds.get() != self.strip_rebuilds.get() {
+                    eprintln!("Moving another window rebuilt the browser controls");
+                    Action::Quit.later();
+                    return;
+                }
                 println!("Native move and resize isolated to the first app");
                 let window = a.as_ref().unwrap().native().unwrap();
                 let button = window
@@ -204,11 +232,21 @@ impl Driver {
                 println!("Restored the existing window");
                 shell.perform(Action::Fullscreen);
             }
-            17 if a.as_ref().is_some_and(|s| s.fullscreen()) && polls >= 15 && front(A) => {
+            17 if a
+                .as_ref()
+                .is_some_and(|s| s.fullscreen() && !s.transitioning())
+                && polls >= 2
+                && front(A) =>
+            {
                 println!("Native fullscreen entry confirmed");
                 shell.perform(Action::Fullscreen);
             }
-            18 if a.as_ref().is_some_and(|s| !s.fullscreen()) && polls >= 15 && front(A) => {
+            18 if a
+                .as_ref()
+                .is_some_and(|s| !s.fullscreen() && !s.transitioning())
+                && polls >= 2
+                && front(A) =>
+            {
                 println!("Native fullscreen exit confirmed");
                 advanced = evaluate(
                     A,
@@ -270,6 +308,120 @@ impl Driver {
                 && shell.tabs.borrow().entries().len() == 4 =>
             {
                 println!("Desk reopened and reused the existing browser tab");
+                let browser = surface(BROWSER).unwrap();
+                let window = browser.native().unwrap();
+                browser.configure_motion(true);
+                let reduced =
+                    window.animationBehavior() == objc2_app_kit::NSWindowAnimationBehavior::None;
+                browser.apply_motion_preference();
+                let expected = if objc2_app_kit::NSWorkspace::sharedWorkspace()
+                    .accessibilityDisplayShouldReduceMotion()
+                {
+                    objc2_app_kit::NSWindowAnimationBehavior::None
+                } else {
+                    objc2_app_kit::NSWindowAnimationBehavior::DocumentWindow
+                };
+                if !reduced || window.animationBehavior() != expected {
+                    eprintln!("Window animation preference mismatch");
+                    Action::Quit.later();
+                    return;
+                }
+                println!("Reduced ordering motion verified and live preference restored");
+                self.strip_rebuilds.set(browser.controls.rebuilds.get());
+                browser.window.set_size(Some(&Size {
+                    width: 1132,
+                    height: 710,
+                }));
+            }
+            33 if polls >= 2
+                && surface(BROWSER).is_some_and(|s| {
+                    s.window.size().width == 1132
+                        && s.controls.rebuilds.get() == self.strip_rebuilds.get()
+                }) =>
+            {
+                println!("Width change reused the browser controls");
+                shell.perform(Action::Minimize);
+                advanced = shell.focus_surface(BROWSER);
+            }
+            34 if polls >= 7
+                && front(BROWSER)
+                && surface(BROWSER).is_some_and(|s| {
+                    !s.minimized() && s.native().is_some_and(|w| w.isVisible() && w.isKeyWindow())
+                }) =>
+            {
+                println!("Immediate restore survived deferred minimize");
+                shell.perform(Action::Minimize);
+            }
+            35 => advanced = shell.focus_surface(BROWSER),
+            36 if polls >= 7
+                && front(BROWSER)
+                && surface(BROWSER).is_some_and(|s| {
+                    !s.minimized() && s.native().is_some_and(|w| w.isVisible() && w.isKeyWindow())
+                }) =>
+            {
+                println!("In-flight restore survived deferred minimize");
+                shell.perform(Action::Fullscreen);
+                shell.perform(Action::Fullscreen);
+            }
+            37 if polls >= 15
+                && front(BROWSER)
+                && surface(BROWSER).is_some_and(|s| {
+                    !s.fullscreen()
+                        && !s.transitioning()
+                        && s.fullscreen_completions.get() == 2
+                        && s.native().is_some_and(|w| w.isKeyWindow())
+                        && s.selected.get() == Some(self.original.get())
+                })
+                && ready(BROWSER, "Window fixture") =>
+            {
+                println!("Rapid fullscreen reversal completed twice with the original tab");
+                shell.perform(Action::Desk);
+            }
+            38 if desktop && polls >= 3 => {
+                advanced = evaluate(
+                    DESK,
+                    r##"(async()=>{
+                    const show=ids=>window.updateTasks(["web.browser.dweb","jmm.browser.dweb",...ids]);
+                    const motion=()=>[...document.querySelectorAll("nav a")].some(a=>a.getAnimations().length>0);
+                    const initial=matchMedia("(prefers-reduced-motion: reduce)").matches;
+                    show(["alpha.demo.dweb","beta.demo.dweb"]);
+                    const started=motion();
+                    await new Promise(f=>requestAnimationFrame(f));
+                    show([]);
+                    show(["beta.demo.dweb"]);
+                    await new Promise(f=>setTimeout(f,350));
+                    return started!==initial && !motion() && document.querySelectorAll("nav a.running").length===3;
+                })()"##,
+                );
+            }
+            39 if ok() => {
+                println!("Interrupted taskbar motion settled on the live entries");
+                advanced = tab(DESK)
+                    .and_then(|t| t.view.browser())
+                    .is_some_and(|b| emulate_motion(&b, true));
+            }
+            40 if desktop => {
+                advanced = evaluate(
+                    DESK,
+                    r##"(() => {
+                    const nav=document.querySelector("nav");
+                    const tile=nav.querySelector(".tile");
+                    const running=[...nav.querySelectorAll(".running")].map(a=>a.dataset.app);
+                    window.updateTasks([...running,"alpha.demo.dweb"]);
+                    const valid=matchMedia("(prefers-reduced-motion: reduce)").matches &&
+                        getComputedStyle(tile).transitionDuration==="0s" &&
+                        nav.getAnimations({subtree:true}).length===0;
+                    window.updateTasks(running);
+                    return valid && nav.getAnimations({subtree:true}).length===0;
+                })()"##,
+                );
+            }
+            41 if ok()
+                && tab(DESK)
+                    .and_then(|t| t.view.browser())
+                    .is_some_and(|b| emulate_motion(&b, false)) =>
+            {
+                println!("Reduced motion suppressed all Desk taskbar animations");
                 SMOKE_PASSED.set(true);
                 Action::Quit.later();
                 return;

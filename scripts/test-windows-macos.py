@@ -72,6 +72,10 @@ def main():
                       "Native minimize confirmed", "Restored the existing window",
                       "Native fullscreen entry", "Native fullscreen exit", "Live document and unsaved draft",
                       "Closing app and browser preserved", "Desk reopened and reused the existing browser tab",
+                      "Reduced ordering motion verified", "Width change reused the browser controls",
+                      "Immediate restore survived deferred minimize", "In-flight restore survived deferred minimize",
+                      "Rapid fullscreen reversal completed twice",
+                      "Interrupted taskbar motion settled", "Reduced motion suppressed all Desk taskbar animations",
                       "CEF shutdown completed"]:
             assert event in result.stdout, result.stdout
         print("macOS x64 acceptance passed: desktop, search, taskbar, independent native app windows, bounds, minimize, restore, fullscreen and close.")
