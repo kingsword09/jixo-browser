@@ -18,6 +18,14 @@ See the [OpenSpec requirements](openspec/specs) and [macOS parity checklist](ope
 
 The acceptance script uses a fresh profile and Chromium's test keychain to avoid prompting for real credentials on each ad hoc build. Normal launches keep the macOS Keychain enabled. When the locally signed binary changes, macOS may ask for access again.
 
+## Desktop and taskbar
+
+An ordinary launch opens the [Desk launcher](docs/evidence/macos-x64-desk.png). Click **浏览器**, **安装管理** or a verified application. The screenshot includes two disposable applications used by the test suite. A new empty profile starts with the two built-ins. Desk uses the reference Desk, Browser and JMM SVGs. Locally installed applications currently use the first character of their display name.
+
+Press ⌘K on Desk to find an app by name or module ID. Escape clears the search. Browser and installer remain in the taskbar. Running windows have a dot and other applications join the taskbar while running. Click an icon to bring its existing window forward. Press ⇧⌘D from a window or choose **桌面** in the browser menu to return. If Desk was closed, this reopens it. ⌘L on Desk opens the browser address bar. An explicit web URL still opens directly in the browser.
+
+Installer changes refresh the desktop in the ordinary profile. The desktop runs on `https://desk.browser.dweb/` inside the local CEF resource handler. The desktop assets and the running list are unavailable to application and private profiles. See [Intel Mac desktop acceptance](docs/macos-desktop-acceptance.md) for scope and evidence.
+
 ## Application windows
 
 On Intel macOS the browser, ordinary installer and each verified application have separate native windows. Drag the title bar to move a window and use its edges to resize it. Use the yellow button or ⌘M to put one window away. Activate the same application again to bring the live document forward. Use ⌃⌘F to enter or exit fullscreen, ⇧⌘W to close one window, and ⌘Q to quit all windows. Related app popups share their owner's window and storage. The browser tab strip and numbered shortcuts are scoped to that window.
@@ -82,7 +90,7 @@ A launch link uses the initial tab and cannot hand off to the system browser. In
 
 ## DWeb module discovery
 
-Choose DWeb 模块 in the browser menu or visit `https://dns.std.dweb/`. The Rust handler serves this origin inside each CEF request context. It lists the browser, DWeb Name System and Install Manager modules and exposes read-only `/query?app_id=...`, `/queryDeeplink?deeplink=...` and `/search?category=...` endpoints. Use `dweb://open?app_id=web.browser.dweb` to open a browser tab. Browser chrome also accepts the matching `file://dns.std.dweb/` module routes. No system host-file or DNS change is needed.
+Choose DWeb 模块 in the browser menu or visit `https://dns.std.dweb/`. The Rust handler serves this origin inside each CEF request context. It lists the browser, Desk, DWeb Name System and Install Manager modules and exposes read-only `/query?app_id=...`, `/queryDeeplink?deeplink=...` and `/search?category=...` endpoints. Use `dweb://open?app_id=web.browser.dweb` to open a browser tab. Browser chrome also accepts the matching `file://dns.std.dweb/` module routes. No system host-file or DNS change is needed.
 
 Run `./scripts/smoke-macos.py --modules` for the real renderer origin, fetch, launch, history and private-context checks. The directory also lists a mounted local frontend in the launch profile and in its own module profile. Private sessions see only the built-in modules. The full KMP IPC protocol remains outstanding.
 

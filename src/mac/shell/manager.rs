@@ -208,10 +208,12 @@ impl Shell {
                 }
                 let mut registry = Registry::default();
                 registry.enable_management();
+                registry.enable_desktop();
                 for entry in self.apps.borrow().values() {
                     registry.add(entry);
                 }
                 *self.normal.registry() = registry;
+                self.reload_desk();
                 format!("已{label} {app_id}")
             }
         };

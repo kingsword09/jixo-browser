@@ -63,12 +63,14 @@ def main():
             server.shutdown()
         print(result.stdout.strip())
         assert result.returncode == 0, (result.returncode, result.stderr)
-        for event in ["Four distinct live native windows", "Native move and resize isolated",
+        for event in ["Five distinct live native windows", "Desktop grid, bundled icons and local search",
+                      "Taskbar restored the app and retired both closed windows", "Native move and resize isolated",
                       "Native minimize confirmed", "Restored the existing window",
                       "Native fullscreen entry", "Native fullscreen exit", "Live document and unsaved draft",
-                      "Closing app and browser preserved", "CEF shutdown completed"]:
+                      "Closing app and browser preserved", "Desk reopened and reused the existing browser tab",
+                      "CEF shutdown completed"]:
             assert event in result.stdout, result.stdout
-        print("macOS x64 acceptance passed: independent native app windows, bounds, minimize, restore, fullscreen and close.")
+        print("macOS x64 acceptance passed: desktop, search, taskbar, independent native app windows, bounds, minimize, restore, fullscreen and close.")
 
 
 if __name__ == "__main__":

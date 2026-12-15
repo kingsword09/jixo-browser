@@ -277,6 +277,7 @@ impl Shell {
             }
         }
         Action::Redraw.later();
+        Action::SyncTasks.later();
     }
 
     fn can_close_in(&self, key: &str) -> i32 {
@@ -311,6 +312,7 @@ wrap_window_delegate! {
     impl ViewDelegate {
         fn preferred_size(&self,_view:Option<&mut View>)->Size {
             match self.key.as_str(){
+                modules::DESK=>Size{width:1152,height:760},
                 modules::BROWSER=>Size{width:1100,height:740},
                 modules::JMM=>Size{width:790,height:610},
                 _=>Size{width:860,height:620},

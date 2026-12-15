@@ -231,6 +231,7 @@ impl Controls {
                 (Action::Forward, "前进    ⌘]".into()),
                 (Action::Reload, "重新加载    ⌘R".into()),
                 (Action::Home, "主页".into()),
+                (Action::Desk, "桌面    ⇧⌘D".into()),
                 (Action::Modules, "DWeb 模块".into()),
                 (Action::Manager, "安装管理".into()),
                 (Action::Library(Page::Bookmarks), "书签    ⇧⌘B".into()),

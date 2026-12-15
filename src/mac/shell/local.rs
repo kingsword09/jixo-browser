@@ -19,13 +19,15 @@ pub(super) fn register(
         Some(&CefString::from(DOMAIN)),
         Some(&mut LocalPages::new(library)),
     ) != 0
-        && [modules::DNS, modules::JMM].iter().all(|host| {
-            context.register_scheme_handler_factory(
-                Some(&CefString::from("https")),
-                Some(&CefString::from(*host)),
-                Some(&mut ModulePages::new(Arc::clone(&registry))),
-            ) != 0
-        })
+        && [modules::DNS, modules::JMM, modules::DESK]
+            .iter()
+            .all(|host| {
+                context.register_scheme_handler_factory(
+                    Some(&CefString::from("https")),
+                    Some(&CefString::from(*host)),
+                    Some(&mut ModulePages::new(Arc::clone(&registry))),
+                ) != 0
+            })
 }
 
 pub(super) fn register_bundle(
@@ -117,6 +119,7 @@ wrap_resource_request_handler! {
 }
 
 const LIBRARY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+const DESK_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const MODULE_POLICY: &str = "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 wrap_scheme_handler_factory! {
@@ -125,10 +128,11 @@ wrap_scheme_handler_factory! {
         fn create(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
             _scheme:Option<&CefString>,request:Option<&mut Request>) -> Option<ResourceHandler> {
             let request=request?;
+            let url=CefString::from(&request.url()).to_string();
+            let policy=if url.starts_with(modules::DESKTOP) {DESK_POLICY} else {MODULE_POLICY};
             let reply=self.registry.lock().unwrap_or_else(|e|e.into_inner()).respond(
-                &CefString::from(&request.method()).to_string(),
-                &CefString::from(&request.url()).to_string());
-            Some(document(Asset::document(reply.status,reply.mime,reply.body.into_bytes()),MODULE_POLICY))
+                &CefString::from(&request.method()).to_string(),&url);
+            Some(document(Asset::document(reply.status,reply.mime,reply.body.into_bytes()),policy))
         }
     }
 }
@@ -272,6 +276,7 @@ wrap_load_handler! {
                 && let Some(tab)=shell.tabs.borrow().get(browser.identifier())
                 && !tab.session.profile.is_private() {
                 let url=CefString::from(&frame.url()).to_string();
+                if url==modules::DESKTOP {shell.desk_loaded(browser.identifier());}
                 if let Err(e)=tab.session.library.visit(&url,&tab.title) {eprintln!("Cannot save history: {e}");}
             }
         }

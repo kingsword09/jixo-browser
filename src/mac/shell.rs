@@ -1,5 +1,6 @@
 mod acceptance;
 mod controls;
+mod desk;
 mod downloads;
 mod javascript;
 mod links;
@@ -37,7 +38,7 @@ fn current() -> Option<Rc<Shell>> {
 
 pub(super) fn create(options: Rc<LaunchOptions>) -> bool {
     window_create_top_level(Some(&mut DesktopWindow::new(
-        modules::BROWSER.into(),
+        desk::surface_key(options.start_url()).into(),
         Some(options),
     )))
     .is_some()
@@ -89,6 +90,8 @@ enum Action {
     Cancel,
     Home,
     Modules,
+    Desk,
+    SyncTasks,
     Manager,
     Bookmark,
     Library(Page),
@@ -156,6 +159,13 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
         }
         return false;
     }
+    if shell
+        .active()
+        .is_some_and(|tab| tab.surface.key == modules::DESK)
+        && !matches!(key.as_str(), "t" | "n" | "m" | "w" | "q" | "r" | "d" | "l")
+    {
+        return false;
+    }
     let action = match key.as_str() {
         "t" => Action::New,
         "n" if flags.contains(Flags::Shift) => Action::NewPrivate,
@@ -167,6 +177,7 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
             None => return false,
         },
         "q" => Action::Quit,
+        "d" if flags.contains(Flags::Shift) => Action::Desk,
         "d" => Action::Bookmark,
         "y" => Action::Library(Page::History),
         "j" => Action::Library(Page::Downloads),
@@ -252,7 +263,8 @@ struct Shell {
 
 impl Shell {
     fn setup(window: &Window, options: Rc<LaunchOptions>) -> Option<Rc<Self>> {
-        let surface = Surface::new(modules::BROWSER, window)?;
+        let first = desk::surface_key(options.start_url());
+        let surface = Surface::new(first, window)?;
         let normal = Session::bind(
             options.profile.clone(),
             request_context_get_global_context()?,
@@ -262,7 +274,7 @@ impl Shell {
         )?;
         let shell = Rc::new(Shell {
             windows: RefCell::new(std::collections::HashMap::from([(
-                modules::BROWSER.to_string(),
+                first.to_string(),
                 surface,
             )])),
             apps: RefCell::new(options.apps.clone()),
@@ -278,13 +290,13 @@ impl Shell {
         });
         SHELL.set(Some(Rc::clone(&shell)));
         if let Some(id) = &shell.options.selected_app {
-            shell.open(&shell.options.url)?;
+            shell.open(shell.options.start_url())?;
             shell.activate_app(id, true).then_some(())?;
             if shell.options.bundle_test {
                 Action::Test.later();
             }
         } else if shell.options.manager_test.is_some() || shell.options.windows_test {
-            shell.open(&shell.options.url)?;
+            shell.open(shell.options.start_url())?;
             Action::Test.later();
         } else if shell.options.javascript_test {
             shell.open_scripted(&shell.options.url, acceptance::javascript::INITIALIZER)?;
@@ -299,7 +311,7 @@ impl Shell {
             let provider = PROVIDERS[shell.normal.library.provider_index().unwrap_or_default()];
             shell.open(&link.destination(provider)?)?;
         } else {
-            shell.open(&shell.options.url)?;
+            shell.open(shell.options.start_url())?;
         }
         window.show();
         shell.focus_content();
@@ -343,8 +355,8 @@ impl Shell {
 
     fn open_in(&self, session: Rc<Session>, address: &str) -> Option<()> {
         let key = session.module().unwrap_or_else(|| {
-            if address.starts_with(modules::MANAGER) && Rc::ptr_eq(&self.normal, &session) {
-                modules::JMM
+            if Rc::ptr_eq(&self.normal, &session) {
+                desk::surface_key(address)
             } else {
                 modules::BROWSER
             }
@@ -430,6 +442,7 @@ impl Shell {
             },
         );
         self.activate();
+        Action::SyncTasks.later();
         Some(())
     }
 
@@ -620,6 +633,13 @@ impl Shell {
                 }
             }
             Action::Edit => {
+                if self
+                    .active()
+                    .is_some_and(|t| matches!(t.surface.key.as_str(), modules::DESK | modules::JMM))
+                    && !self.show_browser()
+                {
+                    return;
+                }
                 if let Some(tab) = self.active() {
                     tab.surface.controls.edit(&tab.surface.window, &tab.address);
                 }
@@ -646,6 +666,10 @@ impl Shell {
                     tab.surface.controls.address.select_all(0);
                 }
             }
+            Action::Desk => {
+                self.show_desk();
+            }
+            Action::SyncTasks => self.sync_tasks(),
             Action::Home => self.navigate(HOME),
             Action::Modules => self.navigate(modules::DIRECTORY),
             Action::Manager => {
@@ -736,6 +760,19 @@ impl Shell {
         if let Some(tab) = self.active()
             && let Some(frame) = tab.view.browser().and_then(|b| b.main_frame())
         {
+            if Rc::ptr_eq(&tab.session, &self.normal) {
+                if address == modules::DESKTOP {
+                    self.show_desk();
+                    return;
+                }
+                if address.starts_with(modules::MANAGER) && tab.surface.key != modules::JMM {
+                    self.open_manager(address);
+                    return;
+                }
+            }
+            if tab.surface.key == modules::DESK {
+                return;
+            }
             match tab.session.app_target(address) {
                 Some(navigation::AppTarget::Deny) => return,
                 Some(navigation::AppTarget::Browser) => {

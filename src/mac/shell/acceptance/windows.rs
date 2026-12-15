@@ -1,8 +1,8 @@
 //! Exercise real CEF top-level windows on the macOS UI loop.
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell};
+use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
 use crate::mac::shell::current;
 use cef::*;
-use fde2e_browser::modules::{BROWSER, JMM};
+use fde2e_browser::modules::{BROWSER, DESK, JMM};
 
 const A: &str = "alpha.demo.dweb";
 const B: &str = "beta.demo.dweb";
@@ -46,10 +46,74 @@ impl Driver {
             true
         };
         let ok = || matches!(self.replies.take().pop(),Some((_,Ok(result))) if result=="true");
+        let desktop = front(DESK) && ready(DESK, "Dweb 桌面");
+        let launch = |target: &str, task: bool, expected: usize| -> bool {
+            if !desktop {
+                return false;
+            }
+            if !self.resolving_link.replace(true) {
+                let script = format!(
+                    r##"(async()=>{{
+                  await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+                  const running=document.querySelectorAll("nav a.running").length;
+                  if(running!=={expected})throw Error("Unexpected task count "+running);
+                  const item=document.querySelector('{container} a[data-app="{target}"]');
+                  if(!item || item.hidden || !item.getClientRects().length) throw Error("Missing app {target}");
+                  const r=item.querySelector(".tile").getBoundingClientRect();
+                  return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)];
+                }})()"##,
+                    container = if task { "nav" } else { ".grid" }
+                );
+                evaluate(DESK, &script);
+                return false;
+            }
+            let Some((_, value)) = self.replies.borrow_mut().pop() else {
+                return false;
+            };
+            self.resolving_link.set(false);
+            if let Some([x, y]) = value
+                .as_ref()
+                .ok()
+                .and_then(|s| serde_json::from_str::<[i32; 2]>(s).ok())
+                && let Some(browser) = tab(DESK).and_then(|t| t.view.browser())
+            {
+                click(&browser, x, y);
+                return true;
+            }
+            eprintln!("Desktop click failed at {stage} {value:?}");
+            Action::Quit.later();
+            false
+        };
         let mut advanced = true;
         match stage {
-            0 if ready(BROWSER, "Window fixture") => advanced = shell.activate_app(A, false),
-            1 if ready(A, "拾光笔记") && front(A) => {
+            0 if desktop && count == 1 && polls >= 9 => {
+                advanced = evaluate(
+                    DESK,
+                    r##"(() => {
+                    if(!isSecureContext || !window.updateTasks || location.origin!=="https://desk.browser.dweb" ||
+                       document.querySelectorAll(".grid a").length!==4 ||
+                       document.querySelectorAll("nav a:not([hidden])").length!==2 ||
+                       !Array.from(document.images).every(i=>i.complete && i.naturalWidth>0)) return false;
+                    const field=document.querySelector("#filter");
+                    const find=word=>{
+                        field.value=word;
+                        field.dispatchEvent(new Event("input"));
+                        return [...document.querySelectorAll(".grid a:not([hidden])")].map(a=>a.dataset.app).join(",");
+                    };
+                    const result=find("笔记")==="alpha.demo.dweb" && find("BETA.DEMO")==="beta.demo.dweb" &&
+                        !find("absent") && !document.querySelector("#empty").hidden;
+                    find("");return result;
+                })()"##,
+                );
+            }
+            1 if ok() => println!("Desktop grid, bundled icons and local search confirmed"),
+            2 => advanced = launch(BROWSER, false, 0),
+            3 if ready(BROWSER, "Dweb Browser") && front(BROWSER) => {
+                shell.navigate(&shell.options.url)
+            }
+            4 if ready(BROWSER, "Window fixture") => shell.perform(Action::Desk),
+            5 => advanced = launch(A, false, 1),
+            6 if ready(A, "拾光笔记") && front(A) => {
                 self.original
                     .set(a.as_ref().unwrap().selected.get().unwrap());
                 advanced = evaluate(
@@ -57,21 +121,23 @@ impl Driver {
                     "(window.live=42,document.querySelector('textarea').value='未保存的草稿',true)",
                 );
             }
-            2 if ok() => advanced = shell.activate_app(B, false),
-            3 if ready(B, "晴雨") && front(B) => shell.perform(Action::Manager),
-            4 if ready(JMM, "安装管理") && count == 4 && front(JMM) => {
+            7 if ok() => shell.perform(Action::Desk),
+            8 => advanced = launch(B, false, 2),
+            9 if ready(B, "晴雨") && front(B) => shell.perform(Action::Desk),
+            10 => advanced = launch(JMM, false, 3),
+            11 if ready(JMM, "安装管理") && count == 5 && front(JMM) => {
                 let handles: std::collections::HashSet<_> = shell
                     .windows
                     .borrow()
                     .values()
                     .map(|s| s.native().map(|w| w.windowNumber()))
                     .collect();
-                if handles.len() != 4
+                if handles.len() != 5
                     || handles.contains(&None)
                     || !a
                         .as_ref()
                         .is_some_and(|s| s.native().is_some_and(|w| w.isMovable()))
-                    || ![A, B, BROWSER, JMM].iter().all(|k| {
+                    || ![A, B, BROWSER, JMM, DESK].iter().all(|k| {
                         tab(k)
                             .is_some_and(|t| t.view.is_attached() != 0 && t.view.is_visible() != 0)
                     })
@@ -80,12 +146,12 @@ impl Driver {
                     Action::Quit.later();
                     return;
                 }
-                println!("Four distinct live native windows confirmed");
+                println!("Five distinct live native windows confirmed");
                 self.other_bounds
                     .set(Some(bounds(&b.as_ref().unwrap().window)));
                 advanced = shell.activate_app(A, false);
             }
-            5 if front(A) && count == 4 => {
+            12 if front(A) && count == 5 => {
                 let window = &a.as_ref().unwrap().window;
                 println!("Initial application bounds {:?}", bounds(window));
                 window.set_bounds(Some(&Rect {
@@ -95,7 +161,7 @@ impl Driver {
                     height: 490,
                 }));
             }
-            6 if a
+            13 if a
                 .as_ref()
                 .is_some_and(|s| bounds(&s.window) == [104, 116, 696, 490])
                 && b.as_ref()
@@ -111,7 +177,7 @@ impl Driver {
                     button.performClick(None);
                 }
             }
-            7 if a.as_ref().is_some_and(|s| {
+            14 if a.as_ref().is_some_and(|s| {
                 s.native()
                     .is_some_and(|w| w.isMiniaturized() || !w.isVisible())
             }) && polls >= 6
@@ -123,10 +189,11 @@ impl Driver {
                     w.isMiniaturized(),
                     w.isVisible()
                 );
-                advanced = shell.activate_app(A, false);
+                shell.perform(Action::Desk);
             }
-            8 if front(A)
-                && count == 4
+            15 if desktop && polls >= 5 => advanced = launch(A, true, 4),
+            16 if front(A)
+                && count == 5
                 && polls >= 6
                 && a.as_ref().is_some_and(|s| {
                     s.native()
@@ -137,38 +204,72 @@ impl Driver {
                 println!("Restored the existing window");
                 shell.perform(Action::Fullscreen);
             }
-            9 if a.as_ref().is_some_and(|s| s.fullscreen()) && polls >= 15 && front(A) => {
+            17 if a.as_ref().is_some_and(|s| s.fullscreen()) && polls >= 15 && front(A) => {
                 println!("Native fullscreen entry confirmed");
                 shell.perform(Action::Fullscreen);
             }
-            10 if a.as_ref().is_some_and(|s| !s.fullscreen()) && polls >= 15 && front(A) => {
+            18 if a.as_ref().is_some_and(|s| !s.fullscreen()) && polls >= 15 && front(A) => {
                 println!("Native fullscreen exit confirmed");
                 advanced = evaluate(
                     A,
                     "window.live===42 && document.querySelector('textarea').value==='未保存的草稿'",
                 );
             }
-            11 if ok() && front(A) => {
+            19 if ok() && front(A) => {
                 println!("Live document and unsaved draft retained");
                 shell.perform(Action::CloseWindow);
             }
-            12 if a.is_none() && count == 3 && ready(B, "晴雨") && ready(JMM, "安装管理") => {
+            20 if a.is_none() && count == 4 && ready(B, "晴雨") && ready(JMM, "安装管理") => {
                 advanced = shell.focus_surface(BROWSER)
             }
-            13 if front(BROWSER) && ready(BROWSER, "Window fixture") => {
+            21 if front(BROWSER) && ready(BROWSER, "Window fixture") => {
                 shell.perform(Action::CloseWindow)
             }
-            14 if surface(BROWSER).is_none() && count == 2 && ready(B, "晴雨") => {
+            22 if surface(BROWSER).is_none() && count == 3 && ready(B, "晴雨") => {
                 advanced = shell.focus_surface(B)
             }
-            15 if front(B) && ready(B, "晴雨") => {
+            23 if front(B) && ready(B, "晴雨") => {
                 advanced = evaluate(
                     B,
                     "document.querySelector('main').textContent.includes('26°')",
                 )
             }
-            16 if ok() && ready(JMM, "安装管理") => {
+            24 if ok() && ready(JMM, "安装管理") => {
                 println!("Closing app and browser preserved the other live windows");
+                shell.perform(Action::Desk);
+            }
+            25 if desktop && polls >= 4 => {
+                advanced = evaluate(
+                    DESK,
+                    r##"(() => {
+                const tasks=[...document.querySelectorAll('nav .running')].map(a=>a.dataset.app).sort();
+                return tasks.join(',')==="beta.demo.dweb,jmm.browser.dweb" &&
+                    document.querySelector('nav [data-app="alpha.demo.dweb"]').hidden &&
+                    !document.querySelector('nav [data-app="web.browser.dweb"]').hidden;
+            })()"##,
+                )
+            }
+            26 if ok() => {
+                println!("Taskbar restored the app and retired both closed windows");
+                shell.perform(Action::CloseWindow);
+            }
+            27 if surface(DESK).is_none() && count == 2 => shell.perform(Action::Desk),
+            28 if desktop && count == 3 && polls >= 4 => advanced = launch(BROWSER, true, 2),
+            29 if ready(BROWSER, "Dweb Browser") && front(BROWSER) => {
+                self.original
+                    .set(surface(BROWSER).unwrap().selected.get().unwrap());
+                shell.navigate(&shell.options.url);
+            }
+            30 if ready(BROWSER, "Window fixture") && front(BROWSER) => shell.perform(Action::Desk),
+            31 if desktop => advanced = launch(BROWSER, false, 3),
+            32 if count == 4
+                && front(BROWSER)
+                && ready(BROWSER, "Window fixture")
+                && surface(BROWSER)
+                    .is_some_and(|s| s.selected.get() == Some(self.original.get()))
+                && shell.tabs.borrow().entries().len() == 4 =>
+            {
+                println!("Desk reopened and reused the existing browser tab");
                 SMOKE_PASSED.set(true);
                 Action::Quit.later();
                 return;

@@ -135,7 +135,7 @@ struct Site {
 
 pub fn recordable(input: &str) -> bool {
     matches!(Url::parse(input), Ok(u) if matches!(u.scheme(),"http"|"https") && u.has_host()
-        && u.host_str()!=Some(DOMAIN) && !matches!(u.host_str(),Some(crate::modules::DNS|crate::modules::JMM)) && u.username().is_empty() && u.password().is_none())
+        && u.host_str()!=Some(DOMAIN) && !matches!(u.host_str(),Some(crate::modules::DNS|crate::modules::JMM|crate::modules::DESK)) && u.username().is_empty() && u.password().is_none())
 }
 
 impl Library {

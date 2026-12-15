@@ -40,7 +40,7 @@ pub struct LaunchOptions {
 
 impl LaunchOptions {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut url = navigation::HOME.to_owned();
+        let mut url = modules::DESKTOP.to_owned();
         let mut profile = ProfileName::default();
         let mut profiles_test = false;
         let mut routes_test = false;
@@ -68,7 +68,7 @@ impl LaunchOptions {
                 has_url = true;
                 initial_link = Link::launch(value);
                 url = if matches!(initial_link, Some(Link::OpenApp(_))) {
-                    navigation::HOME.to_owned()
+                    modules::DESKTOP.to_owned()
                 } else if let Some(link) = &initial_link {
                     if link.target() == Target::System {
                         return Err("System-browser handoff requires an interactive link.".into());
@@ -242,6 +242,14 @@ impl LaunchOptions {
         })
     }
 
+    pub fn start_url(&self) -> &str {
+        if self.windows_test {
+            modules::DESKTOP
+        } else {
+            &self.url
+        }
+    }
+
     pub fn catalog_dir(&self) -> PathBuf {
         self.profile
             .library_dir(&self.data_dir)
@@ -273,6 +281,29 @@ impl LaunchOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_launch_starts_on_desk_and_urls_stay_direct() {
+        for args in [
+            vec![],
+            vec!["--profile=工作"],
+            vec!["--open-app=notes.demo.dweb"],
+            vec!["--url=dweb://open?app_id=desk.browser.dweb"],
+        ] {
+            assert_eq!(
+                LaunchOptions::parse(args.into_iter().map(String::from))
+                    .unwrap()
+                    .start_url(),
+                modules::DESKTOP
+            );
+        }
+        assert_eq!(
+            LaunchOptions::parse(["--url=https://example.org/".into()])
+                .unwrap()
+                .start_url(),
+            "https://example.org/"
+        );
+    }
 
     #[test]
     fn window_fixture_requires_one_loopback_run_and_a_catalogue() {

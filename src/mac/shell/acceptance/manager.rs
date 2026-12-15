@@ -3,7 +3,7 @@
 use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
 use crate::mac::shell::current;
 use cef::*;
-use fde2e_browser::modules::{DIRECTORY, MANAGER};
+use fde2e_browser::modules::{DESK, DIRECTORY, MANAGER};
 use objc2_app_kit::{NSApplication, NSSavePanel};
 
 const ID: &str = "window.demo.dweb";
@@ -98,8 +98,49 @@ impl Driver {
             Action::Quit.later();
             false
         };
+        let desktop_has = |label: &str| -> bool {
+            let Some(desk) = shell
+                .surface_for(DESK)
+                .and_then(|s| s.selected.get())
+                .and_then(|id| shell.tab(id))
+            else {
+                return false;
+            };
+            let Some(view) = desk.view.browser() else {
+                return false;
+            };
+            if view.is_loading() != 0 || desk.title != "Dweb 桌面" {
+                return false;
+            }
+            if !self.resolving_link.replace(true) {
+                let script = format!(
+                    r##"(() => {{
+                    const selector='a[data-app="window.demo.dweb"]';
+                    const tile=document.querySelector('.grid '+selector+' .label');
+                    const task=document.querySelector('nav '+selector);
+                    return {name} ? tile?.textContent==={name} && !!task : !tile && !task;
+                }})()"##,
+                    name = serde_json::json!(label)
+                );
+                desk.scripts.evaluate(&view, &script, 5000, |result| {
+                    if let Some(shell) = current() {
+                        shell
+                            .test
+                            .replies
+                            .borrow_mut()
+                            .push(("desktop-catalogue", result));
+                    }
+                });
+                return false;
+            }
+            let Some((_, value)) = self.replies.borrow_mut().pop() else {
+                return false;
+            };
+            self.resolving_link.set(false);
+            matches!(value,Ok(ref s) if s=="true")
+        };
         if shell.options.native_picker_test
-            && matches!(stage, 4 | 6 | 12)
+            && matches!(stage, 5 | 7 | 13)
             && home
             && self.polls.get() == 5
         {
@@ -107,54 +148,68 @@ impl Driver {
         }
         let mut advanced = true;
         match stage {
-            0 if ready && tab.title == "Ordinary profile" => shell.perform(Action::Manager),
-            1 if home && normal => advanced = check("#choose", "没有已安装"),
-            2 if shell.manager.picker_calls.get() == 1 => advanced = drive_picker(None),
-            3 if home && shell.manager.dismissed.get() => advanced = check("#choose", "没有已安装"),
-            4 if ready && tab.title == "确认安装" => advanced = check("#cancel", "1.0.0"),
-            5 if home && !shell.apps.borrow().contains_key(ID) => {
+            0 if ready && tab.title == "Ordinary profile" => shell.perform(Action::Desk),
+            1 if ready && tab.title == "Dweb 桌面" && desktop_has("") => {
+                shell.perform(Action::Manager)
+            }
+            2 if home && normal => advanced = check("#choose", "没有已安装"),
+            3 if shell.manager.picker_calls.get() == 1 => advanced = drive_picker(None),
+            4 if home && shell.manager.dismissed.get() => advanced = check("#choose", "没有已安装"),
+            5 if ready && tab.title == "确认安装" => advanced = check("#cancel", "1.0.0"),
+            6 if home && !shell.apps.borrow().contains_key(ID) => {
                 advanced = check("#choose", "已取消操作")
             }
-            6 if ready && tab.title == "确认安装" => advanced = check("#confirm", ID),
-            7 if home && shell.apps.borrow().contains_key(ID) => shell.perform(Action::Modules),
-            8 if ready && tab.address == DIRECTORY && tab.title == "DWeb 模块" => {
+            7 if ready && tab.title == "确认安装" => advanced = check("#confirm", ID),
+            8 if home
+                && shell.apps.borrow().contains_key(ID)
+                && desktop_has("Window demo 1.0.0") =>
+            {
+                println!("Desktop received the new application");
+                shell.perform(Action::Modules);
+            }
+            9 if ready && tab.address == DIRECTORY && tab.title == "DWeb 模块" => {
                 advanced = check("a[href='dweb://open?app_id=window.demo.dweb']", ID)
             }
-            9 if ready && tab.title == "installed-1" && count == 3 => {
+            10 if ready && tab.title == "installed-1" && count == 4 => {
                 println!("In-window install and DNS launch confirmed");
                 shell.perform(Action::Close(browser.identifier()));
             }
-            10 if ready
+            11 if ready
                 && tab.address == DIRECTORY
-                && count == 2
+                && count == 3
                 && shell.closing.borrow().is_empty() =>
             {
                 shell.perform(Action::Manager)
             }
-            11 if home => advanced = check("#choose", "1.0.0"),
-            12 if ready && tab.title == "确认更新" => {
+            12 if home => advanced = check("#choose", "1.0.0"),
+            13 if ready && tab.title == "确认更新" => {
                 advanced = check("#confirm", "1.0.0 → 1.1.0")
             }
-            13 if home => advanced = check("a[href='/detail?app_id=window.demo.dweb']", "已更新"),
-            14 if detail => advanced = check("a.open", "1.1.0"),
-            15 if ready && tab.title == "installed-2" && count == 3 => {
+            14 if home && desktop_has("Window demo 1.1.0") => {
+                println!("Desktop received the updated application name")
+            }
+            15 if home => advanced = check("a[href='/detail?app_id=window.demo.dweb']", "已更新"),
+            16 if detail => advanced = check("a.open", "1.1.0"),
+            17 if ready && tab.title == "installed-2" && count == 4 => {
                 println!("In-window update and replacement frontend confirmed");
                 shell.perform(Action::Close(browser.identifier()));
             }
-            16 if detail && count == 2 && shell.closing.borrow().is_empty() => {
+            18 if detail && count == 3 && shell.closing.borrow().is_empty() => {
                 advanced = check("#remove", ID)
             }
-            17 if ready && tab.title == "确认卸载" => advanced = check("#confirm", "1.1.0"),
-            18 if home
+            19 if ready && tab.title == "确认卸载" => advanced = check("#confirm", "1.1.0"),
+            20 if home
                 && !shell.apps.borrow().contains_key(ID)
-                && !shell.normal.registry().contains(ID) =>
+                && !shell.normal.registry().contains(ID)
+                && desktop_has("") =>
             {
+                println!("Desktop reflected update and removal");
                 shell.perform(Action::NewPrivate);
             }
-            19 if ready && tab.title == "Dweb Browser" && tab.session.profile.is_private() => {
+            21 if ready && tab.title == "Dweb Browser" && tab.session.profile.is_private() => {
                 shell.perform(Action::Manager)
             }
-            20 if home && tab.session.profile.is_private() => {
+            22 if home && tab.session.profile.is_private() => {
                 if check("", "没有已安装") {
                     println!("In-window removal and private manager restrictions confirmed");
                     SMOKE_PASSED.set(true);

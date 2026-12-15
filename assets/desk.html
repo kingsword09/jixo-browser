@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dweb 桌面</title>
+  <link rel="stylesheet" href="/desk.css">
+  <script src="/desk.js" defer></script>
+</head>
+<body>
+  <div class="wall" aria-hidden="true">
+    <div class="sun"></div><div class="ridge far"></div><div class="ridge high"></div>
+    <div class="ridge middle"></div><div class="ridge low"></div><div class="ridge near"></div>
+  </div>
+  <header>
+    <div class="brand"><img src="/desk.svg" alt="">Dweb</div>
+    <label class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="6.7"/><path d="m16 16 5 5"/>
+      </svg>
+      <input id="filter" type="search" placeholder="搜索应用" aria-label="搜索应用" autocomplete="off" spellcheck="false">
+      <kbd>⌘ K</kbd>
+    </label>
+    <time><span id="date"></span><span id="time"></span></time>
+  </header>
+  <main aria-label="所有应用">
+    <div class="grid"><!--grid--></div>
+    <p id="empty" hidden role="status">没有找到匹配的应用</p>
+  </main>
+  <footer><nav aria-label="任务栏"><!--dock--></nav></footer>
+</body>
+</html>

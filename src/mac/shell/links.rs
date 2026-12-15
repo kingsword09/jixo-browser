@@ -2,7 +2,11 @@
 use super::{Action, Shell, current};
 use cef::*;
 use fde2e_browser::{
-    apps::Entry, browser_link::Target, bundle::Bundle, library::PROVIDERS, modules::Link,
+    apps::Entry,
+    browser_link::Target,
+    bundle::Bundle,
+    library::PROVIDERS,
+    modules::{self, Link},
     navigation::AppTarget,
 };
 use objc2_app_kit::NSWorkspace;
@@ -14,9 +18,26 @@ impl Shell {
         let Some(tab) = self.active() else {
             return false;
         };
+        if let Link::Open(module) = link {
+            if module.id == modules::DESK {
+                return std::rc::Rc::ptr_eq(&tab.session, &self.normal) && self.show_desk();
+            }
+            if tab.surface.key == modules::DESK {
+                return match module.id {
+                    modules::BROWSER => self.show_browser(),
+                    modules::JMM => {
+                        self.focus_surface(modules::JMM) || self.open_manager(modules::MANAGER)
+                    }
+                    _ => false,
+                };
+            }
+        }
         if let Link::OpenApp(id) = link {
             if !tab.session.registry().contains(id) {
                 return false;
+            }
+            if tab.surface.key == modules::DESK && self.focus_surface(id) {
+                return true;
             }
             return self.activate_app(id, false);
         }

@@ -18,7 +18,7 @@ def fixture(folder, name, version, title):
     archive = folder / (name + ".zip")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
         out.writestr("usr/www/index.html", f"<!doctype html><title>{title}</title><h1>{version}</h1>")
-    metadata = {"id": "window.demo.dweb", "name": "Window demo", "version": version,
+    metadata = {"id": "window.demo.dweb", "name": "Window demo", "short_name": "Window demo " + version, "version": version,
                 "bundle_url": "./" + archive.name, "bundle_size": archive.stat().st_size,
                 "bundle_hash": "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()}
     (folder / (name + ".json")).write_text(json.dumps(metadata))
@@ -97,7 +97,8 @@ def main():
         if args.native:
             assert "Fixture selection delivered" not in result.stdout
             assert result.stdout.count("Native manifest panel ") == 4
-        for event in ["Native macOS application manifest picker cancelled", "In-window install and DNS launch",
+        for event in ["Desktop received the new application", "Desktop reflected update and removal",
+                      "Native macOS application manifest picker cancelled", "In-window install and DNS launch",
                       "In-window update and replacement frontend", "In-window removal and private manager",
                       "CEF shutdown completed"]:
             assert event in result.stdout, result.stdout

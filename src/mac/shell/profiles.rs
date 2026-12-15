@@ -51,6 +51,9 @@ impl Session {
         .ok()?;
         let library = Arc::new(library);
         let mut registry = Registry::default();
+        if profile == options.profile {
+            registry.enable_desktop();
+        }
         if profile == options.profile && (!options.smoke || options.manager_test.is_some()) {
             registry.enable_management();
         }
