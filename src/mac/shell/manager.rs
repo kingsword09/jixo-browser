@@ -8,6 +8,13 @@ use fde2e_browser::{
 };
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
+fn native_fixture(root: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let folder = root.file_name()?.to_str()?;
+    folder
+        .starts_with("fde2e-native-")
+        .then(|| root.join(format!("{folder}-{name}")))
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub writing: Cell<bool>,
@@ -64,12 +71,24 @@ impl Shell {
                 };
                 self.manager.checking.set(true);
                 let mut callback = Selected::new(id, document);
+                let mut default_path = None;
                 if let Some(root) = &self.options.manager_test {
                     let count = self.manager.picker_calls.get();
                     self.manager.picker_calls.set(count.saturating_add(1));
                     // Open and cancel the actual system panel first. Deterministic
                     // selections exercise the same callback on test-owned files.
-                    if count > 0 {
+                    if self.options.native_picker_test {
+                        let name = if count <= 2 {
+                            "initial.json"
+                        } else {
+                            "update.json"
+                        };
+                        let Some(file) = native_fixture(root, name) else {
+                            return;
+                        };
+                        default_path = Some(CefString::from(file.to_string_lossy().as_ref()));
+                        println!("Native manifest panel {} requested", count + 1);
+                    } else if count > 0 {
                         let path = root.join(if count <= 2 {
                             "initial.json"
                         } else {
@@ -86,7 +105,7 @@ impl Shell {
                 host.run_file_dialog(
                     FileDialogMode::OPEN,
                     Some(&CefString::from("选择应用清单 metadata.json")),
-                    None,
+                    default_path.as_ref(),
                     Some(&mut filters),
                     Some(&mut callback),
                 );
@@ -232,13 +251,20 @@ wrap_run_file_dialog_callback! {
             if let Some(root)=&shell.options.manager_test {
                 let call=shell.manager.picker_calls.get();
                 let name=if call<=3{"initial.json"}else{"update.json"};
-                if call<2 || path!=root.join(name) {
+                let expected=if shell.options.native_picker_test {
+                    native_fixture(root,name).and_then(|p|p.canonicalize().ok())
+                } else {root.join(name).canonicalize().ok()};
+                if call<2 || path.canonicalize().ok().is_none_or(|p|Some(&p)!=expected.as_ref()) {
                     shell.manager.checking.set(false);
                     eprintln!("Unexpected package choice in the isolated test");
                     super::Action::Quit.later();
                     return;
                 }
-                println!("Fixture selection delivered through CEF callback: {name}");
+                if shell.options.native_picker_test {
+                    println!("Native CEF selection verified: {name}");
+                } else {
+                    println!("Fixture selection delivered through CEF callback: {name}");
+                }
             }
             let catalog=shell.apps.borrow().clone();
             if post_task(ThreadId::FILE_USER_BLOCKING,Some(&mut Inspect::new(self.id,self.document,path,catalog)))==0 {

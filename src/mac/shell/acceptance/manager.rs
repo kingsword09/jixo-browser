@@ -8,7 +8,7 @@ use objc2_app_kit::{NSApplication, NSSavePanel};
 
 const ID: &str = "window.demo.dweb";
 
-fn cancel_picker() -> bool {
+fn drive_picker(root: Option<&std::path::Path>) -> bool {
     let Some(mtm) = objc2::MainThreadMarker::new() else {
         return false;
     };
@@ -20,6 +20,15 @@ fn cancel_picker() -> bool {
             && (panel.title().to_string().contains("metadata.json")
                 || panel.message().to_string().contains("metadata.json"))
         {
+            if let Some(root) = root {
+                use objc2_foundation::{NSString, NSURL};
+                panel.setDirectoryURL(Some(&NSURL::fileURLWithPath_isDirectory(
+                    &NSString::from_str(&root.to_string_lossy()),
+                    true,
+                )));
+                println!("Native fixture directory requested");
+                return true;
+            }
             // This is the package chooser owned by this temporary process.
             unsafe {
                 panel.cancel(None);
@@ -89,11 +98,18 @@ impl Driver {
             Action::Quit.later();
             false
         };
+        if shell.options.native_picker_test
+            && matches!(stage, 4 | 6 | 12)
+            && home
+            && self.polls.get() == 5
+        {
+            drive_picker(shell.options.manager_test.as_deref());
+        }
         let mut advanced = true;
         match stage {
             0 if ready && tab.title == "Ordinary profile" => shell.perform(Action::Manager),
             1 if home && normal => advanced = check("#choose", "没有已安装"),
-            2 if shell.manager.picker_calls.get() == 1 => advanced = cancel_picker(),
+            2 if shell.manager.picker_calls.get() == 1 => advanced = drive_picker(None),
             3 if home && shell.manager.dismissed.get() => advanced = check("#choose", "没有已安装"),
             4 if ready && tab.title == "确认安装" => advanced = check("#cancel", "1.0.0"),
             5 if home && !shell.apps.borrow().contains_key(ID) => {

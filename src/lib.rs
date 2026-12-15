@@ -25,6 +25,7 @@ pub struct LaunchOptions {
     fixture_store: Option<PathBuf>,
     pub bundle_test: bool,
     pub manager_test: Option<PathBuf>,
+    pub native_picker_test: bool,
     pub initial_link: Option<Link>,
     pub routes_test: bool,
     pub modules_test: bool,
@@ -51,6 +52,7 @@ impl LaunchOptions {
         let mut has_url = false;
         let mut bundle_test = false;
         let mut manager_test = None;
+        let mut native_picker_test = false;
         let mut javascript_test = false;
         let mut benchmark_tabs = None;
         let mut navigation_test = false;
@@ -113,9 +115,20 @@ impl LaunchOptions {
                     return Err("Choose one local bundle per launch.".into());
                 }
                 manifest = Some(PathBuf::from(path));
-            } else if let Some(path) = arg.strip_prefix("--manager-test=") {
+            } else if let Some(path) = arg
+                .strip_prefix("--manager-test=")
+                .or_else(|| arg.strip_prefix("--native-manager-test="))
+            {
+                native_picker_test = arg.starts_with("--native-manager-test=");
                 let directory = PathBuf::from(path);
-                if !directory.is_absolute() || manager_test.replace(directory).is_some() {
+                if !directory.is_absolute()
+                    || (native_picker_test
+                        && !directory
+                            .file_name()
+                            .and_then(|p| p.to_str())
+                            .is_some_and(|n| n.starts_with("fde2e-native-")))
+                    || manager_test.replace(directory).is_some()
+                {
                     return Err("Expected a single manager fixture directory.".into());
                 }
                 smoke = true;
@@ -207,6 +220,7 @@ impl LaunchOptions {
             management,
             fixture_store,
             manager_test,
+            native_picker_test,
             bundle_test,
             initial_link,
             modules_test,
@@ -308,6 +322,24 @@ mod tests {
                 .discover_apps()
                 .unwrap_err()
                 .contains("not installed")
+        );
+    }
+
+    #[test]
+    fn keeps_native_selection_in_the_isolated_manager_flow() {
+        let parse = |path: &str| {
+            LaunchOptions::parse([
+                format!("--native-manager-test={path}"),
+                "--url=http://127.0.0.1:22123/".into(),
+                "--data-dir=/tmp/fde2e-check".into(),
+            ])
+        };
+        assert!(parse("/tmp/other").is_err());
+        assert!(parse("fde2e-native-relative").is_err());
+        let options = parse("/tmp/fde2e-native-test").unwrap();
+        assert!(options.smoke && options.native_picker_test && options.manager_test.is_some());
+        assert!(
+            LaunchOptions::parse(["--native-manager-test=/tmp/fde2e-native-test".into()]).is_err()
         );
     }
 

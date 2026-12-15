@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
 
 
@@ -36,28 +37,66 @@ class Start(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def native_run(command, root):
+    helper = root / "select-manifest"
+    source = Path(__file__).with_name("select-manifest-macos.swift")
+    subprocess.run(["swiftc", source, "-o", helper], timeout=60, check=True)
+    lines = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+        deadline = threading.Timer(60, process.kill)
+        deadline.start()
+        try:
+            for line in process.stdout:
+                lines.append(line)
+                if line.startswith("Native manifest panel "):
+                    index = int(line.split()[3])
+                    if index > 1:
+                        assert index in (2, 3, 4)
+                        time.sleep(0.9)
+                        subprocess.run([helper, str(process.pid), root.name, "initial" if index < 4 else "update"],
+                                       timeout=10, check=True)
+            code = process.wait()
+        finally:
+            deadline.cancel()
+            if process.poll() is None:
+                process.terminate()
+                process.wait(5)
+    output = "".join(lines)
+    return subprocess.CompletedProcess(command, code, output, output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
-    app = parser.parse_args().app.resolve() / "Contents/MacOS/Fde2e Browser"
-    with tempfile.TemporaryDirectory(prefix="fde2e-manager-") as temp, (
+    parser.add_argument("--native", action="store_true", help="select real files through macOS Accessibility")
+    args = parser.parse_args()
+    app = args.app.resolve() / "Contents/MacOS/Fde2e Browser"
+    options = {"dir": Path.home(), "prefix": "fde2e-native-"} if args.native else {"prefix": "fde2e-manager-"}
+    with tempfile.TemporaryDirectory(**options) as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Start)
     ) as server:
-        root = Path(temp)
-        fixture(root, "initial", "1.0.0", "installed-1")
-        fixture(root, "update", "1.1.0", "installed-2")
+        root = Path(temp).resolve()
+        prefix = root.name + "-" if args.native else ""
+        fixture(root, prefix + "initial", "1.0.0", "installed-1")
+        fixture(root, prefix + "update", "1.1.0", "installed-2")
         profile = root / "profile"
-        command = [str(app), f"--data-dir={profile}", f"--manager-test={root}",
+        mode = "--native-manager-test" if args.native else "--manager-test"
+        command = [str(app), f"--data-dir={profile}", f"{mode}={root}",
                    f"--url=http://127.0.0.1:{server.server_port}/"]
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=40)
+            result = native_run(command, root) if args.native else subprocess.run(
+                command, capture_output=True, text=True, timeout=40)
         finally:
             server.shutdown()
         print(result.stdout.strip())
         assert result.returncode == 0, (result.returncode, result.stderr)
-        assert result.stdout.count("Fixture selection delivered through CEF callback: initial.json") == 2
-        assert result.stdout.count("Fixture selection delivered through CEF callback: update.json") == 1
+        evidence = "Native CEF selection verified" if args.native else "Fixture selection delivered through CEF callback"
+        assert result.stdout.count(f"{evidence}: initial.json") == 2
+        assert result.stdout.count(f"{evidence}: update.json") == 1
+        if args.native:
+            assert "Fixture selection delivered" not in result.stdout
+            assert result.stdout.count("Native manifest panel ") == 4
         for event in ["Native macOS application manifest picker cancelled", "In-window install and DNS launch",
                       "In-window update and replacement frontend", "In-window removal and private manager",
                       "CEF shutdown completed"]:
@@ -67,7 +106,8 @@ def main():
         with sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
             assert not db.execute("SELECT url FROM visits WHERE url LIKE 'https://%.dweb/%'").fetchall()
         assert len(list(profile.glob("Profile-*/browser-library.sqlite3"))) == 2
-        print("macOS x64 acceptance passed: picker, review, cancellation, live install, update and removal.")
+        picker = "native file selection" if args.native else "fixture callback"
+        print(f"macOS x64 acceptance passed: {picker}, review, cancellation, live install, update and removal.")
 
 
 if __name__ == "__main__":
