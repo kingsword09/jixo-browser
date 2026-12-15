@@ -1,15 +1,12 @@
 //! Host entry points for the web.browser.dweb module.
 use super::{Action, Shell, current};
 use cef::*;
-use fde2e_browser::{
-    browser_link::{BrowserLink, Target},
-    library::PROVIDERS,
-};
+use fde2e_browser::{browser_link::Target, library::PROVIDERS, modules::Link};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
 impl Shell {
-    pub(super) fn dispatch_link(&self, link: &BrowserLink) -> bool {
+    pub(super) fn dispatch_link(&self, link: &Link) -> bool {
         let Some(tab) = self.active() else {
             return false;
         };
@@ -17,7 +14,7 @@ impl Shell {
         let Some(address) = link.destination(provider) else {
             return false;
         };
-        match link.target {
+        match link.target() {
             Target::Current => self.navigate(&address),
             Target::New => return self.open_in(tab.session, &address).is_some(),
             Target::System => {
@@ -46,7 +43,7 @@ impl Shell {
         if self.tabs.borrow().active() != Some(id) {
             return;
         }
-        if let Some(link) = BrowserLink::parse(raw)
+        if let Some(link) = Link::parse(raw)
             && let Some(document) = self.active().and_then(|t| t.scripts.document())
         {
             post_task(ThreadId::UI, Some(&mut Dispatch::new(id, document, link)));
@@ -55,7 +52,7 @@ impl Shell {
 }
 
 wrap_task! {
-    struct Dispatch { id:i32, document:u64, link: BrowserLink }
+    struct Dispatch { id:i32, document:u64, link: Link }
     impl Task {
         fn execute(&self) {
             if let Some(shell)=current()

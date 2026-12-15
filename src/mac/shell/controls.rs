@@ -219,6 +219,7 @@ impl Controls {
                 (Action::Forward, "前进    ⌘]".into()),
                 (Action::Reload, "重新加载    ⌘R".into()),
                 (Action::Home, "主页".into()),
+                (Action::Modules, "DWeb 模块".into()),
                 (Action::Library(Page::Bookmarks), "书签    ⇧⌘B".into()),
                 (Action::Library(Page::History), "历史记录    ⌘Y".into()),
                 (Action::Library(Page::Engines), "搜索引擎".into()),

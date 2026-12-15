@@ -14,8 +14,8 @@ use controls::Controls;
 use fde2e_browser::library::Library;
 use fde2e_browser::{
     LaunchOptions, SMOKE_TITLE,
-    browser_link::BrowserLink,
     library::{Change, PROVIDERS, Page},
+    modules::{self, Link},
     navigation::{self, HOME, TabSet},
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
@@ -70,6 +70,7 @@ enum Action {
     Submit,
     Cancel,
     Home,
+    Modules,
     Bookmark,
     Library(Page),
     ChangeLibrary(i32, Change),
@@ -497,7 +498,7 @@ impl Shell {
                 let input = CefString::from(&self.controls.address.text()).to_string();
                 let Some(tab) = self.active() else { return };
                 let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
-                if let Some(link) = BrowserLink::parse(&input) {
+                if let Some(link) = Link::parse(&input) {
                     if !self.dispatch_link(&link) {
                         self.controls.address.select_all(0);
                     }
@@ -508,6 +509,7 @@ impl Shell {
                 }
             }
             Action::Home => self.navigate(HOME),
+            Action::Modules => self.navigate(modules::DIRECTORY),
             Action::Bookmark => {
                 if let Some(tab) = self.active() {
                     if let Err(e) = tab
@@ -707,7 +709,9 @@ wrap_display_handler! {
                 if !tab.session.profile.is_private() && let Err(e)=tab.session.library.update_title(&tab.address,&title) {eprintln!("Cannot update history title: {e}");}
                 Action::Redraw.later();
             }
-            if shell.options.routes_test {
+            if shell.options.modules_test {
+                shell.test.on_title(&title, "module-origin-blocked");
+            } else if shell.options.routes_test {
                 shell.test.on_title(&title, "route-start");
             } else if shell.options.navigation_test {
                 shell.test.on_title(&title, "nav-first");

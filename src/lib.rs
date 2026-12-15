@@ -2,9 +2,11 @@ pub mod browser_link;
 pub mod javascript;
 pub mod library;
 pub mod message;
+pub mod modules;
 pub mod navigation;
 pub mod profile;
-use browser_link::{BrowserLink, Target};
+use browser_link::Target;
+use modules::Link;
 use profile::ProfileName;
 
 use std::path::PathBuf;
@@ -15,8 +17,9 @@ pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
 pub struct LaunchOptions {
     pub url: String,
     pub data_dir: PathBuf,
-    pub initial_link: Option<BrowserLink>,
+    pub initial_link: Option<Link>,
     pub routes_test: bool,
+    pub modules_test: bool,
     pub smoke: bool,
     pub navigation_test: bool,
     pub profiles_test: bool,
@@ -31,6 +34,7 @@ impl LaunchOptions {
         let mut profile = ProfileName::default();
         let mut profiles_test = false;
         let mut routes_test = false;
+        let mut modules_test = false;
         let mut initial_link = None;
         let mut javascript_test = false;
         let mut benchmark_tabs = None;
@@ -39,9 +43,9 @@ impl LaunchOptions {
         let mut smoke = false;
         for arg in args {
             if let Some(value) = arg.strip_prefix("--url=") {
-                initial_link = BrowserLink::parse(value);
+                initial_link = Link::parse(value);
                 url = if let Some(link) = &initial_link {
-                    if link.target == Target::System {
+                    if link.target() == Target::System {
                         return Err("System-browser handoff requires an interactive link.".into());
                     }
                     link.destination(library::PROVIDERS[0])
@@ -68,6 +72,9 @@ impl LaunchOptions {
                     _ => return Err("The benchmark requires 1, 5 or 10 tabs.".into()),
                 };
                 smoke = true;
+            } else if arg == "--modules-test" {
+                modules_test = true;
+                smoke = true;
             } else if arg == "--routes-test" {
                 routes_test = true;
                 smoke = true;
@@ -87,6 +94,7 @@ impl LaunchOptions {
             }
         }
         if [
+            modules_test,
             routes_test,
             profiles_test,
             navigation_test,
@@ -119,6 +127,7 @@ impl LaunchOptions {
             url,
             data_dir,
             initial_link,
+            modules_test,
             routes_test,
             smoke,
             navigation_test,

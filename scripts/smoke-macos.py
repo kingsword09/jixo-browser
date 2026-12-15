@@ -21,7 +21,15 @@ ATTACHMENT = bytes(range(256)) * 8192
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/routes/"):
+        if self.path == "/modules":
+            self.server.visits.append(self.path)
+            self.respond(200, "text/html", b"""<!doctype html><meta charset=utf-8>
+<script>
+fetch("https://dns.std.dweb/query?app_id=web.browser.dweb")
+  .then(() => document.title = "module-origin-leaked",
+        () => document.title = "module-origin-blocked");
+</script>""")
+        elif self.path.startswith("/routes/"):
             self.server.visits.append(self.path)
             path = urlsplit(self.path).path
             if path == "/routes/start":
@@ -257,6 +265,7 @@ def main():
     group.add_argument("--profiles", action="store_true")
     group.add_argument("--javascript", action="store_true")
     group.add_argument("--routes", action="store_true")
+    group.add_argument("--modules", action="store_true")
     args = parser.parse_args()
     page, mode = "", "--smoke-test"
     if args.navigation:
@@ -267,6 +276,8 @@ def main():
         page, mode = "javascript/first", "--javascript-test"
     elif args.routes:
         page, mode = "routes/start", "--routes-test"
+    elif args.modules:
+        page, mode = "modules", "--modules-test"
     app = args.app.resolve()
     executable = app / "Contents/MacOS/Fde2e Browser"
     with tempfile.TemporaryDirectory(prefix="fde2e-smoke-") as temp, (
@@ -294,7 +305,14 @@ def main():
                     stderr=subprocess.STDOUT,
                 )
                 try:
-                    if args.routes:
+                    if args.modules:
+                        assert browser.wait(timeout=35) == 0, "Module acceptance failed."
+                        assert server.visits == ["/modules"], server.visits
+                        db_path = pathlib.Path(temp) / "profile/browser-library.sqlite3"
+                        with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+                            history = db.execute("SELECT url FROM visits").fetchall()
+                            assert history == [(address,)], history
+                    elif args.routes:
                         assert browser.wait(timeout=35) == 0, "DWeb link acceptance failed."
                         verify_routes(pathlib.Path(temp) / "profile", server.server_port, server.visits)
                     elif args.javascript:
@@ -329,7 +347,11 @@ def main():
                             browser.kill()
                             browser.wait()
             trace = log.read_text()
-            if args.routes:
+            if args.modules:
+                assert "CEF module queries, owner, category, errors and origin isolation confirmed" in trace, trace
+                assert "CEF module open and private directory confirmed" in trace, trace
+                print(trace.strip())
+            elif args.routes:
                 assert "CEF DWeb link launch, click, search, module alias and tab targets confirmed" in trace, trace
                 assert "DWeb link inherited the private session and its same-origin marker" in trace, trace
                 assert "NSWorkspace found a browser for the system target" in trace, trace
@@ -363,7 +385,9 @@ def main():
             raise
         finally:
             server.shutdown()
-    if args.routes:
+    if args.modules:
+        print("macOS x64 acceptance passed: DWeb module lookup, origin isolation and launch.")
+    elif args.routes:
         print("macOS x64 acceptance passed: DWeb browser deep links, tab selection and history.")
     elif args.javascript:
         print("macOS x64 acceptance passed: document-start scripts, awaited JS, message ports and view disposal.")

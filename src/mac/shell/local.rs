@@ -2,7 +2,10 @@
 //! holds only a synchronized database and immutable configuration.
 use super::{Action, current};
 use cef::*;
-use fde2e_browser::library::{DOMAIN, Library, ORIGIN};
+use fde2e_browser::{
+    library::{DOMAIN, Library, ORIGIN},
+    modules,
+};
 use std::sync::{Arc, Mutex};
 
 pub(super) fn register(context: &RequestContext, library: Arc<Library>) -> bool {
@@ -11,6 +14,28 @@ pub(super) fn register(context: &RequestContext, library: Arc<Library>) -> bool 
         Some(&CefString::from(DOMAIN)),
         Some(&mut LocalPages::new(library)),
     ) != 0
+        && context.register_scheme_handler_factory(
+            Some(&CefString::from("https")),
+            Some(&CefString::from(modules::DNS)),
+            Some(&mut ModulePages::new()),
+        ) != 0
+}
+
+const LIBRARY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+const MODULE_POLICY: &str = "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+
+wrap_scheme_handler_factory! {
+    struct ModulePages;
+    impl SchemeHandlerFactory {
+        fn create(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
+            _scheme:Option<&CefString>,request:Option<&mut Request>) -> Option<ResourceHandler> {
+            let request=request?;
+            let reply=modules::respond(
+                &CefString::from(&request.method()).to_string(),
+                &CefString::from(&request.url()).to_string());
+            Some(Document::new(reply.status,reply.mime,MODULE_POLICY,Arc::new(reply.body.into_bytes()),Arc::new(Mutex::new(0))))
+        }
+    }
 }
 
 wrap_scheme_handler_factory! {
@@ -28,13 +53,13 @@ wrap_scheme_handler_factory! {
                 Ok(None)=>(404,String::new()),
                 Err(error)=>{eprintln!("Cannot render library page: {error}"); (500,"本地页面读取失败".to_owned())}
             };
-            Some(Document::new(status,Arc::new(body.into_bytes()),Arc::new(Mutex::new(0))))
+            Some(Document::new(status,"text/html",LIBRARY_POLICY,Arc::new(body.into_bytes()),Arc::new(Mutex::new(0))))
         }
     }
 }
 
 wrap_resource_handler! {
-    struct Document { status:i32, bytes:Arc<Vec<u8>>, position:Arc<Mutex<usize>> }
+    struct Document { status:i32, mime:&'static str, policy:&'static str, bytes:Arc<Vec<u8>>, position:Arc<Mutex<usize>> }
     impl ResourceHandler {
         fn open(&self,_request: Option<&mut Request>,handle_request: Option<&mut i32>,_callback: Option<&mut Callback>) -> i32 {
             if let Some(handle)=handle_request { *handle=1; }
@@ -44,12 +69,15 @@ wrap_resource_handler! {
             if let Some(length)=length { *length=self.bytes.len() as i64; }
             if let Some(response)=response {
                 response.set_status(self.status);
-                response.set_mime_type(Some(&CefString::from("text/html")));
+                response.set_mime_type(Some(&CefString::from(self.mime)));
                 response.set_charset(Some(&CefString::from("utf-8")));
+                // The CEF MIME metadata alone is not exposed in Fetch.headers.
+                let content_type=format!("{}; charset=utf-8",self.mime);
                 for (name,value) in [
+                    ("Content-Type",content_type.as_str()),
                     ("Cache-Control","no-store"),("Referrer-Policy","no-referrer"),
                     ("X-Content-Type-Options","nosniff"), ("Cross-Origin-Resource-Policy","same-origin"),
-                    ("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                    ("Content-Security-Policy",self.policy)
                 ] {
                     response.set_header_by_name(Some(&CefString::from(name)),Some(&CefString::from(value)),1);
                 }

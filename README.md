@@ -73,3 +73,9 @@ The address bar understands `dweb://search?q=...` and `dweb://openinbrowser?url=
 ```
 
 A launch link uses the initial tab and cannot hand off to the system browser. In-page DWeb navigation requires a user action in the selected main frame. The local test checks the macOS URL handler without opening the user's default browser. This build does not register a system-wide DWeb scheme.
+
+## Built-in module discovery
+
+Choose DWeb 模块 in the browser menu or visit `https://dns.std.dweb/`. The Rust handler serves this origin inside each CEF request context. It lists the browser and DWeb Name System modules and exposes read-only `/query?app_id=...`, `/queryDeeplink?deeplink=...` and `/search?category=...` endpoints. Use `dweb://open?app_id=web.browser.dweb` to open a browser tab. Browser chrome also accepts the matching `file://dns.std.dweb/` module routes. No system host-file or DNS change is needed.
+
+Run `./scripts/smoke-macos.py --modules` for the real renderer origin, fetch, launch, history and private-context checks. Discovery currently covers the two implemented built-ins. Dynamic installation and the full KMP IPC protocol remain outstanding.
