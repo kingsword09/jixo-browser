@@ -7,6 +7,38 @@ if [[ $(uname -s) != Darwin || $(uname -m) != x86_64 ]]; then
     exit 1
 fi
 
+# A partial Rustup installation can leave ~/.cargo/bin/cargo dangling even
+# though the exact toolchain is present. Limit the override to this process.
+target=x86_64-apple-darwin
+channel=$(python3 - <<'PYTHON'
+import re
+import tomllib
+
+with open("rust-toolchain.toml", "rb") as manifest:
+    channel = tomllib.load(manifest)["toolchain"]["channel"]
+if not re.fullmatch(r"nightly-\d{4}-\d{2}-\d{2}", channel):
+    raise SystemExit("Expected a dated nightly in rust-toolchain.toml")
+print(channel)
+PYTHON
+)
+toolchain="$channel-$target"
+tool_bin="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$toolchain/bin"
+if [[ -x "$tool_bin/cargo" && -x "$tool_bin/rustc" ]]; then
+    export PATH="$tool_bin:$PATH"
+elif command -v rustup >/dev/null 2>&1; then
+    # Let Rustup resolve or install the project pin and use its Cargo directory
+    # even if a different Cargo appears first on the login PATH.
+    export RUSTUP_TOOLCHAIN="$toolchain"
+    rustup show active-toolchain >/dev/null
+    cargo_path=$(rustup which cargo)
+    tool_bin=$(dirname "$cargo_path")
+    export PATH="$tool_bin:$PATH"
+else
+    printf 'Missing %s. Install it with Rustup or set RUSTUP_HOME to its existing location.\n' "$toolchain" >&2
+    exit 1
+fi
+printf 'Packaging with %s (%s)\n' "$toolchain" "$(cargo --version)" >&2
+
 archive_name='cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_macosx64_client.tar.xz'
 archive_sha256=09c9b8a5cd105b6f785e6d2b5a58833e2fd409715dd34a78b444ea381556fe07
 archive_stem=${archive_name%.tar.xz}
@@ -38,9 +70,9 @@ fi
 frameworks="$official/Release/cefclient.app/Contents/Frameworks"
 export FDE2E_CEF_FRAMEWORKS="$frameworks"
 export MACOSX_DEPLOYMENT_TARGET=13.0
-cargo build --locked --release --target x86_64-apple-darwin
-cargo_target=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
-binaries="$cargo_target/x86_64-apple-darwin/release"
+cargo build --locked --release --target "$target"
+cargo_target=$(cargo metadata --locked --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+binaries="$cargo_target/$target/release"
 
 stage="$build_tmp/Fde2e Browser.app"
 mkdir -p "$stage/Contents/"{MacOS,Frameworks,Resources}

@@ -4,7 +4,7 @@ Rust port of [DWeb Browser `next/kmp`](https://github.com/BioforestChain/dweb_br
 
 ## Build on Intel macOS
 
-Install the macOS Command Line Tools, Rustup, Python 3 and OpenSpec. The repository pins Rust nightly and enables Cargo's `shared-object-storage` feature in `.cargo/config.toml`. Nightly Cargo uses the object store in the active Cargo home.
+Install the macOS Command Line Tools, Rustup, Python 3.11 or later and OpenSpec. The repository pins Rust nightly and enables Cargo's `shared-object-storage` feature in `.cargo/config.toml`. Nightly Cargo uses the object store in the active Cargo home. The packaging script locates the exact Intel nightly under `RUSTUP_HOME` (default `~/.rustup`) even if the Cargo shim is unavailable. Its PATH change applies only to the build process.
 
 ```sh
 ./scripts/package-macos.sh
