@@ -1,0 +1,583 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DWeb HTML5 compatibility probe</title>
+<style>
+body { margin: 24px; background: #122032; color: white; font: 15px system-ui; }
+video { width: 96px; height: 64px; margin: 3px; }
+</style>
+<h1>DWeb HTML5 compatibility probe</h1>
+<p id="status">Running local functional tests.</p>
+<div id="media"></div>
+<script>
+const root = location.pathname.slice(0, -1);
+const cases = [];
+function add(category, name, action, limit = 4200) {
+  cases.push({ category, name, action, limit });
+}
+function requireAPI(value, name) {
+  if (!value) {
+    const error = new Error(name + " unavailable");
+    error.status = "UNSUPPORTED";
+    throw error;
+  }
+  return value;
+}
+function check(value, detail = "assertion failed") {
+  if (!value) throw new Error(detail);
+}
+function request(item) {
+  return new Promise((resolve, reject) => {
+    item.onsuccess = () => resolve(item.result);
+    item.onerror = () => reject(item.error);
+  });
+}
+function waitFor(target, event, errors = []) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      target.removeEventListener(event, onEvent);
+      for (const type of errors) target.removeEventListener(type, onError);
+    };
+    const onEvent = (result) => { cleanup(); resolve(result); };
+    const onError = (failure) => {
+      cleanup();
+      reject(failure.error || target.error || new Error(failure.type));
+    };
+    target.addEventListener(event, onEvent);
+    for (const type of errors) target.addEventListener(type, onError);
+  });
+}
+function canvas() {
+  const surface = document.createElement("canvas");
+  surface.width = 8;
+  surface.height = 8;
+  return surface;
+}
+
+add("HTML / CSS", "semantic HTML + template cloning", () => {
+  const template = document.createElement("template");
+  template.innerHTML = "<main><section><article><details><summary>Test</summary>Body</details></article></section></main>";
+  const entry = template.content.cloneNode(true);
+  const details = entry.querySelector("main section article details");
+  details.open = true;
+  check(details.open && details.querySelector("summary").textContent === "Test");
+});
+add("HTML / CSS", "form validity: email, pattern, number and required", () => {
+  const form = document.createElement("form");
+  form.innerHTML = '<input required type="email"><input type="text" pattern="[A-Z]{2}"><input type="number" min="1" step="2">';
+  const [email, pattern, number] = form.elements;
+  check(!form.checkValidity());
+  email.value = "bad";
+  check(email.validity.typeMismatch);
+  email.value = "local@example.test";
+  pattern.value = "AB";
+  number.value = "2";
+  check(number.validity.stepMismatch);
+  number.value = "3";
+  check(form.checkValidity());
+});
+add("HTML / CSS", "dialog open and close", () => {
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  try {
+    requireAPI(dialog.showModal, "showModal");
+    dialog.showModal();
+    check(dialog.open);
+    dialog.close("ok");
+    check(!dialog.open && dialog.returnValue === "ok");
+  } finally { dialog.remove(); }
+});
+add("HTML / CSS", "Popover open and close", () => {
+  const node = document.body.appendChild(document.createElement("div"));
+  try {
+    requireAPI(node.showPopover, "showPopover");
+    node.popover = "manual";
+    node.showPopover();
+    check(node.matches(":popover-open"));
+    node.hidePopover();
+    check(!node.matches(":popover-open"));
+  } finally { node.remove(); }
+});
+add("HTML / CSS", "custom elements and shadow DOM", () => {
+  requireAPI(window.customElements, "customElements");
+  customElements.define("compat-component", class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({ mode: "open" }).innerHTML = "<span>42</span>";
+    }
+  });
+  const node = document.body.appendChild(document.createElement("compat-component"));
+  try { check(node.shadowRoot.querySelector("span").textContent === "42"); }
+  finally { node.remove(); }
+});
+add("HTML / CSS", "CSS grid and container query layout", () => {
+  requireAPI(CSS.supports("container-type", "inline-size"), "container-type");
+  const panel = document.body.appendChild(document.createElement("div"));
+  panel.innerHTML = `<style>@container (min-width: 150px) { #layout-probe > span { width: 50px; } }</style>
+    <div style="container-type:inline-size;width:200px"><div id="layout-probe" style="display:grid;grid-template-columns:100px 100px">
+    <span></span><span></span></div></div>`;
+  try {
+    const parts = panel.querySelectorAll("span");
+    check(parts[0].getBoundingClientRect().width === 50);
+    check(parts[1].getBoundingClientRect().x - parts[0].getBoundingClientRect().x === 100);
+  } finally { panel.remove(); }
+});
+add("HTML / CSS", "Web Animations seek", () => {
+  const node = document.body.appendChild(document.createElement("div"));
+  try {
+    requireAPI(node.animate, "Element.animate");
+    const animation = node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1000, fill: "both" });
+    animation.pause();
+    animation.currentTime = 500;
+    check(Math.abs(Number(getComputedStyle(node).opacity) - 0.5) < 0.04);
+    animation.cancel();
+  } finally { node.remove(); }
+});
+add("HTML / CSS", "History state and URL parsing", () => {
+  history.replaceState({ probe: 42 }, "", location.href);
+  check(history.state.probe === 42);
+  const url = new URL("./target?q=hello%20world", location.href);
+  check(url.pathname.endsWith("/target") && url.searchParams.get("q") === "hello world");
+});
+add("HTML / CSS", "SVG image rendering", async () => {
+  const svg = new Image();
+  const loaded = waitFor(svg, "load", ["error"]);
+  svg.src = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="8" height="8"%3E%3Crect width="8" height="8" fill="red"/%3E%3C/svg%3E';
+  await loaded;
+  const ctx = canvas().getContext("2d");
+  ctx.drawImage(svg, 0, 0);
+  check(ctx.getImageData(2, 2, 1, 1).data[0] === 255);
+});
+
+add("Storage", "first-party cookie round trip", () => {
+  document.cookie = "dwebProbe=42; SameSite=Lax";
+  check(document.cookie.split("; ").includes("dwebProbe=42"), "cookie readback failed");
+  document.cookie = "dwebProbe=; Max-Age=0; SameSite=Lax";
+});
+for (const name of ["localStorage", "sessionStorage"]) {
+  add("Storage", name + " round trip", () => {
+    const storage = requireAPI(window[name], name);
+    storage.setItem("probe", "42");
+    check(storage.getItem("probe") === "42");
+    storage.removeItem("probe");
+  });
+}
+add("Storage", "IndexedDB binary read and write", async () => {
+  requireAPI(window.indexedDB, "indexedDB");
+  const opening = indexedDB.open("dweb-probe", 1);
+  opening.onupgradeneeded = () => opening.result.createObjectStore("bits");
+  const db = await request(opening);
+  try {
+    const writing = db.transaction("bits", "readwrite");
+    const written = waitFor(writing, "complete", ["error", "abort"]);
+    writing.objectStore("bits").put(new Uint8Array([7, 8, 42]), "value");
+    await written;
+    const data = await request(db.transaction("bits").objectStore("bits").get("value"));
+    check(data instanceof Uint8Array && data[2] === 42);
+  } finally { db.close(); }
+});
+add("Storage", "Cache Storage put and match", async () => {
+  requireAPI(window.caches, "Cache Storage");
+  const cache = await caches.open("dweb-probe");
+  await cache.put(root + "/cache-probe", new Response("cached-42"));
+  check(await (await cache.match(root + "/cache-probe")).text() === "cached-42");
+  await caches.delete("dweb-probe");
+});
+add("Storage", "OPFS file write and read", async () => {
+  const getDirectory = requireAPI(navigator.storage?.getDirectory, "OPFS");
+  let dir;
+  try { dir = await getDirectory.call(navigator.storage); }
+  catch (error) { throw new Error("getDirectory: " + error.name + " " + error.message); }
+  const handle = await dir.getFileHandle("probe.txt", { create: true });
+  requireAPI(handle.createWritable, "FileSystemFileHandle.createWritable");
+  const writer = await handle.createWritable();
+  await writer.write("opfs-42");
+  await writer.close();
+  check(await (await handle.getFile()).text() === "opfs-42");
+  await dir.removeEntry("probe.txt");
+});
+
+add("Workers / JS", "ES module dynamic import", async () => {
+  const module = await import(root + "/dep.mjs");
+  check(module.probe === 42);
+});
+for (const [name, endpoint, options] of [
+  ["Dedicated Worker message", "worker.js", undefined],
+  ["Module Worker + import", "worker.mjs", { type: "module" }],
+]) {
+  add("Workers / JS", name, async () => {
+    const worker = new Worker(root + "/" + endpoint, options);
+    try {
+      const message = waitFor(worker, "message", ["error", "messageerror"]);
+      worker.postMessage(41);
+      check((await message).data === 42);
+    } finally { worker.terminate(); }
+  });
+}
+add("Workers / JS", "SharedWorker MessagePort", async () => {
+  requireAPI(window.SharedWorker, "SharedWorker");
+  const worker = new SharedWorker(root + "/shared.js");
+  try {
+    const message = waitFor(worker.port, "message", ["messageerror"]);
+    worker.port.start();
+    worker.port.postMessage(41);
+    check((await message).data === 42);
+  } finally { worker.port.close(); }
+});
+add("Workers / JS", "MessageChannel + transferred ArrayBuffer", async () => {
+  const channel = new MessageChannel();
+  try {
+    const message = waitFor(channel.port2, "message", ["messageerror"]);
+    channel.port2.start();
+    const buffer = new Uint8Array([42]).buffer;
+    channel.port1.postMessage(buffer, [buffer]);
+    check(buffer.byteLength === 0);
+    check(new Uint8Array((await message).data)[0] === 42);
+  } finally { channel.port1.close(); channel.port2.close(); }
+});
+add("Workers / JS", "Service Worker activates and intercepts fetch", async () => {
+  const worker = requireAPI(navigator.serviceWorker, "Service Worker");
+  const changed = waitFor(worker, "controllerchange");
+  const registration = await worker.register(root + "/service.js", { scope: root + "/" });
+  try {
+    if (!worker.controller) await changed;
+    const response = await fetch(root + "/sw-ping");
+    check(await response.text() === "from-service-worker");
+  } finally { await registration.unregister(); }
+}, 6000);
+add("Workers / JS", "WebAssembly compile and execute", async () => {
+  requireAPI(window.WebAssembly, "WebAssembly");
+  const bytes = Uint8Array.from([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]);
+  const { instance } = await WebAssembly.instantiate(bytes);
+  check(instance.exports.f() === 42);
+});
+add("Workers / JS", "Web Crypto SHA-256", async () => {
+  const subtle = requireAPI(crypto.subtle, "SubtleCrypto");
+  const value = new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode("abc")));
+  check(Array.from(value, x => x.toString(16).padStart(2, "0")).join("") === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+});
+add("Workers / JS", "loopback secure context", () => {
+  check(isSecureContext, "loopback not recognized as secure context");
+});
+
+add("Network", "Fetch binary POST echo", async () => {
+  const response = await fetch(root + "/echo", { method: "POST", body: new Uint8Array([0, 42, 255]) });
+  check(Array.from(new Uint8Array(await response.arrayBuffer())).join(",") === "0,42,255");
+});
+add("Network", "FormData file upload (generated bytes)", async () => {
+  const form = new FormData();
+  form.append("file", new File(["test-file-42"], "generated.txt", { type: "text/plain" }));
+  const response = await fetch(root + "/multipart", { method: "POST", body: form });
+  check(await response.text() === "generated.txt:test-file-42");
+});
+add("Network", "Fetch streaming response", async () => {
+  const response = await fetch(root + "/stream");
+  const reader = requireAPI(response.body, "ReadableStream").getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let chunks = 0;
+  const first = await reader.read();
+  check(!first.done && first.value[0] === 65, "no first stream bytes");
+  text += decoder.decode(first.value, { stream: true });
+  await fetch(root + "/continue-stream");
+  while (true) {
+    const value = await reader.read();
+    if (value.done) break;
+    text += decoder.decode(value.value, { stream: true });
+    chunks++;
+  }
+  text += decoder.decode();
+  check(chunks >= 1 && text.length === 49152 && text === "A".repeat(24576) + "B".repeat(24576),
+    "stream failed to deliver first chunk before server released the second");
+  return "server released second chunk after client acknowledged first";
+});
+add("Network", "AbortController cancels fetch", async () => {
+  const controller = new AbortController();
+  const pending = fetch(root + "/slow", { signal: controller.signal });
+  controller.abort();
+  try { await pending; }
+  catch (error) { check(error.name === "AbortError", error.name); return; }
+  throw new Error("fetch completed before abort");
+});
+add("Network", "HTTP Range and response headers", async () => {
+  const response = await fetch(root + "/range", { headers: { Range: "bytes=4-7" } });
+  check(response.status === 206 && response.headers.get("Content-Range") === "bytes 4-7/10" && await response.text() === "4567");
+});
+add("Network", "EventSource receives server event", async () => {
+  const stream = new EventSource(root + "/events");
+  try { check((await waitFor(stream, "message", ["error"])).data === "event-42"); }
+  finally { stream.close(); }
+});
+add("Network", "WebSocket text round trip", async () => {
+  const socket = new WebSocket("ws://" + location.host + root + "/socket");
+  try {
+    await waitFor(socket, "open", ["error"]);
+    const message = waitFor(socket, "message", ["error"]);
+    socket.send("ping-42");
+    check((await message).data === "echo:ping-42");
+  } finally { socket.close(); }
+});
+add("Network", "cross-origin CORS allow and block", async () => {
+  const cross = new URL(location.href).searchParams.get("cross");
+  const allowed = await fetch(cross + "/allow");
+  check(await allowed.text() === "cors-42");
+  try { await fetch(cross + "/block"); }
+  catch (error) { check(error.name === "TypeError"); return; }
+  throw new Error("cross-origin response read without CORS");
+});
+
+add("Graphics", "Canvas 2D pixels and PNG encode", async () => {
+  const surface = canvas();
+  const ctx = surface.getContext("2d");
+  ctx.fillStyle = "#ff0000";
+  ctx.fillRect(0, 0, 8, 8);
+  check(ctx.getImageData(0, 0, 1, 1).data.join(",") === "255,0,0,255");
+  const png = await new Promise(resolve => surface.toBlob(resolve, "image/png"));
+  check(png.type === "image/png" && png.size > 20);
+});
+add("Graphics", "OffscreenCanvas transferred to Worker", async () => {
+  requireAPI(HTMLCanvasElement.prototype.transferControlToOffscreen, "OffscreenCanvas transfer");
+  const worker = new Worker(root + "/offscreen.js");
+  try {
+    const event = waitFor(worker, "message", ["error", "messageerror"]);
+    const surface = canvas().transferControlToOffscreen();
+    worker.postMessage(surface, [surface]);
+    check((await event).data === "255,0,0,255");
+  } finally { worker.terminate(); }
+});
+for (const mode of ["webgl", "webgl2"]) {
+  add("Graphics", mode.toUpperCase() + " framebuffer clear and read", () => {
+    const gl = requireAPI(canvas().getContext(mode, { preserveDrawingBuffer: true }), mode + " context");
+    const pixel = new Uint8Array(4);
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    check(pixel.join(",") === "255,0,0,255" && gl.getError() === gl.NO_ERROR);
+    return gl.getParameter(gl.VERSION);
+  });
+}
+add("Graphics", "WebGPU device + buffer copy and map", async () => {
+  const gpu = requireAPI(navigator.gpu, "navigator.gpu");
+  const adapter = requireAPI(await gpu.requestAdapter(), "native WebGPU adapter");
+  const device = await adapter.requestDevice();
+  try {
+    const source = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    const dest = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    device.queue.writeBuffer(source, 0, new Uint32Array([42]));
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(source, 0, dest, 0, 4);
+    device.queue.submit([encoder.finish()]);
+    await dest.mapAsync(GPUMapMode.READ);
+    check(new Uint32Array(dest.getMappedRange())[0] === 42);
+    dest.unmap();
+    source.destroy(); dest.destroy();
+  } finally { device.destroy(); }
+});
+
+for (const [name, file] of [
+  ["H.264 MP4 decoded frame", "h264.mp4"],
+  ["H.264 + AAC MP4 decoded frame", "h264-aac.mp4"],
+  ["VP8 WebM decoded frame", "vp8.webm"],
+  ["VP9 WebM decoded frame", "vp9.webm"],
+  ["AV1 WebM decoded frame", "av1.webm"],
+  ["HEVC MP4 decoded frame", "hevc.mp4"],
+]) {
+  add("Media", name, async () => {
+    const video = document.createElement("video");
+    video.preload = "auto";
+    video.muted = true;
+    video.playsInline = true;
+    try {
+      document.querySelector("#media").appendChild(video);
+      const loaded = waitFor(video, "loadeddata", ["error"]);
+      video.src = "/media/" + file;
+      await loaded;
+      check(video.videoWidth === 96 && video.videoHeight === 64 && video.readyState >= 2);
+      const ctx = canvas().getContext("2d");
+      ctx.drawImage(video, 0, 0, 8, 8);
+      const pix = ctx.getImageData(0, 0, 8, 8).data;
+      check(pix.some((value, i) => i % 4 !== 3 && value > 0), "no decoded color pixels");
+      return "96x64 decoded";
+    } catch (error) {
+      if (video.error?.code === 4) error.status = "UNSUPPORTED";
+      throw error;
+    } finally { video.remove(); video.removeAttribute("src"); video.load(); }
+  }, 6500);
+}
+const OfflineAudio = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+for (const [name, file] of [["AAC decode", "aac.m4a"], ["Opus in Ogg decode", "opus.ogg"], ["Opus in WebM decode", "opus.webm"], ["PCM WAV decode", "wav.wav"]]) {
+  add("Media", name, async () => {
+    requireAPI(OfflineAudio, "OfflineAudioContext");
+    const ctx = new OfflineAudio(1, 44100, 44100);
+    const response = await fetch("/media/" + file);
+    check(response.ok, "media asset not served");
+    const pcm = await ctx.decodeAudioData(await response.arrayBuffer());
+    check(pcm.length > 5000 && pcm.getChannelData(0).some(sample => Math.abs(sample) > 0.01));
+    return pcm.length + " samples";
+  }, 6500);
+}
+add("Media", "Web Audio oscillator offline render", async () => {
+  requireAPI(OfflineAudio, "OfflineAudioContext");
+  const audio = new OfflineAudio(1, 4410, 44100);
+  const osc = audio.createOscillator();
+  osc.connect(audio.destination);
+  osc.start(0);
+  const data = (await audio.startRendering()).getChannelData(0);
+  check(data.some(sample => sample > 0.2));
+});
+add("Media", "Media Source Extensions append H.264 fMP4", async () => {
+  const type = 'video/mp4; codecs="avc1.42C00A"';
+  requireAPI(window.MediaSource, "MediaSource");
+  requireAPI(MediaSource.isTypeSupported(type), type);
+  const mediaSource = new MediaSource();
+  const video = document.querySelector("#media").appendChild(document.createElement("video"));
+  const url = URL.createObjectURL(mediaSource);
+  try {
+    const opened = waitFor(mediaSource, "sourceopen", ["error"]);
+    video.src = url;
+    await opened;
+    const buffer = mediaSource.addSourceBuffer(type);
+    const response = await fetch("/media/avc-frag.mp4");
+    check(response.ok, "MSE asset not served");
+    const bytes = await response.arrayBuffer();
+    const updated = waitFor(buffer, "updateend", ["error"]);
+    buffer.appendBuffer(bytes);
+    await updated;
+    check(buffer.buffered.length === 1 && buffer.buffered.end(0) > 0.7);
+  } finally { video.remove(); URL.revokeObjectURL(url); }
+}, 6500);
+add("Media", "WebRTC local DataChannel exchange", async () => {
+  requireAPI(window.RTCPeerConnection, "RTCPeerConnection");
+  const turn = new URL(location.href).searchParams.get("turn");
+  const config = turn ? { iceTransportPolicy: "relay", iceServers: [{
+    urls: "turn:" + turn + "?transport=udp", username: "probe", credential: "local-fixture"
+  }] } : { iceServers: [] };
+  const offerer = new RTCPeerConnection(config);
+  const answerer = new RTCPeerConnection(config);
+  const channel = offerer.createDataChannel("probe");
+  const connections = [offerer, answerer];
+  const queued = connections.map(() => []);
+  const counts = [0, 0];
+  connections.forEach((pc, from) => {
+    pc.onicecandidate = event => {
+      if (!event.candidate) return;
+      counts[from]++;
+      queued[1 - from].push(event.candidate);
+      deliver(1 - from);
+    };
+  });
+  async function deliver(index) {
+    const target = connections[index];
+    if (!target.remoteDescription) return;
+    for (const candidate of queued[index].splice(0)) {
+      try { await target.addIceCandidate(candidate); } catch {}
+    }
+  }
+  let timer;
+  try {
+    const opened = waitFor(channel, "open", ["error"]);
+    const remote = waitFor(answerer, "datachannel").then(event => waitFor(event.channel, "message"));
+    await offerer.setLocalDescription(await offerer.createOffer());
+    await answerer.setRemoteDescription(offerer.localDescription);
+    await deliver(1);
+    await answerer.setLocalDescription(await answerer.createAnswer());
+    await offerer.setRemoteDescription(answerer.localDescription);
+    await deliver(0);
+    await Promise.race([opened, new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("ICE states " + connections.map(pc => pc.iceConnectionState).join("/") +
+          ", candidates " + counts.join("/"));
+        error.status = "TIMEOUT";
+        reject(error);
+      }, 6000);
+    })]);
+    channel.send("rtc-42");
+    check((await remote).data === "rtc-42");
+  } finally {
+    clearTimeout(timer);
+    connections.forEach(pc => pc.close());
+  }
+}, 8500);
+add("Media", "WebRTC creates audio and data SDP offer", async () => {
+  requireAPI(window.RTCPeerConnection, "RTCPeerConnection");
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  try {
+    pc.addTransceiver("audio", { direction: "recvonly" });
+    pc.createDataChannel("probe");
+    const offer = await pc.createOffer();
+    check(offer.type === "offer" && offer.sdp.includes("m=audio") && offer.sdp.includes("m=application"));
+  } finally { pc.close(); }
+});
+add("HTML / CSS", "Sandboxed iframe has opaque origin", async () => {
+  const frame = document.createElement("iframe");
+  frame.sandbox = "allow-scripts";
+  const incoming = new Promise(resolve => {
+    const listener = event => {
+      if (event.source === frame.contentWindow && event.data === "sandbox-ok") {
+        window.removeEventListener("message", listener);
+        resolve(event.origin);
+      }
+    };
+    window.addEventListener("message", listener);
+  });
+  frame.srcdoc = "<scr" + "ipt>parent.postMessage('sandbox-ok', '*')</scr" + "ipt>";
+  document.body.appendChild(frame);
+  try { check(await incoming === "null" && frame.contentDocument === null); }
+  finally { frame.remove(); }
+});
+
+const exposed = [
+  ["getUserMedia", Boolean(navigator.mediaDevices?.getUserMedia)],
+  ["getDisplayMedia", Boolean(navigator.mediaDevices?.getDisplayMedia)],
+  ["Clipboard async read/write API", Boolean(navigator.clipboard?.readText && navigator.clipboard?.writeText)],
+  ["Geolocation", Boolean(navigator.geolocation)],
+  ["Notification", "Notification" in window],
+  ["Fullscreen", Boolean(Element.prototype.requestFullscreen || Element.prototype.webkitRequestFullscreen)],
+  ["File System Access picker", typeof window.showOpenFilePicker === "function"],
+  ["Encrypted Media Extensions", typeof navigator.requestMediaKeySystemAccess === "function"],
+  ["WebCodecs encoders and decoders", "VideoEncoder" in window && "VideoDecoder" in window],
+  ["Web Share", "share" in navigator],
+  ["WebAuthn", "PublicKeyCredential" in window],
+  ["PushManager", "PushManager" in window],
+  ["Credential Management", Boolean(navigator.credentials)],
+  ["Permissions API", typeof navigator.permissions?.query === "function"],
+  ["WebUSB", Boolean(navigator.usb)],
+  ["Web Serial", Boolean(navigator.serial)],
+  ["Web Bluetooth", Boolean(navigator.bluetooth)],
+  ["WebTransport", "WebTransport" in window],
+];
+
+async function runCase(item) {
+  let timer;
+  try {
+    const detail = await Promise.race([
+      Promise.resolve().then(item.action),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error("no result within " + item.limit + "ms");
+          error.status = "TIMEOUT";
+          reject(error);
+        }, item.limit);
+      }),
+    ]);
+    return [item.category, item.name, "PASS", detail || ""];
+  } catch (error) {
+    return [item.category, item.name, error.status || "FAIL", String(error.message || error)];
+  } finally { clearTimeout(timer); }
+}
+
+(async () => {
+  const selection = new URL(location.href).searchParams.has("turn")
+    ? cases.filter(item => item.name === "WebRTC local DataChannel exchange")
+    : cases;
+  const results = await Promise.all(selection.map(runCase));
+  const report = {
+    ua: navigator.userAgent,
+    visibility: document.visibilityState,
+    secureContext: isSecureContext,
+    results,
+    presence: exposed,
+  };
+  const response = await fetch(root + "/results", { method: "POST", body: JSON.stringify(report) });
+  if (!response.ok) throw new Error("Result upload rejected");
+  requestAnimationFrame(() => requestAnimationFrame(() => document.title = "fde2e-renderer-ready"));
+  document.querySelector("#status").textContent = "Completed " + results.length + " tests.";
+})();
+</script>

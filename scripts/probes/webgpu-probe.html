@@ -1,0 +1,190 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DWeb WebGPU probe</title>
+<h1>WebGPU functional probe</h1>
+<p id="status">Running buffer, compute, Canvas and Worker checks.</p>
+<script>
+const result = { secureContext: isSecureContext, visibility: document.visibilityState, checks: {} };
+const endpoint = location.pathname.replace(/\/gpu$/, "/results");
+
+function assert(condition, detail) {
+  if (!condition) throw new Error(detail);
+}
+
+async function report() {
+  const response = await fetch(endpoint, { method: "POST", body: JSON.stringify({ gpu: result }) });
+  if (!response.ok) throw new Error("Result upload rejected");
+  requestAnimationFrame(() => requestAnimationFrame(() => document.title = "fde2e-renderer-ready"));
+  document.querySelector("#status").textContent = "Complete";
+}
+
+async function check(name, device, action) {
+  let value;
+  let failure;
+  device.pushErrorScope("validation");
+  try {
+    value = await action();
+  } catch (error) {
+    failure = String(error);
+  }
+  const validation = await device.popErrorScope();
+  result.checks[name] = !failure && !validation ? { pass: true, value }
+    : { pass: false, error: failure || validation.message };
+}
+
+async function map(buffer, TypedArray, count) {
+  await buffer.mapAsync(GPUMapMode.READ);
+  const values = Array.from(new TypedArray(buffer.getMappedRange(), 0, count));
+  buffer.unmap();
+  return values;
+}
+
+async function run() {
+  result.api = Boolean(navigator.gpu);
+  if (!result.api) { await report(); return; }
+
+  let device;
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    assert(adapter, "requestAdapter returned null");
+    const info = adapter.info || {};
+    result.adapter = { vendor: info.vendor, architecture: info.architecture, description: info.description,
+      device: info.device, isFallbackAdapter: info.isFallbackAdapter ?? adapter.isFallbackAdapter };
+    result.optional = Object.fromEntries(["timestamp-query", "shader-f16", "texture-compression-bc",
+      "texture-compression-etc2", "texture-compression-astc", "subgroups"].map(f => [f, adapter.features.has(f)]));
+    device = await adapter.requestDevice();
+    result.device = true;
+  } catch (error) {
+    result.device = false;
+    result.error = String(error);
+    await report();
+    return;
+  }
+
+  await check("buffer", device, async () => {
+    const source = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    const output = device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      device.queue.writeBuffer(source, 0, new Uint32Array([42]));
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(source, 0, output, 0, 4);
+      device.queue.submit([encoder.finish()]);
+      const values = await map(output, Uint32Array, 1);
+      assert(values[0] === 42, "wrong buffer contents: " + values);
+      return values;
+    } finally { source.destroy(); output.destroy(); }
+  });
+
+  await check("compute", device, async () => {
+    const shader = device.createShaderModule({ code: [
+      "@group(0) @binding(0) var<storage, read_write> data: array<u32>;",
+      "@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) {",
+      "  data[id.x] = 42u + id.x * 2u;",
+      "}"
+    ].join("\n") });
+    const pipeline = await device.createComputePipelineAsync({
+      layout: "auto", compute: { module: shader, entryPoint: "main" }
+    });
+    const storage = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const output = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const binding = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: storage } }]
+      });
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, binding);
+      pass.dispatchWorkgroups(4);
+      pass.end();
+      encoder.copyBufferToBuffer(storage, 0, output, 0, 16);
+      device.queue.submit([encoder.finish()]);
+      const values = await map(output, Uint32Array, 4);
+      assert(values.join(",") === "42,44,46,48", "wrong shader result: " + values);
+      return values;
+    } finally { storage.destroy(); output.destroy(); }
+  });
+
+  await check("canvas", device, async () => {
+    const canvas = document.body.appendChild(document.createElement("canvas"));
+    canvas.width = canvas.height = 4;
+    const context = canvas.getContext("webgpu");
+    assert(context, "no GPUCanvasContext");
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({ device, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const output = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const shader = device.createShaderModule({ code: [
+        "@vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {",
+        "  var positions = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));",
+        "  return vec4f(positions[index], 0.0, 1.0);",
+        "}",
+        "@fragment fn red() -> @location(0) vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }"
+      ].join("\n") });
+      const pipeline = await device.createRenderPipelineAsync({
+        layout: "auto", vertex: { module: shader, entryPoint: "vertex" },
+        fragment: { module: shader, entryPoint: "red", targets: [{ format }] },
+      });
+      const frame = context.getCurrentTexture();
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: frame.createView(), loadOp: "clear", storeOp: "store",
+          clearValue: [0, 1, 0, 1] }]
+      });
+      pass.setPipeline(pipeline);
+      pass.draw(3);
+      pass.end();
+      encoder.copyTextureToBuffer({ texture: frame, origin: [2, 2, 0] },
+        { buffer: output, bytesPerRow: 256 }, { width: 1, height: 1 });
+      device.queue.submit([encoder.finish()]);
+      const stored = await map(output, Uint8Array, 4);
+      const rgba = format.startsWith("bgra") ? [stored[2], stored[1], stored[0], stored[3]] : stored;
+      assert(rgba.join(",") === "255,0,0,255", "bad pixel in " + format + ": " + rgba);
+      return { format, rgba };
+    } finally { output.destroy(); context.unconfigure(); canvas.remove(); }
+  });
+
+  const script = [
+    "(async () => {",
+    "  const adapter = await navigator.gpu.requestAdapter();",
+    "  const device = await adapter.requestDevice();",
+    "  const surface = new OffscreenCanvas(4, 4);",
+    "  const context = surface.getContext('webgpu');",
+    "  if (!context) throw new Error('no Worker GPUCanvasContext');",
+    "  device.pushErrorScope('validation');",
+    "  const format = navigator.gpu.getPreferredCanvasFormat();",
+    "  context.configure({device, format, usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});",
+    "  const frame = context.getCurrentTexture();",
+    "  const output = device.createBuffer({size:256,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});",
+    "  const command = device.createCommandEncoder();",
+    "  const pass = command.beginRenderPass({colorAttachments:[{view:frame.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,1,0,1]}]});",
+    "  pass.end();",
+    "  command.copyTextureToBuffer({texture:frame},{buffer:output,bytesPerRow:256},{width:1,height:1});",
+    "  device.queue.submit([command.finish()]);",
+    "  await output.mapAsync(GPUMapMode.READ);",
+    "  const rgba = Array.from(new Uint8Array(output.getMappedRange(),0,4));",
+    "  output.unmap(); output.destroy();",
+    "  const error = await device.popErrorScope();",
+    "  if (error || rgba.join() !== '0,255,0,255') throw new Error(error?.message || 'bad pixel: '+rgba);",
+    "  postMessage({pass:true,rgba});",
+    "  context.unconfigure(); device.destroy();",
+    "})().catch(error => postMessage({pass:false,error:String(error)}));"
+  ].join("\n");
+  const scriptUrl = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
+  const worker = new Worker(scriptUrl);
+  try {
+    result.checks.worker = await new Promise(resolve => {
+      const timer = setTimeout(() => resolve({ pass: false, error: "timed out" }), 3500);
+      worker.onmessage = event => { clearTimeout(timer); resolve(event.data); };
+      worker.onerror = event => { clearTimeout(timer); resolve({ pass: false, error: event.message }); };
+    });
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(scriptUrl);
+    device.destroy();
+  }
+  await report();
+}
+
+run().catch(error => { result.error = String(error); return report(); });
+</script>

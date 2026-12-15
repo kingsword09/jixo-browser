@@ -50,3 +50,7 @@ To choose a persistent profile at launch, quit the application and run the execu
 ```
 
 The default profile uses the original library location and CEF's Default directory. Named profiles have separate directories derived from the module and name. The test verifies storage and bookmarks across tabs and popups, reopens a private session after closing its last view, switches back to a live document and inspects the two disk databases after exit.
+
+## Product compatibility
+
+Run `./scripts/probe-macos.py` with the desktop visible and Python 3.11 or later. The default two rounds cover the local functional, offline HTML5test and WebGPU workloads. Consult the [Intel Mac report](docs/macos-engine-acceptance.md) for the raw results, unsupported media formats, independent TURN test and the planned WKWebView comparison.
