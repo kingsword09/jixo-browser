@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset=utf-8><title>Offline HTML5test</title>
+<script src="/scripts/base.js"></script>
+<script src="/scripts/9/engine.js"></script>
+<script src="/scripts/9/data.js"></script>
+<body>
+<h1>Offline HTML5test</h1>
+<script>
+const notThisBrowser = () => false;
+window.Browsers = {
+    isDevice: notThisBrowser, isOs: notThisBrowser, isBrowser: notThisBrowser,
+    isEngine: notThisBrowser, isType: name => name === "desktop"
+};
+const post = async report => {
+    if (window.plaocProbe) return window.plaocProbe("legacy", report);
+    const response = await fetch("__RESULT_URL__", {method:"POST",body:JSON.stringify(report)});
+    if (!response.ok) throw new Error("Result upload rejected");
+    requestAnimationFrame(() => requestAnimationFrame(() => document.title="fde2e-renderer-ready"));
+};
+new Test(function(result) {
+    const values = new Calculate(result, new Metadata(tests).data);
+    post({ score:values.score, maximum:values.maximum, ua:navigator.userAgent, details:result.results });
+}, error => post({error:String(error)}));
+</script>

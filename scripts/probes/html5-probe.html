@@ -253,8 +253,8 @@ add("Workers / JS", "Web Crypto SHA-256", async () => {
   const value = new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode("abc")));
   check(Array.from(value, x => x.toString(16).padStart(2, "0")).join("") === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 });
-add("Workers / JS", "loopback secure context", () => {
-  check(isSecureContext, "loopback not recognized as secure context");
+add("Workers / JS", "secure context", () => {
+  check(isSecureContext, "page not recognized as secure context");
 });
 
 add("Network", "Fetch binary POST echo", async () => {
@@ -564,7 +564,8 @@ async function runCase(item) {
 }
 
 (async () => {
-  const selection = new URL(location.href).searchParams.has("turn")
+  const selection = window.plaocProbe ? cases.filter(item => !window.plaocProbe.skip.includes(item.name))
+    : new URL(location.href).searchParams.has("turn")
     ? cases.filter(item => item.name === "WebRTC local DataChannel exchange")
     : cases;
   const results = await Promise.all(selection.map(runCase));
@@ -575,6 +576,10 @@ async function runCase(item) {
     results,
     presence: exposed,
   };
+  if (window.plaocProbe) {
+    report.skipped = cases.filter(item => !selection.includes(item)).map(item => item.name);
+    return window.plaocProbe("functional", report);
+  }
   const response = await fetch(root + "/results", { method: "POST", body: JSON.stringify(report) });
   if (!response.ok) throw new Error("Result upload rejected");
   requestAnimationFrame(() => requestAnimationFrame(() => document.title = "fde2e-renderer-ready"));

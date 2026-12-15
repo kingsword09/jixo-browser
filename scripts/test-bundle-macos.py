@@ -13,6 +13,8 @@ import tempfile
 import threading
 import zipfile
 
+from engine_probes import application_files, publish, start_record, validate_application
+
 
 FIXTURE = Path(__file__).parent / "plaoc-fixture"
 APP_ID = "local.demo.dweb"
@@ -23,13 +25,14 @@ EXTRA_ASSETS = {
 }
 
 
-def pack(folder, extra=None):
+def pack(folder, extra=None, assets=EXTRA_ASSETS):
     archive = folder / "demo.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as output:
         for path in sorted(FIXTURE.rglob("*")):
-            if path.is_file() and path.name != ".DS_Store":
+            if (path.is_file() and path.name != ".DS_Store"
+                    and path.relative_to(FIXTURE).as_posix().removeprefix("usr/www/") not in assets):
                 output.writestr(str(path.relative_to(FIXTURE)), path.read_bytes())
-        for name, data in EXTRA_ASSETS.items():
+        for name, data in assets.items():
             output.writestr("usr/www/" + name, data)
         if extra == "traversal":
             output.writestr("usr/www/../server/private", b"private")
@@ -49,11 +52,12 @@ def pack(folder, extra=None):
     }
 
 
-def pack_with_cli(folder):
+def pack_with_cli(folder, assets):
     """Run the installed upstream packager in a disposable working directory."""
     web = folder / "web"
     shutil.copytree(FIXTURE / "usr/www", web)
-    for name, data in EXTRA_ASSETS.items():
+    for name, data in assets.items():
+        (web / name).parent.mkdir(parents=True, exist_ok=True)
         (web / name).write_bytes(data)
     (folder / "manifest.json").write_text(json.dumps({
         "id": APP_ID, "name": "Local demo", "short_name": "Demo",
@@ -171,8 +175,18 @@ def main():
     parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
     parser.add_argument("--plaoc", action="store_true", help="use the installed plaoc CLI for the valid package")
     parser.add_argument("--installed", action="store_true", help="exercise the persistent application store")
+    parser.add_argument("--engine-out", type=Path, help="also run functional, offline HTML5test and WebGPU pages")
     args = parser.parse_args()
-    app = args.app.resolve() / "Contents/MacOS/Fde2e Browser"
+    if not __debug__:
+        parser.error("Assertions must be enabled to run this acceptance suite")
+    assets = EXTRA_ASSETS
+    if args.engine_out:
+        app, evidence = start_record(args.app, Path(__file__))
+        assets = assets | application_files((FIXTURE / "usr/www/index.html").read_bytes())
+        evidence["installed"] = args.installed
+        evidence["packager"] = "plaoc" if args.plaoc else "python"
+    else:
+        app = args.app.resolve() / "Contents/MacOS/Fde2e Browser"
     with tempfile.TemporaryDirectory(prefix="fde2e-package-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), StartPage)
     ) as server:
@@ -195,9 +209,11 @@ def main():
             assert result.returncode != 0 and expected in result.stderr and not profile.exists(), result.stderr
         print("Rejected six malformed packages before creating a browser profile.", flush=True)
         if args.plaoc:
-            manifest = pack_with_cli(root)
+            manifest = pack_with_cli(root, assets)
         else:
-            manifest.write_text(json.dumps(pack(root)))
+            manifest.write_text(json.dumps(pack(root, assets=assets)))
+        if args.engine_out:
+            evidence["bundle_hash"] = json.loads(manifest.read_text())["bundle_hash"]
         if args.installed:
             installation = Installation(app, root)
             installation.prepare(manifest)
@@ -211,7 +227,8 @@ def main():
                 installation.finish(command)
         finally:
             server.shutdown()
-        print(result.stdout.strip())
+        if not args.engine_out:
+            print(result.stdout.strip())
         assert result.returncode == 0, result.stderr
         assert "CEF shutdown completed" in result.stdout
         assert "CEF application assets unavailable in the ordinary browser" in result.stdout
@@ -238,6 +255,13 @@ def main():
         assert abs(seek["currentTime"] - 0.75) < 0.01 and seek["changed"] > 100, seek
         with sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
             assert not db.execute("SELECT url FROM visits WHERE url LIKE '%demo.dweb%' OR url LIKE 'https://jmm.browser.dweb/%'").fetchall()
+        if args.engine_out:
+            measurements = report.pop("engine")
+            validate_application(measurements, report["origin"])
+            evidence["runs"].append(measurements)
+            evidence["lifecycle"] = report
+            evidence["exit_code"] = result.returncode
+            publish(evidence, args.engine_out)
         print("macOS x64 acceptance passed: verified bundle, isolated origin, binary, workers and storage.")
 
 

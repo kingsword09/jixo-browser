@@ -3,8 +3,6 @@
 
 import argparse
 import base64
-from collections import Counter
-import datetime
 from email.parser import BytesParser
 from email.policy import default
 import hashlib
@@ -12,8 +10,6 @@ import http.server
 import json
 import mimetypes
 import pathlib
-import platform
-import plistlib
 import re
 import secrets
 import subprocess
@@ -22,26 +18,7 @@ import threading
 import time
 from urllib.parse import urlencode, urlsplit
 
-
-ROOT = pathlib.Path(__file__).resolve().parent / "probes"
-MEDIA = {path.name for path in (ROOT / "media").iterdir() if path.is_file()}
-PAGE = (ROOT / "html5-probe.html").read_bytes()
-SCRIPTS = {
-    "dep.mjs": "export const probe = 42;",
-    "worker.js": "onmessage = event => postMessage(event.data + 1);",
-    "worker.mjs": "import { probe } from './dep.mjs'; self.onmessage = () => self.postMessage(probe);",
-    "shared.js": "onconnect = event => { const port = event.ports[0]; port.onmessage = msg => port.postMessage(msg.data + 1); port.start(); };",
-    "offscreen.js": "onmessage = ({data: canvas}) => { const context = canvas.getContext('2d'); context.fillStyle = 'red'; context.fillRect(0,0,8,8); postMessage(context.getImageData(0,0,1,1).data.join(',')); };",
-    "service.js": """
-        self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
-        self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
-        self.addEventListener('fetch', event => {
-            if (new URL(event.request.url).pathname.endsWith('/sw-ping')) {
-                event.respondWith(new Response('from-service-worker'));
-            }
-        });
-    """,
-}
+from engine_probes import LEGACY, MEDIA, PAGE, ROOT, SCRIPTS, publish, start_record, validate
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -218,68 +195,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.reply(404)
 
 
-LEGACY = b"""<!doctype html>
-<meta charset=utf-8><title>Offline HTML5test</title>
-<script src="/scripts/base.js"></script>
-<script src="/scripts/9/engine.js"></script>
-<script src="/scripts/9/data.js"></script>
-<body>
-<h1>Offline HTML5test</h1>
-<script>
-const notThisBrowser = () => false;
-window.Browsers = {
-    isDevice: notThisBrowser, isOs: notThisBrowser, isBrowser: notThisBrowser,
-    isEngine: notThisBrowser, isType: name => name === "desktop"
-};
-const post = async report => {
-    const response = await fetch("__RESULT_URL__", {method:"POST",body:JSON.stringify(report)});
-    if (!response.ok) throw new Error("Result upload rejected");
-    requestAnimationFrame(() => requestAnimationFrame(() => document.title="fde2e-renderer-ready"));
-};
-new Test(function(result) {
-    const values = new Calculate(result, new Metadata(tests).data);
-    post({ score:values.score, maximum:values.maximum, ua:navigator.userAgent, details:result.results });
-}, error => post({error:String(error)}));
-</script>
-"""
-
-
-def validate(probe, report):
-    """Reject incomplete reports. A measured feature failure is still data."""
-    if not isinstance(report, dict):
-        raise ValueError(f"{probe} did not supply a report")
-    if probe == "legacy":
-        if not isinstance(report.get("score"), int) or report.get("maximum") != 588 or not report.get("details"):
-            raise ValueError(f"Unexpected offline HTML5test result {report.get('error')}")
-        return f"{report['score']}/{report['maximum']}"
-    data = report.get("gpu", {}) if probe == "gpu" else report
-    if data.get("visibility") != "visible" or data.get("secureContext") is not True:
-        raise ValueError(f"{probe} requires a visible page in a secure context")
-    if probe == "gpu":
-        if data.get("api") is False:
-            return "navigator.gpu unavailable"
-        if data.get("api") is not True:
-            raise ValueError("Missing WebGPU API check")
-        if not data.get("device"):
-            if "error" not in data:
-                raise ValueError("Missing WebGPU device result")
-            return "Device unavailable, " + data["error"]
-        checks = data["checks"]
-        if set(checks) != {"buffer", "compute", "canvas", "worker"}:
-            raise ValueError(f"Incomplete GPU workload {data.get('error')}")
-        if not all(isinstance(item.get("pass"), bool) for item in checks.values()):
-            raise ValueError("Invalid GPU assertion")
-        return ", ".join(f"{key} {'PASS' if item['pass'] else 'FAIL'}" for key, item in checks.items())
-    cases = data.get("results", [])
-    if len(cases) != (1 if probe == "turn" else 52) or len({row[1] for row in cases}) != len(cases):
-        raise ValueError(f"Incomplete {probe} results, received {len(cases)} cases")
-    if len(data.get("presence", [])) != 18 or not all(isinstance(v, bool) for _, v in data["presence"]):
-        raise ValueError("Incomplete API exposure matrix")
-    if any(len(row) != 4 or row[2] not in {"PASS", "UNSUPPORTED", "FAIL", "TIMEOUT"} for row in cases):
-        raise ValueError("Invalid case result")
-    return dict(Counter(row[2] for row in cases))
-
-
 def run_probe(executable, probe, turn_port):
     with (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as main,
@@ -317,15 +232,6 @@ def run_probe(executable, probe, turn_port):
             cross.shutdown()
 
 
-def workload_hash():
-    digest = hashlib.sha256()
-    paths = [p for p in ROOT.rglob("*") if p.is_file() and p.name != ".DS_Store"]
-    for path in sorted(paths):
-        digest.update(path.relative_to(ROOT).as_posix().encode() + b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Fde2e Browser.app"))
@@ -335,37 +241,12 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1 or (args.turn_port is not None and not 1 <= args.turn_port <= 65535):
         parser.error("Expected positive rounds and a valid loopback port")
-    bundle = args.app.resolve() / "Contents"
-    info = plistlib.loads((bundle / "Info.plist").read_bytes())
-    executable = bundle / "MacOS" / info["CFBundleExecutable"]
-    record = {
-        "schema": 1,
-        "bundle": info["CFBundleIdentifier"],
-        "bundle_version": info["CFBundleShortVersionString"],
-        "host_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
-        "fixture_sha256": workload_hash(),
-        "runner_sha256": hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),
-        "macos": platform.mac_ver()[0],
-        "arch": platform.machine(),
-        "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "runs": [],
-    }
-    framework = bundle / "Frameworks/Chromium Embedded Framework.framework"
-    if framework.is_dir():
-        with (framework / "Chromium Embedded Framework").open("rb") as binary:
-            record["framework_sha256"] = hashlib.file_digest(binary, "sha256").hexdigest()
-        metadata = plistlib.loads((framework / "Resources/Info.plist").read_bytes())
-        record["framework_version"] = metadata.get("CFBundleShortVersionString")
+    executable, record = start_record(args.app, pathlib.Path(__file__))
     probes = ["functional", "legacy", "gpu"] + (["turn"] if args.turn_port else [])
     for number in range(1, args.rounds + 1):
         print(f"Round {number} of {args.rounds}", flush=True)
         record["runs"].append({name: run_probe(executable, name, args.turn_port) for name in probes})
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=args.out.parent, delete=False) as output:
-        json.dump(record, output, ensure_ascii=False, indent=2)
-        output.write("\n")
-    pathlib.Path(output.name).replace(args.out)
-    print(f"Complete report saved to {args.out}")
+    publish(record, args.out)
 
 
 if __name__ == "__main__":

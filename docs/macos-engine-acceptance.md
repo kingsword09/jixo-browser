@@ -1,6 +1,6 @@
 # Intel Mac 浏览器兼容性实测
 
-2026 年 12 月 15 日，在 macOS 13.7.8 x86_64 上使用本仓库 Rust 应用 `1a504cf` 打出的 `Fde2e Browser.app`，框架版本为官方 CEF 156.0.35.0。共做两轮，每轮为功能页、离线 HTML5test、WebGPU、带本地 TURN 的 WebRTC 单独启动应用，共八次。每次使用新目录并等待正常退出。两轮功能状态和 WebGPU 回读值一致。
+2026 年 12 月 15 日，在 macOS 13.7.8 x86_64 上使用本仓库 Rust 应用 `c1aa1c3` 打出的 `Fde2e Browser.app`，框架版本为官方 CEF 156.0.35.0。普通网页共做两轮，每轮为功能页、离线 HTML5test、WebGPU、带本地 TURN 的 WebRTC 单独启动应用，共八次。每次使用新目录并等待正常退出。两轮功能状态和 WebGPU 回读值一致。
 
 [逐项结果、返回值及文件 SHA-256](evidence/macos-x64-cef-compatibility.json) · [两种内核的实施和对比顺序](../openspec/macos-parity.md#macos-engine-comparison-order)
 
@@ -22,11 +22,25 @@
 - 18 个单独探测的接口均可见，包括采集、定位、通知、剪贴板和设备访问。测试没有读取用户数据、申请真实设备权限或验证 DRM 播放。
 - 离线 HTML5test 两轮均为 **579 / 588**。它采用上游特性检测和权重，不能代替媒体解码与连接断言。
 
+## 在应用 HTTPS 地址上复测
+
+用同一主程序在 `https://www.local.demo.dweb` 上各跑一次 [ZIP 预览](evidence/macos-x64-cef-plaoc-preview.json) 和 [已安装应用](evidence/macos-x64-cef-plaoc-installed.json)。后一份由 `@plaoc/cli 0.8.3` 打包，经更新安装后删除原始文件，再从数据库启动。每次在前台依次打开三个顶层文档，通过 Rust 读取测试结果，再核对关闭、重新打开、独立存储和正常退出。
+
+| 环境 | 实际执行且通过的功能用例 | 未执行 | HTML5test | 可见接口 | WebGPU 回读 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 普通网页，两轮相同 | 46 / 52 | 0 | 579 / 588 | 18 / 18 | 4 / 4 |
+| ZIP 预览 | 40 / 46 | 6 | 576 / 588 | 18 / 18 | 4 / 4 |
+| PLAOC 安装后启动 | 40 / 46 | 6 | 576 / 588 | 18 / 18 | 4 / 4 |
+
+静态前端没有动态服务端。两种包都跳过二进制 POST 回显、表单文件上传、需要服务端等待确认的分块响应、EventSource、WebSocket 回显和跨域 CORS 允许与拒绝。普通网页上的本机 HTTP 服务覆盖这六项。两种包均实测了 AbortController 立即取消、分段读取及媒体解码。46 个共同用例的状态逐项相同，失败或超时项均在上表的媒体组。TURN 补测仅在普通网页上执行。
+
+对照 425 个计分器字段，唯一差异是 `security.csp10`。该项从同源 iframe 接收脚本执行限制的检测结果。当前应用给 HTML 统一加了 `frame-ancestors 'none'`，阻止其嵌入。下调 3 分不能证明浏览器缺少 CSP 实现。预览和安装时均保留了生产策略。
+
 ## WebGPU 专项
 
-两次均取得 AMD GCN 4 适配器和设备，`isFallbackAdapter` 为 `false`。未添加 GPU 强制开启开关。下表均为实际提交命令后的回读值。
+两个普通网页和两个应用页面均取得 AMD GCN 4 适配器和设备，`isFallbackAdapter` 为 `false`。未添加 GPU 强制开启开关。下表均为实际提交命令后的回读值。
 
-| 操作 | 两轮结果 |
+| 操作 | 四次结果 |
 | --- | --- |
 | 缓冲区复制、映射与回读 | `[42]` |
 | WGSL 计算着色器 | `[42, 44, 46, 48]` |
@@ -42,7 +56,11 @@
 ```sh
 ./scripts/package-macos.sh
 ./scripts/probe-macos.py --rounds 2 --out dist/compatibility.json
+./scripts/test-bundle-macos.py --engine-out dist/preview.json
+./scripts/test-bundle-macos.py --installed --plaoc --engine-out dist/installed.json
 ```
+
+上面最后一条命令需要已安装的 `plaoc`。每次使用临时目录，发布的 JSON 包含宿主、CEF、探针、运行器和各自压缩包的哈希。
 
 可选的中继补测使用 UDP 环回地址上运行的认证 TURN 测试服务。此次使用 Pion TURN v4.1.3，监听并中继至 127.0.0.1，只允许环回客户端和对端。使用独立的测试用户名 `probe` 和口令 `local-fixture`。运行时追加 `--turn-port` 和服务端口。没有指定端口时，报告中没有 `turn` 项。原始 WebRTC 用例始终不使用中继。
 

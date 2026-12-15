@@ -96,6 +96,8 @@ Choose the app in **DWeb 模块** or type `dweb://open?app_id=local.demo.dweb` w
 
 Verified web assets support GET, HEAD and single byte ranges, including suffix requests. An unsatisfiable range returns 416. Multiple ranges and requests with If-Range get the full asset. The bundle tests compare raw bytes and headers for concurrent Fetch operations, read a range in a Service Worker and seek a VP8 WebM video. Assets still expand into memory when the module opens.
 
+Add `--engine-out dist/preview.json` to the bundle test to run HTML5, offline HTML5test and WebGPU workloads inside the app. For the installed path use `./scripts/test-bundle-macos.py --installed --plaoc --engine-out dist/installed.json`. The [application-origin results](docs/macos-engine-acceptance.md#在应用-https-地址上复测) list cases requiring a dynamic server separately.
+
 This is a frontend preview. Choose packages from sources you trust. The checksum verifies the supplied bytes and does not authenticate a publisher. The preview leaves the installation catalogue unchanged. Automatic updates and the PLAOC server process remain outstanding.
 
 ## Persist local applications
