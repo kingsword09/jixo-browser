@@ -32,6 +32,8 @@ On Intel macOS the browser, ordinary installer and each verified application hav
 
 Run `./scripts/test-windows-macos.py` with the desktop visible. The test installs two local fixtures into a temporary catalogue and checks native window numbers, movability, programmatic movement and resizing, the yellow titlebar button, restoration of an unsaved draft, fullscreen and closing windows independently. The Ventura test machine uses Stage Manager. If AppKit leaves a minimized application visible and another window is available, the host orders that application off screen until reactivation. This path does not create a minimized Dock thumbnail.
 
+Run `./scripts/test-drag-macos.py` to exercise the actual macOS titlebar with a short synthetic mouse drag. Keep the Mac unlocked and leave the pointer idle. This optional test requires Accessibility and mouse event access. The helper checks the foreground fixture, records the window movement and confirms that four sibling frames and the live draft survive. The helper is excluded from the signed app.
+
 ## Browser navigation
 
 Click the selected bottom tab or press ⌘L to edit the address. Use ⌘T to add a tab, ⌘W to close one, ⌘1 through ⌘9 to switch, ⌘[ and ⌘] to navigate, ⌘R to reload and ⌘Q to quit. The tab count opens the list of tabs. The local home page uses the upstream MIT-licensed launcher artwork from `assets/browser-drawable/ic_launcher_foreground.xml`.
