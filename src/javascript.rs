@@ -19,6 +19,7 @@ pub fn initialize(code: &str) -> String {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {
+    RetainObject,
     EnablePage,
     Install,
     Evaluate,
@@ -42,6 +43,11 @@ impl Operation {
                 .into());
         }
         match self {
+            Self::RetainObject => reply["result"]["objectId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| "Missing renderer object".into()),
             Self::EnablePage if reply.is_object() => Ok(String::new()),
             Self::EnablePage => Err("Missing Page.enable reply".into()),
             Self::Install => reply["identifier"]

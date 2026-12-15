@@ -74,10 +74,10 @@ impl Driver {
                 println!(
                     "CEF awaited JS values, out-of-order completion, rejection, syntax and timeout confirmed"
                 );
-                let prefix = shell.options.url.trim_end_matches("/first");
-                shell.navigate(&format!("{prefix}/second"));
+                super::ports::start(&tab, &browser);
             }
             2 if ready && title == "init-second" && browser.identifier() == self.original.get() => {
+                super::ports::verify_old_document();
                 tab.scripts.evaluate(
                     &browser,
                     "[window.initCount, window.hostSeed, window.frames[0].initCount ?? null]",

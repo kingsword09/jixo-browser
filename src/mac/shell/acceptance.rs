@@ -1,6 +1,7 @@
 //! Runs only with the isolated loopback navigation fixture. No debugging port,
 //! web-exposed host commands or global macOS input permissions are required.
 pub(super) mod javascript;
+mod ports;
 mod profiles;
 use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
 use cef::*;
@@ -9,6 +10,7 @@ use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Driver {
+    previous_port: std::cell::RefCell<Option<(super::ports::Ports, fde2e_browser::message::Port)>>,
     replies: std::cell::RefCell<Vec<(&'static str, fde2e_browser::javascript::Outcome)>>,
     stage: Cell<u8>,
     original: Cell<i32>,

@@ -22,12 +22,36 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/javascript/first", "/javascript/second"):
             self.server.visits.append(self.path)
-            self.respond(200, "text/html", b"""<!doctype html><meta charset=utf-8>
+            self.respond(200, "text/html", """<!doctype html><meta charset=utf-8>
 <script>
 const initialized = window.initCount === 1 && window.hostSeed === 40;
 document.title = initialized ? "init-" + location.pathname.split("/").pop() : "init-failed-" + window.initCount + "-" + window.hostSeed;
+let peer;
+window.addEventListener("message", event => {
+    if (event.source !== window || event.origin !== location.origin) return;
+    if (event.data === "通道 A 🦀" && event.ports.length === 1) {
+        peer = event.ports[0];
+        const nested = new MessageChannel();
+        nested.port1.onmessage = ({data}) => {
+            if (!(data instanceof Uint8Array) || data.length !== 65539 ||
+                !data.every((value, index) => value === index % 256)) {
+                nested.port1.postMessage("Bad binary data");
+                return;
+            }
+            const padded = new Uint8Array(data.length + 6);
+            padded.set(data, 3);
+            nested.port1.postMessage(padded.subarray(3, padded.length - 3));
+            const buffer = new Uint8Array([0,255,42]).buffer;
+            nested.port1.postMessage(buffer, [buffer]);
+        };
+        peer.postMessage("来自页面 🌐", [nested.port2]);
+        peer.postMessage("second");
+    } else if (event.data instanceof Uint8Array && event.data.join() === "0,128,255") {
+        peer.postMessage("window bytes ok");
+    }
+});
 </script>
-<iframe srcdoc="<p>Subframe</p>"></iframe>""")
+<iframe srcdoc="<p>Subframe</p>"></iframe>""".encode())
         elif self.path.startswith("/scope/"):
             self.server.visits.append(self.path)
             self.respond(200, "text/html", b"""<!doctype html><meta charset=utf-8>
@@ -252,6 +276,8 @@ def main():
             if args.javascript:
                 assert "CEF initialization before both documents, main-frame scope confirmed" in trace, trace
                 assert "CEF awaited JS values, out-of-order completion" in trace, trace
+                assert "CEF nested MessagePort transfer, ordered text, 65539-byte subarray" in trace, trace
+                assert "CEF old message port rejected after navigation" in trace, trace
                 assert "CEF pending expression canceled on view closure" in trace, trace
                 print(trace.strip())
             elif args.profiles:
@@ -277,7 +303,7 @@ def main():
         finally:
             server.shutdown()
     if args.javascript:
-        print("macOS x64 acceptance passed: document-start scripts, awaited JS and view disposal.")
+        print("macOS x64 acceptance passed: document-start scripts, awaited JS, message ports and view disposal.")
     elif args.profiles:
         print("macOS x64 acceptance passed: cookies, localStorage, named and private sessions, tabs and popup.")
     elif args.navigation:

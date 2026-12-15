@@ -96,6 +96,13 @@ wrap_request_handler! {
 wrap_load_handler! {
     pub(super) struct Visits;
     impl LoadHandler {
+        fn on_load_start(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,_transition:TransitionType) {
+            if let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame)
+                && frame.is_main()!=0
+                && let Some(tab)=shell.tabs.borrow().get(browser.identifier()) {
+                tab.scripts.new_document();
+            }
+        }
         fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,status:i32) {
             if !(200..300).contains(&status) {return;}
             if let (Some(shell),Some(browser),Some(frame))=(current(),browser,frame)

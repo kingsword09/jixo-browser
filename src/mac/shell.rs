@@ -3,6 +3,7 @@ mod controls;
 mod downloads;
 mod javascript;
 mod local;
+mod ports;
 mod profiles;
 use profiles::Session;
 

@@ -60,3 +60,5 @@ Run `./scripts/measure-macos.py` to measure one, five and ten live tabs with iso
 ## DWebView JavaScript
 
 Use `./scripts/smoke-macos.py --javascript` to verify the Rust host interface against a real CEF renderer. It registers a top-level document initializer before loading the first URL, checks the first page script on two documents and tests concurrent awaited expressions, rejection, syntax errors, timeouts and cancellation. Only host code can request evaluation. The application does not expose a network debugging port.
+
+The same JavaScript flow also runs the Rust DWebView message-port API. It hands a real port to a page, receives a nested port, verifies ordered Unicode text and binary messages, and rejects handles after transfer, closure or document replacement. The renderer adapter is held through an opaque object reference. Payloads cross CEF's JSON interface using Base64 for bytes.

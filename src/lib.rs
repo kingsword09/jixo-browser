@@ -1,5 +1,6 @@
 pub mod javascript;
 pub mod library;
+pub mod message;
 pub mod navigation;
 pub mod profile;
 use profile::ProfileName;

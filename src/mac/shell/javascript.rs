@@ -45,6 +45,7 @@ struct State {
     registration: RefCell<Option<Registration>>,
     requests: RefCell<HashMap<i32, Request>>,
     closed: Cell<bool>,
+    document: Cell<u64>,
 }
 
 impl State {
@@ -110,13 +111,21 @@ impl Scripts {
         self.send(
             browser,
             Operation::EnablePage,
+            None,
             "",
             10_000,
             Box::new(move |result| {
                 if let Err(error) = result {
                     return done(Err(error));
                 }
-                scripts.send(&view, Operation::Install, &source, 10_000, Box::new(done));
+                scripts.send(
+                    &view,
+                    Operation::Install,
+                    None,
+                    &source,
+                    10_000,
+                    Box::new(done),
+                );
             }),
         );
     }
@@ -131,8 +140,51 @@ impl Scripts {
         self.send(
             browser,
             Operation::Evaluate,
+            None,
             &javascript::expression(code),
             timeout_ms,
+            Box::new(done),
+        );
+    }
+
+    pub(super) fn new_document(&self) {
+        self.0.document.set(self.0.document.get().wrapping_add(1));
+    }
+
+    pub(super) fn document(&self) -> Option<u64> {
+        (!self.0.closed.get()).then(|| self.0.document.get())
+    }
+
+    pub(super) fn retain_object(
+        &self,
+        browser: &Browser,
+        source: &str,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        self.send(
+            browser,
+            Operation::RetainObject,
+            None,
+            source,
+            10_000,
+            Box::new(done),
+        );
+    }
+
+    pub(super) fn call_object(
+        &self,
+        browser: &Browser,
+        object: &str,
+        code: &str,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        let function = format!("function() {{ return {}; }}", javascript::expression(code));
+        self.send(
+            browser,
+            Operation::Evaluate,
+            Some(object),
+            &function,
+            10_000,
             Box::new(done),
         );
     }
@@ -141,6 +193,7 @@ impl Scripts {
         &self,
         browser: &Browser,
         operation: Operation,
+        object: Option<&str>,
         source: &str,
         timeout: i64,
         done: Callback,
@@ -165,11 +218,20 @@ impl Scripts {
         };
         let (method, key) = match operation {
             Operation::EnablePage => ("Page.enable", ""),
+            Operation::RetainObject => ("Runtime.evaluate", "expression"),
             Operation::Install => ("Page.addScriptToEvaluateOnNewDocument", "source"),
             Operation::Evaluate => {
                 params.set_bool(Some(&CefString::from("returnByValue")), 1);
                 params.set_bool(Some(&CefString::from("awaitPromise")), 1);
-                ("Runtime.evaluate", "expression")
+                if let Some(object) = object {
+                    params.set_string(
+                        Some(&CefString::from("objectId")),
+                        Some(&CefString::from(object)),
+                    );
+                    ("Runtime.callFunctionOn", "functionDeclaration")
+                } else {
+                    ("Runtime.evaluate", "expression")
+                }
             }
         };
         if !key.is_empty() {
