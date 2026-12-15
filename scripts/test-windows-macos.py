@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Exercise the signed app's real CEF and AppKit windows in a throwaway profile."""
+
+import argparse
+import hashlib
+import http.server
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import zipfile
+
+
+class Start(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"<!doctype html><title>Window fixture</title>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+def install(app, root, name, title, content, background):
+    archive = root / (name + ".zip")
+    html = f"""<!doctype html><meta charset=utf-8><title>{title}</title>
+    <style>body{{font:18px system-ui;color:#243551;background:{background};margin:8%}}
+    h1{{font-size:30px}}textarea{{border:0;outline:none;border-radius:16px;padding:20px;
+    font:inherit;color:inherit;width:90%;height:45vh}}strong{{font:300 100px system-ui}}</style>
+    <main><h1>{title}</h1>{content}</main>"""
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+        out.writestr("usr/www/index.html", html)
+    metadata = {"id": name + ".demo.dweb", "name": title, "short_name": title,
+                "version": "1.0.0", "bundle_url": "./" + archive.name,
+                "bundle_size": archive.stat().st_size,
+                "bundle_hash": "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()}
+    manifest = root / (name + ".json")
+    manifest.write_text(json.dumps(metadata))
+    subprocess.run([app, f"--data-dir={root / 'catalogue'}", f"--install-manifest={manifest}"],
+                   timeout=15, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
+    app = parser.parse_args().app.resolve() / "Contents/MacOS/Fde2e Browser"
+    with tempfile.TemporaryDirectory(prefix="fde2e-windows-") as temp, (
+        http.server.ThreadingHTTPServer(("127.0.0.1", 0), Start)
+    ) as server:
+        root = Path(temp).resolve()
+        install(app, root, "alpha", "拾光笔记", '<textarea placeholder="记点什么…"></textarea>', "#f8f5eb")
+        install(app, root, "beta", "晴雨", "<strong>26°</strong><p>晴朗，微风</p>", "#d5ebff")
+        command = [str(app), f"--data-dir={root / 'profile'}", f"--windows-test={root / 'catalogue'}",
+                   f"--url=http://127.0.0.1:{server.server_port}/"]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=55)
+        finally:
+            server.shutdown()
+        print(result.stdout.strip())
+        assert result.returncode == 0, (result.returncode, result.stderr)
+        for event in ["Four distinct live native windows", "Native move and resize isolated",
+                      "Native minimize confirmed", "Restored the existing window",
+                      "Native fullscreen entry", "Native fullscreen exit", "Live document and unsaved draft",
+                      "Closing app and browser preserved", "CEF shutdown completed"]:
+            assert event in result.stdout, result.stdout
+        print("macOS x64 acceptance passed: independent native app windows, bounds, minimize, restore, fullscreen and close.")
+
+
+if __name__ == "__main__":
+    main()

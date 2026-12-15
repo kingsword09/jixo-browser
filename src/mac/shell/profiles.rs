@@ -18,6 +18,10 @@ pub(super) struct Session {
 }
 
 impl Session {
+    pub(super) fn module(&self) -> Option<&str> {
+        self.app_host.as_deref()?.strip_prefix("www.")
+    }
+
     pub(super) fn app_target(&self, url: &str) -> Option<fde2e_browser::navigation::AppTarget> {
         self.app_host
             .as_deref()
@@ -165,7 +169,7 @@ impl Shell {
             pending.assets,
         ) else {
             super::FAILED.set(true);
-            self.window.close();
+            self.close_all();
             return;
         };
         for url in pending.urls {

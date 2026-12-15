@@ -24,6 +24,11 @@ impl Shell {
         let Some(address) = link.destination(provider) else {
             return false;
         };
+        if address.starts_with(fde2e_browser::modules::MANAGER)
+            && std::rc::Rc::ptr_eq(&tab.session, &self.normal)
+        {
+            return self.open_manager(&address);
+        }
         if let Some(target) = tab.session.app_target(&address) {
             match target {
                 AppTarget::Deny => return false,
@@ -101,6 +106,10 @@ impl Shell {
     }
 
     pub(super) fn open_web(&self, address: &str) -> bool {
+        if let Some(tab) = self.active() {
+            tab.surface.finish_edit();
+            tab.surface.window.layout();
+        }
         self.open_in(std::rc::Rc::clone(&self.normal), address)
             .is_some()
     }

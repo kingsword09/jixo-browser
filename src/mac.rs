@@ -37,6 +37,13 @@ define_class! {
             self.ivars().sending_event.set(previous);
         }
 
+        #[unsafe(method(fde2eMinimize:))]
+        fn minimize(&self, sender: &objc2_app_kit::NSButton) {
+            if let Some(window)=sender.window(){
+                shell::minimize_window(window.windowNumber());
+            }
+        }
+
         #[unsafe(method(terminate:))]
         fn terminate(&self, _sender: Option<&AnyObject>) {
             shell::close_window();

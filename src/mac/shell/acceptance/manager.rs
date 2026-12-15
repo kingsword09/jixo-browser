@@ -120,13 +120,13 @@ impl Driver {
             8 if ready && tab.address == DIRECTORY && tab.title == "DWeb 模块" => {
                 advanced = check("a[href='dweb://open?app_id=window.demo.dweb']", ID)
             }
-            9 if ready && tab.title == "installed-1" && count == 2 => {
+            9 if ready && tab.title == "installed-1" && count == 3 => {
                 println!("In-window install and DNS launch confirmed");
                 shell.perform(Action::Close(browser.identifier()));
             }
             10 if ready
                 && tab.address == DIRECTORY
-                && count == 1
+                && count == 2
                 && shell.closing.borrow().is_empty() =>
             {
                 shell.perform(Action::Manager)
@@ -137,11 +137,11 @@ impl Driver {
             }
             13 if home => advanced = check("a[href='/detail?app_id=window.demo.dweb']", "已更新"),
             14 if detail => advanced = check("a.open", "1.1.0"),
-            15 if ready && tab.title == "installed-2" && count == 2 => {
+            15 if ready && tab.title == "installed-2" && count == 3 => {
                 println!("In-window update and replacement frontend confirmed");
                 shell.perform(Action::Close(browser.identifier()));
             }
-            16 if detail && count == 1 && shell.closing.borrow().is_empty() => {
+            16 if detail && count == 2 && shell.closing.borrow().is_empty() => {
                 advanced = check("#remove", ID)
             }
             17 if ready && tab.title == "确认卸载" => advanced = check("#confirm", "1.1.0"),

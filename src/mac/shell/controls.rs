@@ -113,6 +113,11 @@ impl Controls {
         })
     }
 
+    pub(super) fn hide(&self) {
+        self.strip.set_visible(0);
+        self.editor.set_visible(0);
+    }
+
     pub(super) fn set_editing(&self, editing: bool) {
         self.editor.set_visible(i32::from(editing));
         self.strip.set_visible(i32::from(!editing));
@@ -131,18 +136,24 @@ impl Controls {
         self.address.select_all(0);
     }
 
-    pub(super) fn refresh(&self, shell: &Shell) {
-        let available = (shell.window.size().width - 162).max(180);
+    pub(super) fn refresh(&self, shell: &Shell, surface: &super::Surface) {
+        let available = (surface.window.size().width - 162).max(180);
         let capacity = (available / 184).max(1) as usize;
         let width = (available / capacity as i32).clamp(180, 220);
         let tabs = shell.tabs.borrow();
-        let Some(active) = tabs.active() else { return };
-        let len = tabs.entries().len();
-        let index = tabs.position(active).unwrap_or(0);
-        let start = index.saturating_sub(capacity - 1);
-        let visible = tabs
+        let Some(active) = surface.selected.get() else {
+            return;
+        };
+        let own: Vec<_> = tabs
             .entries()
             .iter()
+            .filter(|(_, t)| t.surface.key == surface.key)
+            .collect();
+        let len = own.len();
+        let index = own.iter().position(|(id, _)| *id == active).unwrap_or(0);
+        let start = index.saturating_sub(capacity - 1);
+        let visible = own
+            .into_iter()
             .skip(start)
             .take(capacity)
             .map(|(id, t)| {
@@ -210,6 +221,7 @@ impl Controls {
                 .borrow()
                 .entries()
                 .iter()
+                .filter(|(_, t)| t.surface.key == fde2e_browser::modules::BROWSER)
                 .map(|(id, tab)| (Action::Select(*id), tab.label().chars().take(80).collect()))
                 .collect()
         } else {
@@ -264,7 +276,7 @@ impl Controls {
             }
         }
         let bounds = self.strip.bounds_in_screen();
-        shell.window.show_menu(
+        shell.surface().window.show_menu(
             Some(&mut menu.clone()),
             Some(&Point {
                 x: bounds.x + bounds.width - 15,

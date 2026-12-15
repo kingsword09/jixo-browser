@@ -5,10 +5,11 @@ use url::Url;
 fn submit(shell: &Shell, link: &str) {
     shell.perform(Action::Edit);
     shell
+        .surface()
         .controls
         .address
         .set_text(Some(&CefString::from(link)));
-    shell.window.send_key_press(13, 0);
+    shell.surface().window.send_key_press(13, 0);
 }
 
 impl Driver {
@@ -56,7 +57,7 @@ impl Driver {
             }
             5 if self.polls.get() >= 2
                 && title == "route-fourth"
-                && shell.controls.address.has_focus() != 0 =>
+                && shell.surface().controls.address.has_focus() != 0 =>
             {
                 let mut url = Url::parse("dweb://openinbrowser").unwrap();
                 url.query_pairs_mut()

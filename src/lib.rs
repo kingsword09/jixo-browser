@@ -23,6 +23,7 @@ pub struct LaunchOptions {
     pub selected_app: Option<String>,
     pub management: Option<apps::Management>,
     fixture_store: Option<PathBuf>,
+    pub windows_test: bool,
     pub bundle_test: bool,
     pub manager_test: Option<PathBuf>,
     pub native_picker_test: bool,
@@ -51,6 +52,7 @@ impl LaunchOptions {
         let mut fixture_store = None;
         let mut has_url = false;
         let mut bundle_test = false;
+        let mut windows_test = false;
         let mut manager_test = None;
         let mut native_picker_test = false;
         let mut javascript_test = false;
@@ -103,12 +105,16 @@ impl LaunchOptions {
                 if !bundle::valid_id(id) || selected_app.replace(id.to_owned()).is_some() {
                     return Err("Choose one valid installed application ID.".into());
                 }
-            } else if let Some(directory) = arg.strip_prefix("--installed-bundle-test=") {
+            } else if let Some(directory) = arg
+                .strip_prefix("--installed-bundle-test=")
+                .or_else(|| arg.strip_prefix("--windows-test="))
+            {
                 let directory = PathBuf::from(directory);
                 if !directory.is_absolute() || fixture_store.replace(directory).is_some() {
                     return Err("Expected an absolute fixture catalogue directory.".into());
                 }
-                bundle_test = true;
+                windows_test = arg.starts_with("--windows-test=");
+                bundle_test = !windows_test;
                 smoke = true;
             } else if let Some(path) = arg.strip_prefix("--app-manifest=") {
                 if manifest.is_some() {
@@ -157,6 +163,7 @@ impl LaunchOptions {
             }
         }
         if [
+            windows_test,
             manager_test.is_some(),
             bundle_test,
             modules_test,
@@ -219,6 +226,7 @@ impl LaunchOptions {
             selected_app,
             management,
             fixture_store,
+            windows_test,
             manager_test,
             native_picker_test,
             bundle_test,
@@ -265,6 +273,23 @@ impl LaunchOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_fixture_requires_one_loopback_run_and_a_catalogue() {
+        let parse = |mode: &str, extra: &str| {
+            LaunchOptions::parse([
+                "--data-dir=/tmp/fde2e-windows".into(),
+                "--url=http://127.0.0.1:4281/".into(),
+                mode.into(),
+                extra.into(),
+            ])
+        };
+        let valid = parse("--windows-test=/tmp/test-catalogue", "--profile=window").unwrap();
+        assert!(valid.windows_test && valid.smoke && !valid.bundle_test);
+        assert!(parse("--windows-test=relative", "--profile=window").is_err());
+        assert!(parse("--windows-test=/tmp/test-catalogue", "--open-app=demo.dweb").is_err());
+        assert!(parse("--windows-test=/tmp/test-catalogue", "--navigation-test").is_err());
+    }
 
     #[test]
     fn restricts_benchmark_to_bounded_fresh_loopback_runs() {

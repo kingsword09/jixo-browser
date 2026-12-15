@@ -7,7 +7,9 @@ mod local;
 mod manager;
 mod ports;
 mod profiles;
+mod windows;
 use profiles::Session;
+use windows::{DesktopWindow, Surface};
 
 use super::{BROWSERS, FAILED, SMOKE_PASSED};
 use cef::*;
@@ -21,10 +23,7 @@ use fde2e_browser::{
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 use std::sync::Arc;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 thread_local! {
     // All CEF Views and AppKit events run on the main thread. Clone the Rc
@@ -37,7 +36,11 @@ fn current() -> Option<Rc<Shell>> {
 }
 
 pub(super) fn create(options: Rc<LaunchOptions>) -> bool {
-    window_create_top_level(Some(&mut DesktopWindow::new(options))).is_some()
+    window_create_top_level(Some(&mut DesktopWindow::new(
+        modules::BROWSER.into(),
+        Some(options),
+    )))
+    .is_some()
 }
 
 pub(super) fn release() {
@@ -48,9 +51,23 @@ pub(super) fn release() {
     }
 }
 
+pub(super) fn minimize_window(number: isize) {
+    if let Some(shell) = current() {
+        let surface = shell
+            .windows
+            .borrow()
+            .values()
+            .find(|s| s.native().is_some_and(|w| w.windowNumber() == number))
+            .cloned();
+        if let Some(surface) = surface {
+            surface.minimize();
+        }
+    }
+}
+
 pub(super) fn close_window() {
     if let Some(shell) = current() {
-        shell.window.close();
+        shell.close_all();
     }
 }
 
@@ -80,6 +97,10 @@ enum Action {
     Menu,
     Redraw,
     RefreshDownloads,
+    CloseWindow,
+    Minimize,
+    FinishMinimize(i32),
+    Fullscreen,
     Quit,
     Test,
 }
@@ -106,7 +127,7 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
         return false;
     }
     let flags = event.modifierFlags();
-    if !flags.contains(Flags::Command) || flags.intersects(Flags::Option | Flags::Control) {
+    if !flags.contains(Flags::Command) || flags.contains(Flags::Option) {
         return false;
     }
     let Some(shell) = current() else { return false };
@@ -128,11 +149,19 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
         }
         .into();
     }
+    if flags.contains(Flags::Control) {
+        if key == "f" && !flags.contains(Flags::Shift) {
+            Action::Fullscreen.later();
+            return true;
+        }
+        return false;
+    }
     let action = match key.as_str() {
         "t" => Action::New,
         "n" if flags.contains(Flags::Shift) => Action::NewPrivate,
         "n" => Action::NewNormal,
-        "w" if flags.contains(Flags::Shift) => Action::Quit,
+        "w" if flags.contains(Flags::Shift) => Action::CloseWindow,
+        "m" => Action::Minimize,
         "w" => match shell.tabs.borrow().active() {
             Some(id) => Action::Close(id),
             None => return false,
@@ -149,10 +178,17 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
         "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
             let index = usize::from(key.as_bytes()[0] - b'1');
             let tabs = shell.tabs.borrow();
+            let Some(active) = tabs.active().and_then(|id| tabs.get(id)) else {
+                return false;
+            };
+            let mut local = tabs
+                .entries()
+                .iter()
+                .filter(|(_, tab)| Rc::ptr_eq(&tab.surface, &active.surface));
             let entry = if index == 8 {
-                tabs.entries().last()
+                local.next_back()
             } else {
-                tabs.entries().get(index)
+                local.nth(index)
             };
             let Some((id, _)) = entry else { return false };
             if tabs.active() == Some(*id) {
@@ -168,6 +204,8 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
 
 #[derive(Clone)]
 struct Tab {
+    surface: Rc<Surface>,
+    return_to: Option<i32>,
     scripts: javascript::Scripts,
     session: Rc<Session>,
     view: BrowserView,
@@ -199,18 +237,14 @@ impl Tab {
 }
 
 struct Shell {
-    window: Window,
-    content: Panel,
-    controls: Controls,
+    windows: RefCell<std::collections::HashMap<String, Rc<Surface>>>,
     options: Rc<LaunchOptions>,
     tabs: RefCell<TabSet<Tab>>,
-    closing: RefCell<std::collections::HashMap<i32, BrowserView>>,
-    window_close_id: Cell<Option<i32>>,
+    closing: RefCell<std::collections::HashMap<i32, (BrowserView, Panel)>>,
     test: acceptance::Driver,
     normal: Rc<Session>,
     apps: RefCell<fde2e_browser::apps::Catalog>,
     manager: manager::State,
-    mounted: RefCell<std::rc::Weak<Session>>,
     opening: RefCell<profiles::Opening>,
     loading_apps: RefCell<std::collections::HashSet<String>>,
     transfers: downloads::Transfers,
@@ -218,15 +252,7 @@ struct Shell {
 
 impl Shell {
     fn setup(window: &Window, options: Rc<LaunchOptions>) -> Option<Rc<Self>> {
-        let layout = window.set_to_box_layout(Some(&BoxLayoutSettings {
-            cross_axis_alignment: AxisAlignment::STRETCH,
-            ..Default::default()
-        }))?;
-        let content = panel_create(None)?;
-        content.set_to_fill_layout()?;
-        window.add_child_view(Some(&mut View::from(&content)));
-        layout.set_flex_for_view(Some(&mut View::from(&content)), 1);
-        let controls = Controls::install(window)?;
+        let surface = Surface::new(modules::BROWSER, window)?;
         let normal = Session::bind(
             options.profile.clone(),
             request_context_get_global_context()?,
@@ -235,18 +261,17 @@ impl Shell {
             None,
         )?;
         let shell = Rc::new(Shell {
-            window: window.clone(),
-            content,
-            controls,
+            windows: RefCell::new(std::collections::HashMap::from([(
+                modules::BROWSER.to_string(),
+                surface,
+            )])),
             apps: RefCell::new(options.apps.clone()),
             manager: manager::State::default(),
             options,
             tabs: RefCell::default(),
             closing: RefCell::default(),
-            window_close_id: Cell::new(None),
             test: acceptance::Driver::default(),
             transfers: downloads::Transfers::default(),
-            mounted: RefCell::new(Rc::downgrade(&normal)),
             normal,
             opening: RefCell::default(),
             loading_apps: RefCell::default(),
@@ -258,7 +283,7 @@ impl Shell {
             if shell.options.bundle_test {
                 Action::Test.later();
             }
-        } else if shell.options.manager_test.is_some() {
+        } else if shell.options.manager_test.is_some() || shell.options.windows_test {
             shell.open(&shell.options.url)?;
             Action::Test.later();
         } else if shell.options.javascript_test {
@@ -317,6 +342,14 @@ impl Shell {
     }
 
     fn open_in(&self, session: Rc<Session>, address: &str) -> Option<()> {
+        let key = session.module().unwrap_or_else(|| {
+            if address.starts_with(modules::MANAGER) && Rc::ptr_eq(&self.normal, &session) {
+                modules::JMM
+            } else {
+                modules::BROWSER
+            }
+        });
+        let surface = self.ensure_surface(key)?;
         let view = browser_view_create(
             Some(&mut DesktopClient::new(Arc::clone(&session.library))),
             Some(&CefString::from(session.library.document(address).as_str())),
@@ -325,14 +358,14 @@ impl Shell {
             Some(&mut session.context.clone()),
             Some(&mut ContentView::new()),
         )?;
-        self.attach(&view, address, session)
+        self.attach(&view, address, session, surface)
     }
 
     // CEF registers a theme observer per profile in each widget. Off-the-record
     // contexts may use the same theme service. Only mount one session at a
     // time, retaining the BrowserView objects and their live documents.
-    fn mount_session(&self, session: &Rc<Session>) {
-        if self
+    fn mount_session(&self, surface: &Surface, session: &Rc<Session>) {
+        if surface
             .mounted
             .borrow()
             .upgrade()
@@ -345,6 +378,7 @@ impl Shell {
             .borrow()
             .entries()
             .iter()
+            .filter(|(_, t)| t.surface.key == surface.key)
             .map(|(_, t)| (t.view.clone(), Rc::ptr_eq(&t.session, session)))
             .collect();
         for (view, _) in &views {
@@ -352,26 +386,42 @@ impl Shell {
                 view.set_visible(0);
             }
         }
-        self.content.remove_all_child_views();
-        self.mounted.replace(Rc::downgrade(session));
+        surface.content.remove_all_child_views();
+        surface.mounted.replace(Rc::downgrade(session));
         for (view, belongs) in views {
             if belongs {
-                self.content.add_child_view(Some(&mut View::from(&view)));
+                surface.content.add_child_view(Some(&mut View::from(&view)));
             }
         }
     }
 
-    fn attach(&self, view: &BrowserView, address: &str, session: Rc<Session>) -> Option<()> {
-        self.mount_session(&session);
-        self.content.add_child_view(Some(&mut View::from(view)));
+    fn attach(
+        &self,
+        view: &BrowserView,
+        address: &str,
+        session: Rc<Session>,
+        surface: Rc<Surface>,
+    ) -> Option<()> {
+        self.mount_session(&surface, &session);
+        let previous = self.tabs.borrow().active();
+        let return_to =
+            previous.filter(|_| self.active().is_some_and(|t| t.surface.key != surface.key));
+        if return_to.is_some() {
+            surface.previous.set(return_to);
+        }
+        surface.content.add_child_view(Some(&mut View::from(view)));
         let Some(browser) = view.browser() else {
-            self.content.remove_child_view(Some(&mut View::from(view)));
+            surface
+                .content
+                .remove_child_view(Some(&mut View::from(view)));
             self.activate();
             return None;
         };
         self.tabs.borrow_mut().insert(
             browser.identifier(),
             Tab {
+                surface,
+                return_to,
                 scripts: javascript::Scripts::default(),
                 session,
                 view: view.clone(),
@@ -381,6 +431,10 @@ impl Shell {
         );
         self.activate();
         Some(())
+    }
+
+    fn tab(&self, id: i32) -> Option<Tab> {
+        self.tabs.borrow().get(id).cloned()
     }
 
     fn active(&self) -> Option<Tab> {
@@ -395,48 +449,108 @@ impl Shell {
     }
 
     fn activate(&self) {
-        self.controls.set_editing(false);
-        if let Some(tab) = self.active() {
-            self.mount_session(&tab.session);
-        }
-        let tabs = self.tabs.borrow();
-        let views = tabs
+        let Some(tab) = self.active() else { return };
+        let surface = &tab.surface;
+        surface.selected.set(self.tabs.borrow().active());
+        surface.finish_edit();
+        self.mount_session(surface, &tab.session);
+        let views: Vec<_> = self
+            .tabs
+            .borrow()
             .entries()
             .iter()
-            .map(|(id, t)| (t.view.clone(), Some(*id) == tabs.active()))
-            .collect::<Vec<_>>();
-        drop(tabs);
+            .filter(|(_, t)| Rc::ptr_eq(&t.surface, surface))
+            .map(|(id, t)| (t.view.clone(), Some(*id) == surface.selected.get()))
+            .collect();
         for (view, selected) in views {
             view.set_visible(i32::from(selected));
         }
         self.redraw();
+        surface.front();
         self.focus_content();
     }
 
     fn redraw(&self) {
-        if self.window.is_closed() != 0 {
-            return;
+        let surfaces: Vec<_> = self.windows.borrow().values().cloned().collect();
+        for surface in surfaces {
+            if surface.window.is_closed() != 0 || surface.minimized() {
+                continue;
+            }
+            let tab = surface
+                .selected
+                .get()
+                .and_then(|id| self.tabs.borrow().get(id).cloned());
+            if let Some(tab) = tab {
+                surface
+                    .window
+                    .set_title(Some(&CefString::from(tab.label().as_str())));
+                if surface.key == modules::BROWSER {
+                    surface.controls.refresh(self, &surface);
+                }
+                surface.window.layout();
+            }
         }
-        if let Some(tab) = self.active() {
-            self.window
-                .set_title(Some(&CefString::from(tab.label().as_str())));
-        }
-        self.controls.refresh(self);
-        self.window.layout();
     }
 
     fn detach(&self, id: i32) {
+        let was_active = self.tabs.borrow().active() == Some(id);
         let removed = self.tabs.borrow_mut().remove(id);
         let Some(tab) = removed else { return };
+        let surface = tab.surface;
         tab.scripts.close();
         tab.view.set_visible(0);
-        self.closing.borrow_mut().insert(id, tab.view);
-        if self.tabs.borrow().active().is_none() && self.open(HOME).is_none() {
-            FAILED.set(true);
-            self.window.close();
-            return;
+        self.closing
+            .borrow_mut()
+            .insert(id, (tab.view, surface.content.clone()));
+        let sibling = {
+            let tabs = self.tabs.borrow();
+            let local = |t: &Tab| Rc::ptr_eq(&surface, &t.surface);
+            tabs.active()
+                .filter(|id| tabs.get(*id).is_some_and(local))
+                .or_else(|| {
+                    tabs.entries()
+                        .iter()
+                        .rev()
+                        .find(|(_, t)| local(t))
+                        .map(|(id, _)| *id)
+                })
+        };
+        if surface.selected.get() == Some(id) {
+            surface.selected.set(sibling);
         }
-        self.activate();
+        if was_active {
+            let previous = surface
+                .previous
+                .get()
+                .filter(|prior| self.tabs.borrow().get(*prior).is_some());
+            let next = if surface.key == modules::BROWSER {
+                tab.return_to
+                    .filter(|id| self.tab(*id).is_some())
+                    .or(sibling)
+                    .or(previous)
+            } else {
+                sibling.or(previous)
+            };
+            if let Some(next) = next {
+                self.tabs.borrow_mut().select(next);
+            }
+        }
+        if sibling.is_none() {
+            if surface.key == modules::BROWSER {
+                if self.open_in(Rc::clone(&self.normal), HOME).is_none() {
+                    FAILED.set(true);
+                    self.close_all();
+                    return;
+                }
+            } else {
+                surface.window.close();
+            }
+        }
+        if was_active {
+            self.activate();
+        } else {
+            self.redraw();
+        }
         // A synchronous drop can invalidate a GPU overlay still on screen.
         // Leave the hidden view in the hierarchy until the next frames commit.
         if post_delayed_task(
@@ -451,15 +565,15 @@ impl Shell {
 
     fn release_view(&self, id: i32) {
         let view = self.closing.borrow_mut().remove(&id);
-        if let Some(view) = view
+        if let Some((view, content)) = view
             && view.is_attached() != 0
         {
-            self.content.remove_child_view(Some(&mut View::from(&view)));
+            content.remove_child_view(Some(&mut View::from(&view)));
         }
     }
 
     fn perform(&self, action: Action) {
-        if self.window.is_closed() != 0 {
+        if self.windows.borrow().is_empty() && !matches!(action, Action::ReleaseView(_)) {
             return;
         }
         match action {
@@ -486,9 +600,11 @@ impl Shell {
                 }
             }
             Action::Close(id) => {
-                self.window_close_id.set(None);
                 let tab = self.tabs.borrow().get(id).cloned();
-                if let Some(host) = tab.and_then(|t| t.view.browser()).and_then(|b| b.host()) {
+                if let Some(tab) = tab
+                    && let Some(host) = tab.view.browser().and_then(|b| b.host())
+                {
+                    tab.surface.closing.set(None);
                     host.close_browser(0);
                 }
             }
@@ -500,36 +616,48 @@ impl Shell {
                 let removed = self.tabs.borrow_mut().remove(id);
                 if let Some(tab) = removed {
                     tab.scripts.close();
+                    tab.surface.window.close();
                 }
-                self.window.close();
             }
             Action::Edit => {
                 if let Some(tab) = self.active() {
-                    self.controls.edit(&self.window, &tab.address);
+                    tab.surface.controls.edit(&tab.surface.window, &tab.address);
                 }
             }
             Action::Cancel => {
-                self.controls.set_editing(false);
-                self.window.layout();
+                let Some(tab) = self.active() else {
+                    return;
+                };
+                tab.surface.finish_edit();
+                tab.surface.window.layout();
                 self.focus_content();
             }
             Action::Submit => {
-                let input = CefString::from(&self.controls.address.text()).to_string();
                 let Some(tab) = self.active() else { return };
+                let input = CefString::from(&tab.surface.controls.address.text()).to_string();
                 let provider = PROVIDERS[tab.session.library.provider_index().unwrap_or_default()];
                 if let Some(link) = tab.session.parse_link(&input) {
                     if !self.dispatch_link(&link) {
-                        self.controls.address.select_all(0);
+                        tab.surface.controls.address.select_all(0);
                     }
                 } else if let Some(address) = navigation::resolve_with(&input, provider) {
                     self.navigate(&address);
                 } else {
-                    self.controls.address.select_all(0);
+                    tab.surface.controls.address.select_all(0);
                 }
             }
             Action::Home => self.navigate(HOME),
             Action::Modules => self.navigate(modules::DIRECTORY),
-            Action::Manager => self.navigate(modules::MANAGER),
+            Action::Manager => {
+                if self
+                    .active()
+                    .is_some_and(|t| t.session.profile.is_private())
+                {
+                    self.navigate(modules::MANAGER);
+                } else {
+                    self.open_manager(modules::MANAGER);
+                }
+            }
             Action::Bookmark => {
                 if let Some(tab) = self.active() {
                     if let Err(e) = tab
@@ -570,11 +698,37 @@ impl Shell {
                     }
                 }
             }
-            Action::Overview | Action::Menu => self.controls.menu(self, action),
-            Action::Quit => self.window.close(),
+            Action::Overview | Action::Menu => self.surface().controls.menu(self, action),
+            Action::CloseWindow | Action::Minimize | Action::Fullscreen => {
+                if let Some(tab) = self.active() {
+                    let window = &tab.surface.window;
+                    match action {
+                        Action::CloseWindow => window.close(),
+                        Action::Minimize => tab.surface.minimize(),
+                        _ => tab.surface.toggle_fullscreen(),
+                    }
+                }
+            }
+            Action::FinishMinimize(id) => {
+                if let Some(tab) = self.tab(id) {
+                    tab.surface.finish_minimize();
+                }
+            }
+            Action::Quit => self.close_all(),
             Action::Redraw => self.redraw(),
             Action::RefreshDownloads => self.transfers.refresh(self),
             Action::Test => self.test.step(self),
+        }
+    }
+
+    fn open_manager(&self, address: &str) -> bool {
+        if self.focus_surface(modules::JMM) {
+            if self.active().is_some_and(|t| t.address != address) {
+                self.navigate(address);
+            }
+            true
+        } else {
+            self.open_in(Rc::clone(&self.normal), address).is_some()
         }
     }
 
@@ -596,63 +750,6 @@ impl Shell {
             )));
         }
     }
-
-    fn can_close(&self) -> i32 {
-        let views: Vec<_> = self
-            .tabs
-            .borrow()
-            .entries()
-            .iter()
-            .map(|(_, t)| t.view.clone())
-            .collect();
-        for view in views {
-            if let Some(browser) = view.browser()
-                && let Some(host) = browser.host()
-                && host.is_ready_to_be_closed() == 0
-            {
-                self.window_close_id.set(Some(browser.identifier()));
-                if host.try_close_browser() == 0 {
-                    return 0;
-                }
-            }
-        }
-        1
-    }
-}
-
-wrap_window_delegate! {
-    struct DesktopWindow { options: Rc<LaunchOptions> }
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 1100, height: 740 }
-        }
-        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 430, height: 300 }
-        }
-    }
-    impl PanelDelegate {}
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            if window.and_then(|w| Shell::setup(w, Rc::clone(&self.options))).is_none() {
-                FAILED.set(true);
-                quit_message_loop();
-            }
-        }
-        fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
-            Action::Redraw.later();
-        }
-        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            current().map_or(1,|shell|shell.can_close())
-        }
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            release();
-        }
-        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
-    }
 }
 
 wrap_browser_view_delegate! {
@@ -666,8 +763,10 @@ wrap_browser_view_delegate! {
         fn on_popup_browser_view_created(&self, parent: Option<&mut BrowserView>, popup: Option<&mut BrowserView>, is_devtools: i32) -> i32 {
             if is_devtools==0 && let (Some(shell), Some(view)) = (current(), popup)
                 && let Some(opener) = parent.and_then(|p|p.browser())
-                && let Some(session) = shell.session_for(opener.identifier()) {
-                return i32::from(shell.attach(view, "", session).is_some());
+                && let Some(tab) = shell.tab(opener.identifier()) {
+                let surface=tab.surface;
+                let session=tab.session;
+                return i32::from(shell.attach(view, "", session,surface).is_some());
             }
             0
         }
@@ -704,7 +803,7 @@ wrap_life_span_handler! {
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             if let (Some(shell),Some(browser)) = (current(),browser) {
                 let id=browser.identifier();
-                if shell.window_close_id.get()==Some(id) {
+                if shell.tab(id).is_some_and(|t|t.surface.closing.get()==Some(id)) {
                     // A detached view has no native window to notify after beforeunload.
                     let tab = shell.tabs.borrow().get(id).cloned();
                     if tab.is_some_and(|t| t.view.is_attached()==0) {
@@ -755,7 +854,7 @@ wrap_display_handler! {
                 shell.test.on_title(&title, "nav-first");
             } else if shell.options.profiles_test {
                 shell.test.on_title(&title, "scope-normal");
-            } else if shell.options.smoke && !shell.options.bundle_test && shell.options.manager_test.is_none() && title == SMOKE_TITLE {
+            } else if shell.options.smoke && !shell.options.windows_test && !shell.options.bundle_test && shell.options.manager_test.is_none() && title == SMOKE_TITLE {
                 SMOKE_PASSED.set(true);
                 println!("CEF renderer confirmed JavaScript and animation frames");
                 Action::Quit.later();

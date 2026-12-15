@@ -7,6 +7,7 @@ mod modules;
 mod ports;
 mod profiles;
 mod routes;
+mod windows;
 use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
 use cef::*;
 use fde2e_browser::library::{Page, downloads::Status};
@@ -19,6 +20,7 @@ pub(super) struct Driver {
     replies: std::cell::RefCell<Vec<(&'static str, fde2e_browser::javascript::Outcome)>>,
     stage: Cell<u8>,
     original: Cell<i32>,
+    other_bounds: Cell<Option<[i32; 4]>>,
     polls: Cell<u16>,
     resolving_link: Cell<bool>,
 }
@@ -115,6 +117,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.windows_test {
+            return self.windows_step(shell);
+        }
         if shell.options.manager_test.is_some() {
             return self.manager_step(shell);
         }
@@ -157,8 +162,8 @@ impl Driver {
         }
         match stage {
             1 if title == "nav-first" && count == 1 && tab.view.is_drawn() != 0 => {
-                let area = shell.content.bounds();
-                let bar = shell.controls.strip_bounds();
+                let area = shell.surface().content.bounds();
+                let bar = shell.surface().controls.strip_bounds();
                 println!("Page bounds {area:?}, tab strip {bar:?}");
                 if bar.height != 60 || bar.y < area.y + area.height || area.height < 200 {
                     eprintln!("Incorrect CEF page or tab strip layout");
@@ -170,8 +175,8 @@ impl Driver {
                 shell.perform(Action::Select(id));
                 self.advance();
             }
-            2 if shell.controls.address.has_focus() != 0 => {
-                let address = CefString::from(&shell.controls.address.text()).to_string();
+            2 if shell.surface().controls.address.has_focus() != 0 => {
+                let address = CefString::from(&shell.surface().controls.address.text()).to_string();
                 if address != shell.options.url {
                     eprintln!("Address editor does not show the current URL");
                     Action::Quit.later();
@@ -179,10 +184,11 @@ impl Driver {
                 }
                 let url = address.trim_end_matches("/first").to_owned() + "/second";
                 shell
+                    .surface()
                     .controls
                     .address
                     .set_text(Some(&CefString::from(url.as_str())));
-                shell.window.send_key_press(13, 0);
+                shell.surface().window.send_key_press(13, 0);
                 self.advance();
             }
             3 if title == "nav-second" && browser.can_go_back() != 0 => {
@@ -369,24 +375,24 @@ impl Driver {
                     Action::Quit.later();
                     return;
                 }
-                shell.window.set_size(Some(&Size {
+                shell.surface().window.set_size(Some(&Size {
                     width: 520,
                     height: 480,
                 }));
                 self.advance();
             }
-            30 if shell.content.size().width == 520
-                && shell.controls.strip_bounds().width == 520
-                && shell.controls.strip_bounds().height == 60 =>
+            30 if shell.surface().content.size().width == 520
+                && shell.surface().controls.strip_bounds().width == 520
+                && shell.surface().controls.strip_bounds().height == 60 =>
             {
-                shell.window.set_size(Some(&Size {
+                shell.surface().window.set_size(Some(&Size {
                     width: 1100,
                     height: 740,
                 }));
                 self.advance();
             }
-            31 if shell.content.size().width == 1100
-                && shell.controls.strip_bounds().width == 1100 =>
+            31 if shell.surface().content.size().width == 1100
+                && shell.surface().controls.strip_bounds().width == 1100 =>
             {
                 shell.perform(Action::New);
                 self.advance();
@@ -404,7 +410,7 @@ impl Driver {
                     eprintln!(
                         "Navigation stage {stage} timed out ({count} tabs, id {id}, title {title}, home {}, editor focus {})",
                         tab.address == HOME,
-                        shell.controls.address.has_focus()
+                        shell.surface().controls.address.has_focus()
                     );
                     eprintln!("Last transfer status {:?}", transfer());
                     Action::Quit.later();

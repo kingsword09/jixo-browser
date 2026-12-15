@@ -100,10 +100,11 @@ fn capture(result: fde2e_browser::javascript::Outcome) {
 fn enter_link(shell: &Shell) {
     shell.perform(Action::Edit);
     shell
+        .surface()
         .controls
         .address
         .set_text(Some(&CefString::from(OPEN)));
-    shell.window.send_key_press(13, 0);
+    shell.surface().window.send_key_press(13, 0);
 }
 
 impl Driver {
@@ -231,10 +232,11 @@ impl Driver {
             16 if in_app && count == 2 => {
                 shell.perform(Action::Edit);
                 shell
+                    .surface()
                     .controls
                     .address
                     .set_text(Some(&CefString::from(outbound(shell, "typed").as_str())));
-                shell.window.send_key_press(13, 0);
+                shell.surface().window.send_key_press(13, 0);
             }
             18 if in_app && count == 2 => {
                 println!("CEF application survived automatic navigation and unrelated DWeb link");
@@ -446,7 +448,7 @@ impl Driver {
                 && tab.title == "bundle-ready"
                 && tab.session.profile == profile
                 && browser.identifier() == self.original.get()
-                && count == 4 =>
+                && count == 5 =>
             {
                 println!("CEF manager verified status, app details and reactivation");
                 SMOKE_PASSED.set(true);

@@ -80,10 +80,11 @@ impl Driver {
             6 if ready && tab.session.profile.is_private() && title == "Dweb Browser" => {
                 shell.perform(Action::Edit);
                 shell
+                    .surface()
                     .controls
                     .address
                     .set_text(Some(&CefString::from("file://dns.std.dweb/")));
-                shell.window.send_key_press(13, 0);
+                shell.surface().window.send_key_press(13, 0);
             }
             7 if ready
                 && tab.session.profile.is_private()
