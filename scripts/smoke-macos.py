@@ -185,6 +185,7 @@ def main():
             trace = log.read_text()
             if args.navigation:
                 assert "Native macOS save panel confirmed" in trace, trace
+                assert "Mac window controls, resize and restore confirmed" in trace, trace
                 assert "CEF download paused" in trace and "CEF download resumed" in trace, trace
                 assert "CEF attachment completion and cancellation confirmed" in trace, trace
                 assert "CEF navigation and tab lifetime confirmed" in trace, trace

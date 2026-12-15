@@ -48,6 +48,7 @@ enum Action {
     Select(i32),
     Close(i32),
     Detach(i32),
+    ReleaseView(i32),
     Back,
     Forward,
     Reload,
@@ -172,6 +173,7 @@ struct Shell {
     controls: Controls,
     options: Rc<LaunchOptions>,
     tabs: RefCell<TabSet<Tab>>,
+    closing: RefCell<std::collections::HashMap<i32, BrowserView>>,
     window_close_id: Cell<Option<i32>>,
     test: acceptance::Driver,
     library: Arc<Library>,
@@ -205,6 +207,7 @@ impl Shell {
             controls,
             options,
             tabs: RefCell::default(),
+            closing: RefCell::default(),
             window_close_id: Cell::new(None),
             test: acceptance::Driver::default(),
             transfers: downloads::Transfers::default(),
@@ -288,15 +291,31 @@ impl Shell {
     fn detach(&self, id: i32) {
         let removed = self.tabs.borrow_mut().remove(id);
         let Some(tab) = removed else { return };
+        tab.view.set_visible(0);
+        self.closing.borrow_mut().insert(id, tab.view);
         if self.tabs.borrow().active().is_none() && self.open(HOME).is_none() {
             FAILED.set(true);
             self.window.close();
             return;
         }
-        self.content
-            .remove_child_view(Some(&mut View::from(&tab.view)));
-        drop(tab);
         self.activate();
+        // A synchronous drop can invalidate a GPU overlay still on screen.
+        // Leave the hidden view in the hierarchy until the next frames commit.
+        if post_delayed_task(
+            ThreadId::UI,
+            Some(&mut Command::new(Action::ReleaseView(id))),
+            150,
+        ) == 0
+        {
+            self.release_view(id);
+        }
+    }
+
+    fn release_view(&self, id: i32) {
+        let view = self.closing.borrow_mut().remove(&id);
+        if let Some(view) = view {
+            self.content.remove_child_view(Some(&mut View::from(&view)));
+        }
     }
 
     fn perform(&self, action: Action) {
@@ -324,6 +343,7 @@ impl Shell {
                 }
             }
             Action::Detach(id) => self.detach(id),
+            Action::ReleaseView(id) => self.release_view(id),
             Action::Edit => {
                 if let Some(tab) = self.active() {
                     self.controls.edit(&self.window, &tab.address);
@@ -445,6 +465,10 @@ wrap_window_delegate! {
         fn on_window_bounds_changed(&self, _window: Option<&mut Window>, _bounds: Option<&Rect>) {
             Action::Redraw.later();
         }
+        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
             current().map_or(1,|shell|shell.can_close())
         }

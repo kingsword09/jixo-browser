@@ -323,6 +323,41 @@ impl Driver {
                 self.advance();
             }
             29 if transfer() == Some(Status::Canceled) => {
+                use objc2_app_kit::{NSApplication, NSWindowStyleMask as Style};
+                let style = objc2::MainThreadMarker::new()
+                    .and_then(|mtm| NSApplication::sharedApplication(mtm).mainWindow())
+                    .map(|window| window.styleMask());
+                if !style.is_some_and(|s| {
+                    s.contains(Style::Closable | Style::Miniaturizable | Style::Resizable)
+                }) {
+                    eprintln!("Unexpected window style {style:?}");
+                    Action::Quit.later();
+                    return;
+                }
+                shell.window.set_size(Some(&Size {
+                    width: 520,
+                    height: 480,
+                }));
+                self.advance();
+            }
+            30 if shell.content.size().width == 520
+                && shell.controls.strip_bounds().width == 520
+                && shell.controls.strip_bounds().height == 60 =>
+            {
+                shell.window.set_size(Some(&Size {
+                    width: 1100,
+                    height: 740,
+                }));
+                self.advance();
+            }
+            31 if shell.content.size().width == 1100
+                && shell.controls.strip_bounds().width == 1100 =>
+            {
+                shell.perform(Action::New);
+                self.advance();
+            }
+            32 if count == 2 && title == "Dweb Browser" && browser.is_loading() == 0 => {
+                println!("Mac window controls, resize and restore confirmed");
                 SMOKE_PASSED.set(true);
                 println!("CEF navigation and tab lifetime confirmed");
                 Action::Quit.later();
