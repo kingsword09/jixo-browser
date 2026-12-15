@@ -1,6 +1,7 @@
 mod acceptance;
 mod controls;
 mod downloads;
+mod javascript;
 mod local;
 mod profiles;
 use profiles::Session;
@@ -36,7 +37,11 @@ pub(super) fn create(options: Rc<LaunchOptions>) -> bool {
 }
 
 pub(super) fn release() {
-    SHELL.take();
+    if let Some(shell) = SHELL.take() {
+        for (_, tab) in shell.tabs.borrow().entries() {
+            tab.scripts.close();
+        }
+    }
 }
 
 pub(super) fn close_window() {
@@ -157,6 +162,7 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
 
 #[derive(Clone)]
 struct Tab {
+    scripts: javascript::Scripts,
     session: Rc<Session>,
     view: BrowserView,
     address: String,
@@ -232,7 +238,10 @@ impl Shell {
             opening: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
-        if let Some(count) = shell.options.benchmark_tabs {
+        if shell.options.javascript_test {
+            shell.open_scripted(&shell.options.url, acceptance::javascript::INITIALIZER)?;
+            Action::Test.later();
+        } else if let Some(count) = shell.options.benchmark_tabs {
             for index in 1..=count {
                 let mut url = url::Url::parse(&shell.options.url).ok()?;
                 url.query_pairs_mut().append_pair("tab", &index.to_string());
@@ -244,6 +253,34 @@ impl Shell {
         window.show();
         shell.focus_content();
         Some(shell)
+    }
+
+    /// Register initialization while the view is blank. The first destination
+    /// may load only after CEF has acknowledged the registration for this view.
+    fn open_scripted(&self, address: &str, initializer: &str) -> Option<()> {
+        self.open("about:blank")?;
+        let tab = self.active()?;
+        let browser = tab.view.browser()?;
+        let id = browser.identifier();
+        let target = tab.session.library.document(address);
+        tab.scripts.install(&browser, initializer, move |result| {
+            let Some(shell) = current() else { return };
+            let tab = shell.tabs.borrow().get(id).cloned();
+            let Some(tab) = tab else { return };
+            if let Err(error) = result {
+                eprintln!("Unable to initialize the web view: {error}");
+                if shell.options.smoke {
+                    Action::Quit.later();
+                }
+                return;
+            }
+            if tab.address == "about:blank"
+                && let Some(frame) = tab.view.browser().and_then(|b| b.main_frame())
+            {
+                frame.load_url(Some(&CefString::from(target.as_str())));
+            }
+        });
+        Some(())
     }
 
     fn open(&self, address: &str) -> Option<()> {
@@ -309,6 +346,7 @@ impl Shell {
         self.tabs.borrow_mut().insert(
             browser.identifier(),
             Tab {
+                scripts: javascript::Scripts::default(),
                 session,
                 view: view.clone(),
                 address: address.into(),
@@ -364,6 +402,7 @@ impl Shell {
     fn detach(&self, id: i32) {
         let removed = self.tabs.borrow_mut().remove(id);
         let Some(tab) = removed else { return };
+        tab.scripts.close();
         tab.view.set_visible(0);
         self.closing.borrow_mut().insert(id, tab.view);
         if self.tabs.borrow().active().is_none() && self.open(HOME).is_none() {
@@ -433,7 +472,9 @@ impl Shell {
                 // Drop the last view reference outside the CEF callback and the
                 // RefCell borrow so destruction can synchronously notify us.
                 let removed = self.tabs.borrow_mut().remove(id);
-                drop(removed);
+                if let Some(tab) = removed {
+                    tab.scripts.close();
+                }
                 self.window.close();
             }
             Action::Edit => {

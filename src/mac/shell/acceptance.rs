@@ -1,5 +1,6 @@
 //! Runs only with the isolated loopback navigation fixture. No debugging port,
 //! web-exposed host commands or global macOS input permissions are required.
+pub(super) mod javascript;
 mod profiles;
 use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
 use cef::*;
@@ -8,6 +9,7 @@ use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Driver {
+    replies: std::cell::RefCell<Vec<(&'static str, fde2e_browser::javascript::Outcome)>>,
     stage: Cell<u8>,
     original: Cell<i32>,
     polls: Cell<u16>,
@@ -105,6 +107,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.javascript_test {
+            return self.javascript_step(shell);
+        }
         if shell.options.profiles_test {
             return self.profile_step(shell);
         }

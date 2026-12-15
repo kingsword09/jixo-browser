@@ -20,7 +20,15 @@ ATTACHMENT = bytes(range(256)) * 8192
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/scope/"):
+        if self.path in ("/javascript/first", "/javascript/second"):
+            self.server.visits.append(self.path)
+            self.respond(200, "text/html", b"""<!doctype html><meta charset=utf-8>
+<script>
+const initialized = window.initCount === 1 && window.hostSeed === 40;
+document.title = initialized ? "init-" + location.pathname.split("/").pop() : "init-failed-" + window.initCount + "-" + window.hostSeed;
+</script>
+<iframe srcdoc="<p>Subframe</p>"></iframe>""")
+        elif self.path.startswith("/scope/"):
             self.server.visits.append(self.path)
             self.respond(200, "text/html", b"""<!doctype html><meta charset=utf-8>
 <a style="position:fixed;inset:0" href="/scope/popup" target="_blank">Open popup</a>
@@ -176,12 +184,15 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--navigation", action="store_true")
     group.add_argument("--profiles", action="store_true")
+    group.add_argument("--javascript", action="store_true")
     args = parser.parse_args()
     page, mode = "", "--smoke-test"
     if args.navigation:
         page, mode = "first", "--navigation-test"
     elif args.profiles:
         page, mode = "scope/normal", "--profiles-test"
+    elif args.javascript:
+        page, mode = "javascript/first", "--javascript-test"
     app = args.app.resolve()
     executable = app / "Contents/MacOS/Fde2e Browser"
     with tempfile.TemporaryDirectory(prefix="fde2e-smoke-") as temp, (
@@ -206,7 +217,10 @@ def main():
                     stderr=subprocess.STDOUT,
                 )
                 try:
-                    if args.profiles:
+                    if args.javascript:
+                        assert browser.wait(timeout=35) == 0, "JavaScript acceptance failed."
+                        assert server.visits == ["/javascript/first", "/javascript/second"], server.visits
+                    elif args.profiles:
                         assert browser.wait(timeout=45) == 0, "Profile acceptance failed."
                         verify_profiles(pathlib.Path(temp) / "profile", server.server_port, server.visits)
                     elif args.navigation:
@@ -235,7 +249,12 @@ def main():
                             browser.kill()
                             browser.wait()
             trace = log.read_text()
-            if args.profiles:
+            if args.javascript:
+                assert "CEF initialization before both documents, main-frame scope confirmed" in trace, trace
+                assert "CEF awaited JS values, out-of-order completion" in trace, trace
+                assert "CEF pending expression canceled on view closure" in trace, trace
+                print(trace.strip())
+            elif args.profiles:
                 assert "Observers can only be added once" not in trace, trace
                 assert "CEF profile contexts, private session reset and popup inheritance confirmed" in trace, trace
                 print(trace.strip())
@@ -257,7 +276,9 @@ def main():
             raise
         finally:
             server.shutdown()
-    if args.profiles:
+    if args.javascript:
+        print("macOS x64 acceptance passed: document-start scripts, awaited JS and view disposal.")
+    elif args.profiles:
         print("macOS x64 acceptance passed: cookies, localStorage, named and private sessions, tabs and popup.")
     elif args.navigation:
         print("macOS x64 acceptance passed: navigation, tabs, popup, home, bookmarks, history and provider.")

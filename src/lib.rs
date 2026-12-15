@@ -1,3 +1,4 @@
+pub mod javascript;
 pub mod library;
 pub mod navigation;
 pub mod profile;
@@ -14,6 +15,7 @@ pub struct LaunchOptions {
     pub smoke: bool,
     pub navigation_test: bool,
     pub profiles_test: bool,
+    pub javascript_test: bool,
     pub benchmark_tabs: Option<u8>,
     pub profile: ProfileName,
 }
@@ -23,6 +25,7 @@ impl LaunchOptions {
         let mut url = navigation::HOME.to_owned();
         let mut profile = ProfileName::default();
         let mut profiles_test = false;
+        let mut javascript_test = false;
         let mut benchmark_tabs = None;
         let mut navigation_test = false;
         let mut data_dir = None;
@@ -50,6 +53,9 @@ impl LaunchOptions {
                     _ => return Err("The benchmark requires 1, 5 or 10 tabs.".into()),
                 };
                 smoke = true;
+            } else if arg == "--javascript-test" {
+                javascript_test = true;
+                smoke = true;
             } else if arg == "--profiles-test" {
                 profiles_test = true;
                 smoke = true;
@@ -62,8 +68,16 @@ impl LaunchOptions {
                 return Err(format!("Unknown argument {arg}"));
             }
         }
-        if (profiles_test && navigation_test)
-            || (benchmark_tabs.is_some() && (profiles_test || navigation_test))
+        if [
+            profiles_test,
+            navigation_test,
+            javascript_test,
+            benchmark_tabs.is_some(),
+        ]
+        .into_iter()
+        .filter(|enabled| *enabled)
+        .count()
+            > 1
         {
             return Err("Run one acceptance flow at a time.".into());
         }
@@ -88,6 +102,7 @@ impl LaunchOptions {
             smoke,
             navigation_test,
             profiles_test,
+            javascript_test,
             benchmark_tabs,
             profile,
         })

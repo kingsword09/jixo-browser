@@ -56,3 +56,7 @@ The default profile uses the original library location and CEF's Default directo
 Run `./scripts/probe-macos.py` with the desktop visible and Python 3.11 or later. The default two rounds cover the local functional, offline HTML5test and WebGPU workloads. Consult the [Intel Mac report](docs/macos-engine-acceptance.md) for the raw results, unsupported media formats, independent TURN test and the planned WKWebView comparison.
 
 Run `./scripts/measure-macos.py` to measure one, five and ten live tabs with isolated profiles. The [Intel Mac performance report](docs/macos-browser-performance.md) includes process counts, CPU, physical footprint, RSS, startup, frame intervals and package sizes.
+
+## DWebView JavaScript
+
+Use `./scripts/smoke-macos.py --javascript` to verify the Rust host interface against a real CEF renderer. It registers a top-level document initializer before loading the first URL, checks the first page script on two documents and tests concurrent awaited expressions, rejection, syntax errors, timeouts and cancellation. Only host code can request evaluation. The application does not expose a network debugging port.
