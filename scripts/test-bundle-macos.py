@@ -211,6 +211,10 @@ def main():
         assert "directory click restored the live document" in result.stdout
         assert "application reopened with retained storage" in result.stdout
         assert "private profile cannot discover or reopen" in result.stdout
+        if args.installed:
+            assert "manager verified status, app details and reactivation" in result.stdout
+        else:
+            assert "manager excluded preview and private apps" in result.stdout
         report = json.loads(next(line.removeprefix("Bundle report ") for line in result.stdout.splitlines()
                                  if line.startswith("Bundle report ")))
         assert report["origin"] == f"https://www.{APP_ID}" and report["secure"] and report["empty"], report
@@ -219,7 +223,7 @@ def main():
         assert [report[k] for k in ["serverPath", "missing", "write"]] == [404, 404, 405], report
         assert report["serviceWorker"] == "worker-intercepted", report
         with sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
-            assert not db.execute("SELECT url FROM visits WHERE url LIKE '%demo.dweb%'").fetchall()
+            assert not db.execute("SELECT url FROM visits WHERE url LIKE '%demo.dweb%' OR url LIKE 'https://jmm.browser.dweb/%'").fetchall()
         print("macOS x64 acceptance passed: verified bundle, isolated origin, binary, workers and storage.")
 
 

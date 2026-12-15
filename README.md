@@ -76,9 +76,9 @@ A launch link uses the initial tab and cannot hand off to the system browser. In
 
 ## DWeb module discovery
 
-Choose DWeb 模块 in the browser menu or visit `https://dns.std.dweb/`. The Rust handler serves this origin inside each CEF request context. It lists the browser and DWeb Name System modules and exposes read-only `/query?app_id=...`, `/queryDeeplink?deeplink=...` and `/search?category=...` endpoints. Use `dweb://open?app_id=web.browser.dweb` to open a browser tab. Browser chrome also accepts the matching `file://dns.std.dweb/` module routes. No system host-file or DNS change is needed.
+Choose DWeb 模块 in the browser menu or visit `https://dns.std.dweb/`. The Rust handler serves this origin inside each CEF request context. It lists the browser, DWeb Name System and Install Manager modules and exposes read-only `/query?app_id=...`, `/queryDeeplink?deeplink=...` and `/search?category=...` endpoints. Use `dweb://open?app_id=web.browser.dweb` to open a browser tab. Browser chrome also accepts the matching `file://dns.std.dweb/` module routes. No system host-file or DNS change is needed.
 
-Run `./scripts/smoke-macos.py --modules` for the real renderer origin, fetch, launch, history and private-context checks. The directory also lists a mounted local frontend in the launch profile and in its own module profile. Private sessions see only the two built-in modules. The full KMP IPC protocol remains outstanding.
+Run `./scripts/smoke-macos.py --modules` for the real renderer origin, fetch, launch, history and private-context checks. The directory also lists a mounted local frontend in the launch profile and in its own module profile. Private sessions see only the built-in modules. The full KMP IPC protocol remains outstanding.
 
 ## Local PLAOC frontend
 
@@ -117,3 +117,9 @@ Replace the example ID with the value from the list. You can also use the DWeb �
 The profile's `local-apps.sqlite3` stores the verified ZIP and manifest in one transaction. The original files may then be moved. A replacement must have a strictly higher version using decimal components in KMP order. A new install, update or reinstall gets a separate web storage identity because these packages lack publisher authentication. Removal deletes the stored package record. Old CEF site data remains on disk. Preview a conflicting ID under a separate browser profile.
 
 `./scripts/test-bundle-macos.py --installed` exercises the release executable across processes. Add `--plaoc` to use the installed upstream packager. Both use disposable directories for the catalogue, each CEF run and the intentional database corruption test.
+
+## Install Manager
+
+Choose **安装管理** from the menu or open `dweb://open?app_id=jmm.browser.dweb`. Select an app for its version, local ZIP size, SHA-256 and publisher verification status. **打开** activates the module profile. The [installed list](docs/evidence/macos-x64-jmm-list.png) and [application detail](docs/evidence/macos-x64-jmm-detail.png) screenshots show the signed application on the acceptance Mac with two fixture IDs sharing a display name. The manager artwork comes from the upstream MIT-licensed `assets/browser-icons/jmm.browser.dweb.svg`.
+
+Browser chrome also accepts `file://jmm.browser.dweb/detail?app_id=local.demo.dweb` and `file://jmm.browser.dweb/isInstalled?app_id=local.demo.dweb`. The second returns a JSON boolean. The list excludes previews. Private sessions show an empty list, and an application session can inspect only its own record. The manager currently provides read and open actions. Use the local commands above for catalogue changes.

@@ -19,11 +19,13 @@ pub(super) fn register(
         Some(&CefString::from(DOMAIN)),
         Some(&mut LocalPages::new(library)),
     ) != 0
-        && context.register_scheme_handler_factory(
-            Some(&CefString::from("https")),
-            Some(&CefString::from(modules::DNS)),
-            Some(&mut ModulePages::new(registry)),
-        ) != 0
+        && [modules::DNS, modules::JMM].iter().all(|host| {
+            context.register_scheme_handler_factory(
+                Some(&CefString::from("https")),
+                Some(&CefString::from(*host)),
+                Some(&mut ModulePages::new(Arc::clone(&registry))),
+            ) != 0
+        })
 }
 
 pub(super) fn register_bundle(

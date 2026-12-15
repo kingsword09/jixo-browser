@@ -18,7 +18,7 @@ const QUERY: &str = r#"(async () => {
   const open = await get('/queryDeeplink?deeplink=dweb%3A%2F%2Fopen');
   const apps = await get('/search?category=application');
   if (browser.id !== 'web.browser.dweb' || name.mmid !== browser.id ||
-      open.mmid !== 'dns.std.dweb' || apps.length !== 1 || apps[0].id !== browser.id ||
+      open.mmid !== 'dns.std.dweb' || apps.length !== 2 || apps[0].id !== browser.id || apps[1].id !== 'jmm.browser.dweb' ||
       !browser.dweb_deeplinks.includes('dweb://search')) throw Error('ownership');
   if (await get('/query?app_id=not-installed.dweb') !== null) throw Error('unknown app');
   await get('/query',400);

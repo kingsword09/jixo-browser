@@ -30,7 +30,7 @@ impl Session {
         for entry in options.apps.values() {
             let owns_assets = profile == entry.profile(&options.profile);
             if profile == options.profile || owns_assets {
-                registry.register(entry.app());
+                registry.add(entry);
             }
             let bundle = if owns_assets {
                 Some(Arc::clone(assets.as_ref()?))

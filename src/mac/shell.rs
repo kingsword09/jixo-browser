@@ -71,6 +71,7 @@ enum Action {
     Cancel,
     Home,
     Modules,
+    Manager,
     Bookmark,
     Library(Page),
     ChangeLibrary(i32, Change),
@@ -519,6 +520,7 @@ impl Shell {
             }
             Action::Home => self.navigate(HOME),
             Action::Modules => self.navigate(modules::DIRECTORY),
+            Action::Manager => self.navigate(modules::MANAGER),
             Action::Bookmark => {
                 if let Some(tab) = self.active() {
                     if let Err(e) = tab

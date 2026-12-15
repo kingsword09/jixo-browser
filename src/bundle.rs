@@ -24,7 +24,7 @@ pub(crate) struct Manifest {
     pub app: modules::WebApp,
     pub digest: String,
     archive_name: String,
-    size: u64,
+    pub size: u64,
 }
 
 pub struct Bundle {

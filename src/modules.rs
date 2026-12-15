@@ -1,5 +1,6 @@
 //! Per-session DWeb Name System. The dispatcher and CEF resource handler
 //! share the same immutable list of public manifests. No archive data is held here.
+mod manager;
 use crate::{
     browser_link::{BrowserLink, Target},
     library::{Provider, escape},
@@ -9,6 +10,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fmt::Write};
 use url::Url;
 
+pub const JMM: &str = "jmm.browser.dweb";
+pub const MANAGER: &str = "https://jmm.browser.dweb/";
 pub const DNS: &str = "dns.std.dweb";
 pub const BROWSER: &str = "web.browser.dweb";
 pub const DIRECTORY: &str = "https://dns.std.dweb/";
@@ -37,10 +40,25 @@ impl WebApp {
 #[derive(Default)]
 pub struct Registry {
     apps: BTreeMap<String, WebApp>,
+    installations: BTreeMap<String, manager::Package>,
 }
 
 impl Registry {
-    pub fn register(&mut self, app: &WebApp) {
+    pub fn add(&mut self, entry: &crate::apps::Entry) {
+        let app = entry.app();
+        self.register(app);
+        if let Some((hash, size)) = entry.installation() {
+            self.installations.insert(
+                app.id.clone(),
+                manager::Package {
+                    hash: hash.to_owned(),
+                    size,
+                },
+            );
+        }
+    }
+
+    fn register(&mut self, app: &WebApp) {
         if query(&app.id).is_none() {
             self.apps.insert(app.id.clone(), app.clone());
         }
@@ -77,6 +95,14 @@ const BUILT_INS: &[Module] = &[
         categories: &["service", "routing-service"],
         links: &["dweb://open"],
         entry: DIRECTORY,
+    },
+    Module {
+        id: JMM,
+        name: "Install Manager",
+        short: "安装管理",
+        categories: &["application", "service", "hub-service"],
+        links: &[],
+        entry: MANAGER,
     },
 ];
 
@@ -153,6 +179,16 @@ impl Link {
         let raw = raw.trim();
         match owner(raw)?.id {
             BROWSER => BrowserLink::parse(raw).map(Self::Browser),
+            JMM => {
+                let url = Url::parse(raw).ok()?;
+                if !matches!(url.path(), "/" | "/detail" | "/isInstalled") {
+                    return None;
+                }
+                let mut internal = Url::parse(MANAGER).ok()?;
+                internal.set_path(url.path());
+                internal.set_query(url.query());
+                Some(Self::Inspect(internal))
+            }
             DNS => {
                 let url = Url::parse(raw).ok()?;
                 if url.scheme() == "dweb" || url.path() == "/open" {
@@ -211,11 +247,17 @@ impl Registry {
         let Ok(url) = Url::parse(raw) else {
             return json_response(400, Value::Null);
         };
-        if url.scheme() != "https" || url.host_str() != Some(DNS) || !plain_authority(&url) {
+        if url.scheme() != "https"
+            || !matches!(url.host_str(), Some(DNS | JMM))
+            || !plain_authority(&url)
+        {
             return json_response(404, Value::Null);
         }
         if method != "GET" {
             return json_response(405, Value::Null);
+        }
+        if url.host_str() == Some(JMM) {
+            return self.manager(&url);
         }
         let result = match url.path() {
             "/" => {
@@ -301,7 +343,7 @@ mod tests {
         registry.register(&app);
         let html = registry.respond("GET", DIRECTORY).body;
         assert!(html.contains("&lt;strong&gt; &amp; &quot;test&quot;"));
-        assert_eq!(html.matches("dweb://open?app_id=").count(), 3);
+        assert_eq!(html.matches("dweb://open?app_id=").count(), 4);
         let read = |path: &str| {
             serde_json::from_str::<Value>(
                 &registry.respond("GET", &format!("{DIRECTORY}{path}")).body,
@@ -310,10 +352,10 @@ mod tests {
         };
         assert_eq!(read("query?app_id=web.browser.dweb")["name"], "Web Browser");
         assert_eq!(
-            read("search?category=application")[1],
+            read("search?category=application")[2],
             read("query?app_id=local.demo.dweb")
         );
-        assert_eq!(read("search?category=service").as_array().unwrap().len(), 1);
+        assert_eq!(read("search?category=service").as_array().unwrap().len(), 2);
         for raw in [
             "dweb://open?app_id=local.demo.dweb",
             "file://dns.std.dweb/open?app_id=local.demo.dweb",

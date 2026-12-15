@@ -46,6 +46,9 @@ impl Entry {
     pub fn app(&self) -> &WebApp {
         &self.info.app
     }
+    pub fn installation(&self) -> Option<(&str, u64)> {
+        matches!(self.source, Source::Stored { .. }).then_some((&self.info.digest, self.info.size))
+    }
     pub fn host(&self) -> String {
         format!("www.{}", self.app().id)
     }

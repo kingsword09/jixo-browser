@@ -1,0 +1,26 @@
+# jmm-app-manager Specification
+
+## Purpose
+
+Let a user inspect and open the installed local web applications visible to the current profile.
+
+## Requirements
+
+### Requirement: Show scoped installed applications
+
+The built-in installation manager SHALL list stored applications, show details for a selected installation and expose a boolean isInstalled query for an exact application ID.
+
+#### Scenario: Select an installed application
+
+- **WHEN** a user opens the manager and selects an installed app
+- **THEN** the detail page shows the app ID, version, archive size and digest, and its open action activates the application in its module profile
+
+#### Scenario: Preview or private session
+
+- **WHEN** a user inspects an uninstalled preview or opens the manager from a private session
+- **THEN** no stored record from another context appears and isInstalled returns false for that application
+
+#### Scenario: Unauthorized writes
+
+- **WHEN** a page attempts to install, update or remove an app through the read-only resource handler
+- **THEN** it receives an error and the catalogue remains unchanged
