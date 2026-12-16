@@ -276,7 +276,6 @@ wrap_load_handler! {
                 && let Some(tab)=shell.tabs.borrow().get(browser.identifier())
                 && !tab.session.profile.is_private() {
                 let url=CefString::from(&frame.url()).to_string();
-                if url==modules::DESKTOP {shell.desk_loaded(browser.identifier());}
                 if let Err(e)=tab.session.library.visit(&url,&tab.title) {eprintln!("Cannot save history: {e}");}
             }
         }

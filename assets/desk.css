@@ -11,7 +11,7 @@ body {
   margin: 0;
   height: 100dvh;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   user-select: none;
   overflow: hidden;
 }
@@ -67,13 +67,13 @@ header {
   align-items: center;
   gap: 12px;
 }
-.brand, time, .search, nav { display: flex; align-items: center }
+.brand, time, .search { display: flex; align-items: center }
 .brand { gap: 9px; font-size: 21px; font-weight: 670; letter-spacing: -.7px }
 .brand img { width: 32px; filter: brightness(.74) saturate(1.2) hue-rotate(-37deg) }
 time { justify-content: flex-end; gap: 12px; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums }
 #time { font-size: 17px; font-weight: 600 }
-.search, nav { border: 1px solid #ffffffa6; box-shadow: 0 3px 16px #293a7910; backdrop-filter: blur(24px) saturate(1.4) }
-.search { background: #ffffff69; border-radius: 24px; padding: 0 14px; height: 43px; gap: 9px; color: #425978 }
+.search { border: 1px solid #ffffffa6; box-shadow: 0 3px 16px #293a7910; backdrop-filter: blur(24px) saturate(1.4);
+  background: #ffffff69; border-radius: 24px; padding: 0 14px; height: 43px; gap: 9px; color: #425978 }
 .search:focus-within { background: #ffffffdc; box-shadow: 0 0 0 3px #3363c936 }
 .search svg { width: 19px; flex-shrink: 0 }
 input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: #193350; font: inherit; font-size: 15px }
@@ -106,28 +106,11 @@ a:focus-visible { outline: 3px solid #fff; outline-offset: 4px }
   text-overflow: ellipsis; text-shadow: 0 0 5px #ffffffcc, 0 1px 1px #ffffffaa;
 }
 a:hover .tile { transform: translateY(-3px) }
-nav a:hover .tile { transform: translateY(-3px) scale(1.065) }
-a:active .tile, nav a:active .tile {
+a:active .tile {
   transform: scale(.945);
   transition: transform 75ms ease-out;
 }
 #empty { text-align: center; font-size: 16px; margin: 5vh auto }
-footer { display: flex; justify-content: center; padding: 8px 20px clamp(12px, 3.8vh, 42px) }
-nav {
-  --icon: clamp(42px, 7vh, 58px);
-  gap: 13px; padding: 9px 12px 6px; border-radius: 25px;
-  background: #e6edff57; box-shadow: 0 10px 36px #0e1c7238, inset 0 1px 2px #fff3;
-  max-width: 100%; overflow-x: auto; scrollbar-width: none;
-}
-nav a { display: grid; gap: 5px; justify-items: center; flex-shrink: 0; min-width: var(--icon) }
-nav a:focus-visible { outline-offset: 0 }
-nav i {
-  border-radius: 50%; width: 5px; height: 5px;
-  background: white; box-shadow: 0 0 4px #ffffff90;
-  opacity: 0; transform: scale(.4);
-  transition: opacity 120ms ease-out, transform 190ms cubic-bezier(.2,.83,.38,1.35);
-}
-nav .running i { opacity: 1; transform: scale(1) }
 @media (max-width: 750px) {
   #date,kbd {display:none}
   .brand {font-size:17px;gap:5px}
@@ -137,13 +120,12 @@ nav .running i { opacity: 1; transform: scale(1) }
 @media (max-height: 470px) {
   header {padding-block:10px}
   main {padding-top:6px}
-  footer {padding-block:4px 8px}
   :root {--icon:52px}
   .grid {row-gap:10px}
 }
 @media (prefers-reduced-motion: reduce) {
-  .tile, nav i, a:active .tile, nav a:active .tile { transition: none }
-  a:hover .tile, nav a:hover .tile, a:active .tile, nav a:active .tile { transform: none }
+  .tile, a:active .tile { transition: none }
+  a:hover .tile, a:active .tile { transform: none }
   a:hover .tile { outline: 2px solid #ffffffc0 }
   a:active .tile { filter: brightness(.93) }
 }

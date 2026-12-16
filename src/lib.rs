@@ -8,6 +8,7 @@ pub mod modules;
 pub mod motion;
 pub mod navigation;
 pub mod profile;
+pub mod taskbar;
 use browser_link::Target;
 use modules::Link;
 use profile::ProfileName;

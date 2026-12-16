@@ -3,6 +3,42 @@ use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
 use crate::mac::shell::current;
 use cef::*;
 use fde2e_browser::modules::{BROWSER, DESK, JMM};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSWindowStyleMask};
+use objc2_foundation::NSPoint;
+
+// Deliver only to this process. Exercise the same AppKit dispatcher used by
+// the grip, without posting system-wide mouse events or moving the pointer.
+fn panel_mouse(panel: &NSPanel, kind: NSEventType, point: NSPoint, clicks: isize) -> bool {
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        kind,
+        point,
+        NSEventModifierFlags::empty(),
+        0.,
+        panel.windowNumber(),
+        None,
+        0,
+        clicks,
+        1.,
+    );
+    let Some(event) = event else {
+        return false;
+    };
+    crate::mac::DesktopApplication::shared_application().sendEvent(&event);
+    true
+}
+
+fn grip(panel: &NSPanel) -> NSPoint {
+    NSPoint::new(
+        panel.frame().size.width / 2.,
+        panel.frame().size.height - 12.,
+    )
+}
+
+fn double_click(panel: &NSPanel) -> bool {
+    let point = grip(panel);
+    panel_mouse(panel, NSEventType::LeftMouseDown, point, 2)
+        && panel_mouse(panel, NSEventType::LeftMouseUp, point, 2)
+}
 
 const A: &str = "alpha.demo.dweb";
 const B: &str = "beta.demo.dweb";
@@ -51,6 +87,33 @@ impl Driver {
             })
         };
         let front = |key: &str| shell.active().is_some_and(|t| t.surface.key == key);
+        let bar = shell.taskbar.panel.borrow().clone();
+        let bar_visible = bar
+            .as_ref()
+            .is_some_and(|bar| bar.window.isVisible() && !bar.window.isKeyWindow());
+        let click_bar = |key: &str| {
+            let Some(bar) = bar.as_ref() else {
+                return false;
+            };
+            let Some(control) = (if key == DESK {
+                Some(bar.home.clone())
+            } else {
+                bar.control(key)
+            }) else {
+                return false;
+            };
+            // Only an existing native control of this isolated test process.
+            unsafe { control.performClick(None) };
+            true
+        };
+        let visible = |key: &str| {
+            surface(key).is_some_and(|s| {
+                s.native()
+                    .is_some_and(|w| w.isVisible() && !w.isMiniaturized())
+            })
+        };
+        let key_window =
+            |key: &str| surface(key).is_some_and(|s| s.native().is_some_and(|w| w.isKeyWindow()));
         let a = surface(A);
         let b = surface(B);
         let count = shell.windows.borrow().len();
@@ -68,7 +131,7 @@ impl Driver {
         };
         let ok = || matches!(self.replies.take().pop(),Some((_,Ok(result))) if result=="true");
         let desktop = front(DESK) && ready(DESK, "Dweb 桌面");
-        let launch = |target: &str, task: bool, expected: usize| -> bool {
+        let launch = |target: &str| -> bool {
             if !desktop {
                 return false;
             }
@@ -76,14 +139,11 @@ impl Driver {
                 let script = format!(
                     r##"(async()=>{{
                   await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
-                  const running=document.querySelectorAll("nav a.running").length;
-                  if(running!=={expected})throw Error("Unexpected task count "+running);
-                  const item=document.querySelector('{container} a[data-app="{target}"]');
+                  const item=document.querySelector('.grid a[data-app="{target}"]');
                   if(!item || item.hidden || !item.getClientRects().length) throw Error("Missing app {target}");
                   const r=item.querySelector(".tile").getBoundingClientRect();
                   return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)];
-                }})()"##,
-                    container = if task { "nav" } else { ".grid" }
+                }})()"##
                 );
                 evaluate(DESK, &script);
                 return false;
@@ -107,13 +167,13 @@ impl Driver {
         };
         let mut advanced = true;
         match stage {
-            0 if desktop && count == 1 && polls >= 9 => {
+            0 if desktop && count == 1 && bar.is_none() && polls >= 9 => {
                 advanced = evaluate(
                     DESK,
                     r##"(() => {
-                    if(!isSecureContext || !window.updateTasks || location.origin!=="https://desk.browser.dweb" ||
+                    if(!isSecureContext || "updateTasks" in window || location.origin!=="https://desk.browser.dweb" ||
                        document.querySelectorAll(".grid a").length!==4 ||
-                       document.querySelectorAll("nav a:not([hidden])").length!==2 ||
+                       document.querySelector("nav,footer") || document.querySelectorAll("a[data-app]").length!==4 ||
                        !Array.from(document.images).every(i=>i.complete && i.naturalWidth>0)) return false;
                     const field=document.querySelector("#filter");
                     const find=word=>{
@@ -128,12 +188,12 @@ impl Driver {
                 );
             }
             1 if ok() => println!("Desktop grid, bundled icons and local search confirmed"),
-            2 => advanced = launch(BROWSER, false, 0),
+            2 => advanced = launch(BROWSER),
             3 if ready(BROWSER, "Dweb Browser") && front(BROWSER) => {
                 shell.navigate(&shell.options.url)
             }
             4 if ready(BROWSER, "Window fixture") => shell.perform(Action::Desk),
-            5 => advanced = launch(A, false, 1),
+            5 => advanced = launch(A),
             6 if ready(A, "拾光笔记") && front(A) => {
                 self.original
                     .set(a.as_ref().unwrap().selected.get().unwrap());
@@ -143,16 +203,33 @@ impl Driver {
                 );
             }
             7 if ok() => shell.perform(Action::Desk),
-            8 => advanced = launch(B, false, 2),
+            8 => advanced = launch(B),
             9 if ready(B, "晴雨") && front(B) => shell.perform(Action::Desk),
-            10 => advanced = launch(JMM, false, 3),
+            10 => advanced = launch(JMM),
             11 if ready(JMM, "安装管理") && count == 5 && front(JMM) => {
+                let titlebars_ok = [A, B, BROWSER, JMM, DESK].iter().all(|key| {
+                    surface(key).is_some_and(|surface| {
+                        surface.native().is_some_and(|window| {
+                            window.titlebarAppearsTransparent()
+                                && window
+                                    .styleMask()
+                                    .contains(NSWindowStyleMask::FullSizeContentView)
+                                && (key == &DESK
+                                    || window.titlebarAccessoryViewControllers().count() > 0)
+                        })
+                    })
+                });
                 let handles: std::collections::HashSet<_> = shell
                     .windows
                     .borrow()
                     .values()
                     .map(|s| s.native().map(|w| w.windowNumber()))
                     .collect();
+                if !titlebars_ok {
+                    eprintln!("Transparent titlebars or application settings icons missing");
+                    Action::Quit.later();
+                    return;
+                }
                 if handles.len() != 5
                     || handles.contains(&None)
                     || !a
@@ -167,6 +244,23 @@ impl Driver {
                     Action::Quit.later();
                     return;
                 }
+                if !bar_visible
+                    || !bar.as_ref().is_some_and(|bar| {
+                        bar.window.isFloatingPanel()
+                            && bar.window.hidesOnDeactivate()
+                            && [BROWSER, JMM, A, B]
+                                .iter()
+                                .all(|key| bar.control(key).is_some())
+                    })
+                {
+                    eprintln!("Native taskbar missing, key, or incomplete");
+                    Action::Quit.later();
+                    return;
+                }
+                println!(
+                    "Floating taskbar linked four independent applications without taking focus"
+                );
+                println!("Transparent titlebars and per-app settings icons confirmed");
                 println!("Five distinct live native windows confirmed");
                 self.other_bounds
                     .set(Some(bounds(&b.as_ref().unwrap().window)));
@@ -219,7 +313,7 @@ impl Driver {
                 );
                 shell.perform(Action::Desk);
             }
-            15 if desktop && polls >= 5 => advanced = launch(A, true, 4),
+            15 if desktop && bar_visible && polls >= 5 => advanced = click_bar(A),
             16 if front(A)
                 && count == 5
                 && polls >= 6
@@ -236,7 +330,8 @@ impl Driver {
                 .as_ref()
                 .is_some_and(|s| s.fullscreen() && !s.transitioning())
                 && polls >= 2
-                && front(A) =>
+                && front(A)
+                && !bar_visible =>
             {
                 println!("Native fullscreen entry confirmed");
                 shell.perform(Action::Fullscreen);
@@ -245,7 +340,8 @@ impl Driver {
                 .as_ref()
                 .is_some_and(|s| !s.fullscreen() && !s.transitioning())
                 && polls >= 2
-                && front(A) =>
+                && front(A)
+                && bar_visible =>
             {
                 println!("Native fullscreen exit confirmed");
                 advanced = evaluate(
@@ -276,30 +372,37 @@ impl Driver {
                 println!("Closing app and browser preserved the other live windows");
                 shell.perform(Action::Desk);
             }
-            25 if desktop && polls >= 4 => {
+            25 if desktop
+                && polls >= 4
+                && bar_visible
+                && bar.as_ref().is_some_and(|bar| {
+                    bar.control(B).is_some()
+                        && bar.control(JMM).is_some()
+                        && bar.control(A).is_none()
+                        && bar.control(BROWSER).is_none()
+                }) =>
+            {
                 advanced = evaluate(
                     DESK,
-                    r##"(() => {
-                const tasks=[...document.querySelectorAll('nav .running')].map(a=>a.dataset.app).sort();
-                return tasks.join(',')==="beta.demo.dweb,jmm.browser.dweb" &&
-                    document.querySelector('nav [data-app="alpha.demo.dweb"]').hidden &&
-                    !document.querySelector('nav [data-app="web.browser.dweb"]').hidden;
-            })()"##,
+                    r#"document.querySelectorAll(".grid a").length===4 &&
+                       !document.querySelector("nav,footer") && !("updateTasks" in window)"#,
                 )
             }
             26 if ok() => {
                 println!("Taskbar restored the app and retired both closed windows");
                 shell.perform(Action::CloseWindow);
             }
-            27 if surface(DESK).is_none() && count == 2 => shell.perform(Action::Desk),
-            28 if desktop && count == 3 && polls >= 4 => advanced = launch(BROWSER, true, 2),
+            27 if surface(DESK).is_none() && count == 2 && bar.is_none() => {
+                shell.perform(Action::Desk)
+            }
+            28 if desktop && count == 3 && polls >= 4 => advanced = launch(BROWSER),
             29 if ready(BROWSER, "Dweb Browser") && front(BROWSER) => {
                 self.original
                     .set(surface(BROWSER).unwrap().selected.get().unwrap());
                 shell.navigate(&shell.options.url);
             }
             30 if ready(BROWSER, "Window fixture") && front(BROWSER) => shell.perform(Action::Desk),
-            31 if desktop => advanced = launch(BROWSER, false, 3),
+            31 if desktop => advanced = launch(BROWSER),
             32 if count == 4
                 && front(BROWSER)
                 && ready(BROWSER, "Window fixture")
@@ -378,50 +481,166 @@ impl Driver {
                 shell.perform(Action::Desk);
             }
             38 if desktop && polls >= 3 => {
-                advanced = evaluate(
-                    DESK,
-                    r##"(async()=>{
-                    const show=ids=>window.updateTasks(["web.browser.dweb","jmm.browser.dweb",...ids]);
-                    const motion=()=>[...document.querySelectorAll("nav a")].some(a=>a.getAnimations().length>0);
-                    const initial=matchMedia("(prefers-reduced-motion: reduce)").matches;
-                    show(["alpha.demo.dweb","beta.demo.dweb"]);
-                    const started=motion();
-                    await new Promise(f=>requestAnimationFrame(f));
-                    show([]);
-                    show(["beta.demo.dweb"]);
-                    await new Promise(f=>setTimeout(f,350));
-                    return started!==initial && !motion() && document.querySelectorAll("nav a.running").length===3;
-                })()"##,
-                );
-            }
-            39 if ok() => {
-                println!("Interrupted taskbar motion settled on the live entries");
                 advanced = tab(DESK)
                     .and_then(|t| t.view.browser())
                     .is_some_and(|b| emulate_motion(&b, true));
             }
-            40 if desktop => {
+            39 if desktop => {
                 advanced = evaluate(
                     DESK,
-                    r##"(() => {
-                    const nav=document.querySelector("nav");
-                    const tile=nav.querySelector(".tile");
-                    const running=[...nav.querySelectorAll(".running")].map(a=>a.dataset.app);
-                    window.updateTasks([...running,"alpha.demo.dweb"]);
-                    const valid=matchMedia("(prefers-reduced-motion: reduce)").matches &&
-                        getComputedStyle(tile).transitionDuration==="0s" &&
-                        nav.getAnimations({subtree:true}).length===0;
-                    window.updateTasks(running);
-                    return valid && nav.getAnimations({subtree:true}).length===0;
-                })()"##,
+                    r#"matchMedia("(prefers-reduced-motion: reduce)").matches &&
+                        getComputedStyle(document.querySelector(".grid .tile")).transitionDuration==="0s" &&
+                        !document.querySelector("footer,nav") && !("updateTasks" in window)"#,
                 );
             }
-            41 if ok()
-                && tab(DESK)
+            40 if ok() => {
+                advanced = tab(DESK)
                     .and_then(|t| t.view.browser())
-                    .is_some_and(|b| emulate_motion(&b, false)) =>
+                    .is_some_and(|b| emulate_motion(&b, false));
+            }
+            41 if desktop && bar_visible => {
+                println!("Reduced motion suppressed Desk icon animations");
+                advanced = click_bar(B);
+            }
+            42 if front(B) && key_window(B) && bar_visible && count == 4 => {
+                advanced = evaluate(B, "(window.taskbarDraft='窗口切换草稿',true)");
+            }
+            43 if ok() => {
+                shell.perform(Action::Minimize);
+            }
+            44 if !visible(B) && polls >= 5 && bar_visible => {
+                advanced = click_bar(BROWSER);
+            }
+            45 if front(BROWSER) && key_window(BROWSER) && bar_visible && visible(JMM) => {
+                advanced = click_bar(DESK);
+            }
+            46 if desktop
+                && key_window(DESK)
+                && !visible(BROWSER)
+                && !visible(JMM)
+                && !visible(B)
+                && count == 4
+                && bar_visible
+                && polls >= 3 =>
             {
-                println!("Reduced motion suppressed all Desk taskbar animations");
+                println!("Show desktop kept four live windows and an earlier minimization");
+                advanced = click_bar(DESK);
+            }
+            47 if front(BROWSER)
+                && key_window(BROWSER)
+                && visible(JMM)
+                && !visible(B)
+                && polls >= 3
+                && count == 4
+                && shell.tabs.borrow().entries().len() == 4
+                && surface(BROWSER)
+                    .is_some_and(|s| s.selected.get() == Some(self.original.get())) =>
+            {
+                println!("Workspace restored the front browser and excluded the minimized app");
+                advanced = click_bar(B);
+            }
+            48 if front(B) && key_window(B) && visible(B) && bar_visible => {
+                advanced = evaluate(B, "window.taskbarDraft==='窗口切换草稿'");
+            }
+            49 if ok() => {
+                println!("Native taskbar restored the earlier minimized document");
+                advanced = click_bar(DESK);
+            }
+            50 if desktop && !visible(B) && !visible(JMM) && !visible(BROWSER) && polls >= 3 => {
+                let menu = bar
+                    .as_ref()
+                    .and_then(|bar| bar.control(JMM))
+                    .and_then(|button| button.menu());
+                if let Some(menu) = menu {
+                    menu.performActionForItemAtIndex(0);
+                } else {
+                    advanced = false
+                }
+            }
+            51 if count == 3
+                && surface(JMM).is_none()
+                && bar.as_ref().is_some_and(|b| b.control(JMM).is_none()) =>
+            {
+                advanced = click_bar(DESK);
+            }
+            52 if count == 3
+                && visible(B)
+                && visible(BROWSER)
+                && front(B)
+                && key_window(B)
+                && surface(JMM).is_none()
+                && polls >= 3 =>
+            {
+                println!("Taskbar close retired the hidden window from restoration");
+                let window = &bar.as_ref().unwrap().window;
+                let area = window.screen().unwrap().visibleFrame();
+                let start = grip(window);
+                let end = window.convertPointFromScreen(NSPoint::new(
+                    area.origin.x + area.size.width * 0.3,
+                    area.origin.y + area.size.height * 0.6,
+                ));
+                advanced = panel_mouse(window, NSEventType::LeftMouseDown, start, 1)
+                    && panel_mouse(window, NSEventType::LeftMouseDragged, end, 1)
+                    && (window.frame().origin.x
+                        - (area.origin.x + area.size.width * 0.3 - start.x))
+                        .abs()
+                        < 2.
+                    && panel_mouse(window, NSEventType::LeftMouseUp, start, 1);
+            }
+            53 if polls >= 4
+                && bar_visible
+                && bar.as_ref().is_some_and(|b| {
+                    let Some(screen) = b.window.screen() else {
+                        return false;
+                    };
+                    let area = screen.visibleFrame();
+                    let actual = b.window.frame();
+                    let mut left = actual;
+                    left.origin.x = area.origin.x + 12.;
+                    let expected = b.window.constrainFrameRect_toScreen(left, Some(&screen));
+                    actual.origin.x < area.origin.x + area.size.width * 0.3
+                        && (actual.origin.x - expected.origin.x).abs() < 1.
+                }) =>
+            {
+                println!(
+                    "Native grip dragged and snapped to the left work area at x={}",
+                    bar.as_ref().unwrap().window.frame().origin.x
+                );
+                advanced = double_click(&bar.as_ref().unwrap().window);
+            }
+            54 if polls >= 4
+                && bar_visible
+                && bar
+                    .as_ref()
+                    .is_some_and(|b| b.window.frame().size.height <= 76.) =>
+            {
+                advanced = double_click(&bar.as_ref().unwrap().window);
+            }
+            55 if polls >= 4
+                && bar_visible
+                && key_window(B)
+                && bar
+                    .as_ref()
+                    .is_some_and(|b| b.window.frame().size.height >= 176.) =>
+            {
+                println!("Taskbar folded and expanded without taking keyboard focus");
+                advanced = click_bar(DESK);
+            }
+            56 if desktop && !visible(B) && !visible(BROWSER) && polls >= 3 => {
+                shell.perform(Action::CloseWindow);
+            }
+            57 if count == 2
+                && surface(DESK).is_none()
+                && bar.is_none()
+                && visible(B)
+                && visible(BROWSER)
+                && key_window(B)
+                && front(B) =>
+            {
+                advanced = evaluate(B, "window.taskbarDraft==='窗口切换草稿'");
+            }
+            58 if ok() => {
+                println!("Closing Desk restored the remaining workspace and its draft");
                 SMOKE_PASSED.set(true);
                 Action::Quit.later();
                 return;
@@ -450,6 +669,20 @@ impl Driver {
         } else {
             self.polls.set(polls + 1);
             if polls > 100 {
+                if let Some(bar) = bar {
+                    let area = bar.window.screen().map(|screen| screen.visibleFrame());
+                    eprintln!(
+                        "Panel bounds {:?}, visible area {:?}",
+                        bar.window.frame(),
+                        area
+                    );
+                }
+                eprintln!(
+                    "Taskbar visible {bar_visible}, active key window {:?}",
+                    [DESK, BROWSER, JMM, B, A]
+                        .iter()
+                        .find(|key| key_window(key))
+                );
                 for (key, s) in shell.windows.borrow().iter() {
                     eprintln!(
                         "Window {key} {:?} {:?}, minimized {}, fullscreen {}",

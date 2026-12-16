@@ -117,8 +117,8 @@ impl Driver {
                     r##"(() => {{
                     const selector='a[data-app="window.demo.dweb"]';
                     const tile=document.querySelector('.grid '+selector+' .label');
-                    const task=document.querySelector('nav '+selector);
-                    return {name} ? tile?.textContent==={name} && !!task : !tile && !task;
+                    return document.querySelectorAll(selector).length===({name} ? 1 : 0) &&
+                        ({name} ? tile?.textContent==={name} : !tile);
                 }})()"##,
                     name = serde_json::json!(label)
                 );

@@ -44,7 +44,6 @@ impl Registry {
 
     fn launcher(&self) -> String {
         let mut grid = String::new();
-        let mut dock = String::new();
         for (index, (id, short, name)) in BUILT_INS
             .iter()
             .filter(|m| m.categories.contains(&"application"))
@@ -56,7 +55,6 @@ impl Registry {
             )
             .enumerate()
         {
-            let pinned = matches!(id, BROWSER | JMM);
             let glyph = match id {
                 BROWSER => r#"<img src="/browser.svg" alt="">"#.to_owned(),
                 JMM => r#"<img src="/manager.svg" alt="">"#.to_owned(),
@@ -76,16 +74,8 @@ impl Registry {
                 r#"<a {attrs} data-name="{name}">{tile}<span class="label">{short}</span></a>"#
             )
             .unwrap();
-            let state = if pinned { "data-pinned" } else { "hidden" };
-            write!(
-                dock,
-                r#"<a {attrs} {state} aria-label="{short}">{tile}<i></i></a>"#
-            )
-            .unwrap();
         }
-        include_str!("../../assets/desk.html")
-            .replace("<!--dock-->", &dock)
-            .replace("<!--grid-->", &grid)
+        include_str!("../../assets/desk.html").replace("<!--grid-->", &grid)
     }
 }
 
@@ -158,8 +148,10 @@ mod tests {
         assert!(!page.contains("dns.std.dweb"));
         assert!(!page.contains("<img src=x>"));
         assert!(page.contains("&lt;script&gt;"));
+        assert!(!page.contains("<footer"));
+        assert!(!page.contains("<nav"));
         for id in [BROWSER, JMM, "my.demo.dweb"] {
-            assert_eq!(page.matches(&format!("data-app=\"{id}\"")).count(), 2);
+            assert_eq!(page.matches(&format!("data-app=\"{id}\"")).count(), 1);
         }
     }
 }

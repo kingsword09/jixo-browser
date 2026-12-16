@@ -8,6 +8,7 @@ mod local;
 mod manager;
 mod ports;
 mod profiles;
+mod taskbar;
 mod windows;
 use profiles::Session;
 use windows::{DesktopWindow, Surface};
@@ -72,6 +73,16 @@ pub(super) fn minimize_window(number: isize) {
     }
 }
 
+pub(super) fn taskbar_button(number: isize, close: bool) {
+    Action::Task(number, close).later();
+}
+
+pub(super) fn app_settings(number: isize) {
+    if let Some(shell) = current() {
+        shell.app_settings(number);
+    }
+}
+
 pub(super) fn close_window() {
     if let Some(shell) = current() {
         shell.close_all();
@@ -97,7 +108,8 @@ enum Action {
     Home,
     Modules,
     Desk,
-    SyncTasks,
+    SyncBar,
+    Task(isize, bool),
     Manager,
     Bookmark,
     Library(Page),
@@ -137,6 +149,9 @@ pub(super) fn handle_shortcut(event: &NSEvent) -> bool {
         NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown
     ) {
         FOCUS_INTENT.set(FOCUS_INTENT.get().wrapping_add(1));
+    }
+    if taskbar::pointer(event) {
+        return true;
     }
     if event.r#type() != NSEventType::KeyDown {
         return false;
@@ -261,6 +276,7 @@ impl Tab {
 }
 
 struct Shell {
+    taskbar: taskbar::State,
     windows: RefCell<std::collections::HashMap<String, Rc<Surface>>>,
     options: Rc<LaunchOptions>,
     tabs: RefCell<TabSet<Tab>>,
@@ -286,6 +302,7 @@ impl Shell {
             None,
         )?;
         let shell = Rc::new(Shell {
+            taskbar: taskbar::State::default(),
             windows: RefCell::new(std::collections::HashMap::from([(
                 first.to_string(),
                 surface,
@@ -455,7 +472,7 @@ impl Shell {
             },
         );
         self.activate();
-        Action::SyncTasks.later();
+        Action::SyncBar.later();
         Some(())
     }
 
@@ -494,6 +511,7 @@ impl Shell {
         }
         self.refresh_surface(surface);
         surface.window.layout();
+        self.selected_task(surface);
         surface.front();
         self.focus_content();
     }
@@ -698,7 +716,8 @@ impl Shell {
             Action::Desk => {
                 self.show_desk();
             }
-            Action::SyncTasks => self.sync_tasks(),
+            Action::SyncBar => self.sync_bar(),
+            Action::Task(number, close) => self.task(number, close),
             Action::Home => self.navigate(HOME),
             Action::Modules => self.navigate(modules::DIRECTORY),
             Action::Manager => {
@@ -792,6 +811,34 @@ impl Shell {
         } else {
             self.open_in(Rc::clone(&self.normal), address).is_some()
         }
+    }
+
+    fn app_settings(&self, number: isize) {
+        let windows = self.windows.borrow();
+        let Some(surface) = windows.values().find(|surface| {
+            surface
+                .native()
+                .is_some_and(|window| window.windowNumber() == number)
+        }) else {
+            return;
+        };
+        let Some(window) = surface.native() else {
+            return;
+        };
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        window.makeKeyAndOrderFront(None);
+        let alert = objc2_app_kit::NSAlert::new(mtm);
+        alert.setMessageText(&objc2_foundation::NSString::from_str("应用设置"));
+        alert.setInformativeText(&objc2_foundation::NSString::from_str(&format!(
+            "应用：{}\n模块：{}\n\n这里集中管理该应用的窗口、存储和权限。",
+            surface.title.borrow(),
+            surface.key
+        )));
+        alert.setAlertStyle(objc2_app_kit::NSAlertStyle::Informational);
+        alert.addButtonWithTitle(&objc2_foundation::NSString::from_str("完成"));
+        alert.runModal();
     }
 
     fn navigate(&self, address: &str) {

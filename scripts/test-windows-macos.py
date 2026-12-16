@@ -75,8 +75,13 @@ def main():
                       "Reduced ordering motion verified", "Width change reused the browser controls",
                       "Immediate restore survived deferred minimize", "In-flight restore survived deferred minimize",
                       "Rapid fullscreen reversal completed twice",
-                      "Interrupted taskbar motion settled", "Reduced motion suppressed all Desk taskbar animations",
-                      "CEF shutdown completed"]:
+                      "Reduced motion suppressed Desk icon animations",
+                      "Floating taskbar linked four independent applications", "Show desktop kept four live windows",
+                      "Transparent titlebars and per-app settings icons confirmed",
+                      "Workspace restored the front browser", "Native taskbar restored the earlier minimized document",
+                      "Taskbar close retired the hidden window", "Native grip dragged and snapped",
+                      "Taskbar folded and expanded without taking keyboard focus",
+                      "Closing Desk restored the remaining workspace", "CEF shutdown completed"]:
             assert event in result.stdout, result.stdout
         print("macOS x64 acceptance passed: desktop, search, taskbar, independent native app windows, bounds, minimize, restore, fullscreen and close.")
 

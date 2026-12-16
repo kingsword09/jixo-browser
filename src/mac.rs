@@ -37,6 +37,21 @@ define_class! {
             self.ivars().sending_event.set(previous);
         }
 
+        #[unsafe(method(fde2eTask:))]
+        fn task(&self, sender: &objc2_app_kit::NSButton) {
+            shell::taskbar_button(sender.tag(), false);
+        }
+
+        #[unsafe(method(fde2eCloseTask:))]
+        fn close_task(&self, sender: &objc2_app_kit::NSMenuItem) {
+            shell::taskbar_button(sender.tag(), true);
+        }
+
+        #[unsafe(method(fde2eSettings:))]
+        fn settings(&self, sender: &objc2_app_kit::NSButton) {
+            shell::app_settings(sender.tag());
+        }
+
         #[unsafe(method(fde2eMinimize:))]
         fn minimize(&self, sender: &objc2_app_kit::NSButton) {
             if let Some(window)=sender.window(){

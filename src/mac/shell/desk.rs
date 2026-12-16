@@ -1,6 +1,5 @@
-//! The desktop is a separate, trusted local document. Keep the window map
-//! in Rust. Publish only the module identifiers needed for its running dots.
-use super::{Action, HOME, Shell};
+//! Desk renders the searchable catalogue. AppKit owns the running taskbar.
+use super::{HOME, Shell};
 use cef::*;
 use fde2e_browser::modules::{BROWSER, DESK, DESKTOP, JMM, MANAGER};
 use std::rc::Rc;
@@ -38,38 +37,6 @@ impl Shell {
     pub(super) fn reload_desk(&self) {
         if let Some(browser) = self.desk_browser() {
             browser.reload_ignore_cache();
-        }
-    }
-
-    pub(super) fn sync_tasks(&self) {
-        let Some(browser) = self.desk_browser() else {
-            return;
-        };
-        let Some(frame) = browser.main_frame() else {
-            return;
-        };
-        let mut ids: Vec<_> = self
-            .windows
-            .borrow()
-            .keys()
-            .filter(|key| key.as_str() != DESK)
-            .cloned()
-            .collect();
-        ids.sort_unstable();
-        let script = format!(
-            "if(location.href==='{}')window.updateTasks?.({})",
-            DESKTOP,
-            serde_json::json!(ids)
-        );
-        frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 1);
-    }
-
-    pub(super) fn desk_loaded(&self, id: i32) {
-        if self
-            .surface_for(DESK)
-            .is_some_and(|s| s.selected.get() == Some(id))
-        {
-            Action::SyncTasks.later();
         }
     }
 }

@@ -5,8 +5,10 @@ use cef::*;
 use fde2e_browser::{LaunchOptions, modules, motion::Motion};
 use objc2::{Message, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
+    NSAccessibility, NSButton, NSImage, NSLayoutAttribute, NSTitlebarAccessoryViewController,
     NSView, NSWindow, NSWindowAnimationBehavior as Behavior, NSWindowStyleMask, NSWorkspace,
 };
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -25,8 +27,9 @@ pub(super) struct Surface {
     pub fullscreen_completions: Cell<u32>,
     transition_started: Cell<Option<std::time::Instant>>,
     reverse_focus: Cell<Option<u64>>,
-    title: RefCell<String>,
+    pub(super) title: RefCell<String>,
     hidden: Cell<bool>,
+    titlebar: RefCell<Option<Retained<NSTitlebarAccessoryViewController>>>,
 }
 
 impl Surface {
@@ -58,7 +61,9 @@ impl Surface {
             reverse_focus: Cell::default(),
             title: RefCell::default(),
             hidden: Cell::default(),
+            titlebar: RefCell::default(),
         });
+        surface.install_titlebar();
         surface.apply_motion_preference();
         if let Some(window) = surface.native()
             && let Some(button) =
@@ -72,6 +77,66 @@ impl Surface {
             }
         }
         Some(surface)
+    }
+
+    fn install_titlebar(&self) {
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        let Some(window) = self.native() else {
+            return;
+        };
+        window.setStyleMask(window.styleMask() | NSWindowStyleMask::FullSizeContentView);
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitleVisibility(objc2_app_kit::NSWindowTitleVisibility::Hidden);
+        if self.key == modules::DESK {
+            return;
+        }
+        let label = match self.key.as_str() {
+            modules::BROWSER => "浏览器",
+            modules::JMM => "安装管理",
+            modules::DESK => "桌面",
+            _ => self.key.as_str(),
+        };
+        let symbol = match self.key.as_str() {
+            modules::BROWSER => "globe",
+            modules::JMM => "shippingbox.fill",
+            modules::DESK => "rectangle.grid.2x2.fill",
+            _ => "app.fill",
+        };
+        let text = NSString::from_str(label);
+        let target = crate::mac::DesktopApplication::shared_application();
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            Some(&text),
+        );
+        let button = unsafe {
+            if let Some(image) = image {
+                NSButton::buttonWithImage_target_action(
+                    &image,
+                    Some(&target),
+                    Some(objc2::sel!(fde2eSettings:)),
+                    mtm,
+                )
+            } else {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(&label.chars().next().unwrap_or('A').to_string()),
+                    Some(&target),
+                    Some(objc2::sel!(fde2eSettings:)),
+                    mtm,
+                )
+            }
+        };
+        button.setBordered(false);
+        button.setToolTip(Some(&NSString::from_str("打开应用设置")));
+        button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{}设置", label))));
+        button.setTag(window.windowNumber());
+        button.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(30., 30.)));
+        let accessory = NSTitlebarAccessoryViewController::new(mtm);
+        accessory.setView(&button);
+        accessory.setLayoutAttribute(NSLayoutAttribute::Left);
+        window.addTitlebarAccessoryViewController(&accessory);
+        self.titlebar.replace(Some(accessory));
     }
 
     pub fn native(&self) -> Option<Retained<NSWindow>> {
@@ -228,6 +293,27 @@ impl Surface {
         }
     }
 
+    pub fn hide_for_desk(&self) {
+        if let Some(window) = self.native() {
+            self.apply_motion_preference();
+            self.motion.borrow_mut().restore();
+            self.hidden.set(true);
+            window.orderOut(None);
+        }
+    }
+
+    pub fn show_from_desk(&self) -> bool {
+        if let Some(window) = self.native()
+            && self.hidden.replace(false)
+            && !window.isMiniaturized()
+        {
+            self.apply_motion_preference();
+            window.orderFront(None);
+            return true;
+        }
+        false
+    }
+
     pub fn front(&self) {
         if self.window.is_closed() != 0 {
             return;
@@ -288,6 +374,7 @@ wrap_task! {
         fn execute(&self) {
             if let Some(surface) = self.surface.upgrade() {
                 surface.fullscreen_ended();
+                Action::SyncBar.later();
             }
         }
     }
@@ -370,6 +457,7 @@ impl Shell {
     }
 
     pub(super) fn close_all(&self) {
+        self.quitting();
         let windows: Vec<_> = self
             .windows
             .borrow()
@@ -417,7 +505,8 @@ impl Shell {
                 self.tabs.borrow_mut().select(id);
             }
         }
-        Action::SyncTasks.later();
+        self.workspace_gone(key);
+        Action::SyncBar.later();
     }
 
     fn can_close_in(&self, key: &str) -> i32 {
@@ -474,6 +563,7 @@ wrap_window_delegate! {
             if active!=0 && let Some(shell)=current() && let Some(surface)=shell.surface_for(&self.key)
                 && let Some(id)=surface.selected.get() && shell.tabs.borrow_mut().select(id) {
                 surface.motion.borrow_mut().restore();
+                Action::SyncBar.later();
             }
         }
         fn on_window_fullscreen_transition(&self,_window:Option<&mut Window>,is_completed:i32) {
@@ -492,6 +582,7 @@ wrap_window_delegate! {
                 }
                 if is_completed == 0 {
                     surface.motion.borrow_mut().native_start(!fullscreen);
+                    Action::SyncBar.later();
                 } else {
                     // Leave the native notification stack before reversing.
                     post_task(ThreadId::UI,Some(&mut FinishFullscreen::new(Rc::downgrade(&surface))));

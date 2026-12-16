@@ -19,8 +19,12 @@ test = false
 cef = { version = "=156.7.0", default-features = false, features = ["dox"] }
 libloading = "0.9"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSEvent", "NSWindow", "NSView", "NSButton", "NSControl", "NSPanel", "NSSavePanel", "NSWorkspace", "NSAccessibility"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSObject", "NSURL", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSEvent", "NSWindow", "NSView", "NSButton", "NSControl", "NSPanel", "NSSavePanel", "NSWorkspace", "NSAccessibility",
+    "objc2-core-foundation", "NSAccessibilityProtocols", "NSAnimation", "NSAnimationContext", "NSApplicationScripting", "NSButtonCell", "NSBox",
+    "NSAlert", "NSColor", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem",
+    "NSLayoutConstraint", "NSViewController", "NSTitlebarAccessoryViewController",
+    "NSScreen", "NSScrollView", "NSVisualEffectView"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSObject", "NSURL", "NSString", "NSData"] }
 
 [dependencies]
 base64 = "0.23.1"
