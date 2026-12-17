@@ -1,0 +1,9 @@
+# Keep text files on LF across platforms.
+* text=auto eol=lf
+
+# Use CRLF for Windows command and PowerShell scripts.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
