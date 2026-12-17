@@ -19,6 +19,7 @@ PLAOC 应用需要在独立的 CEF Renderer、独立的窗口和独立的 Profil
 - 大对象通过描述符传递，Broker 不复制完整内容。
 - 支持文件、图片、视频、下载任务和模型数据的流式访问。
 - 为高频媒体数据保留共享内存 Ring Buffer 扩展点。
+- 在 CEF、WebView2、WKWebView 和 Android WebView 上保持同一套 Broker 协议和权限语义。
 - 提供明确的大小限制、背压、超时、撤销和崩溃回收规则。
 - 保留现有 DWebView MessagePort 作为页面兼容接口，并逐步迁移其大数据路径。
 
@@ -101,6 +102,56 @@ struct IpcEnvelope {
 | 长时间流 | BlobRef + ReadableStream | 支持 Range、取消和背压 |
 | 高频音视频帧 | 共享内存 Ring Buffer | 固定槽位、序号和丢帧策略 |
 | GPU/IOSurface 资源 | 后续原生扩展 | 需要单独的 macOS 资源句柄设计 |
+
+## 跨 WebView 引擎适配
+
+Broker 协议位于 WebView 之上。每个引擎只实现一个薄适配器，把引擎的页面桥接能力映射到统一的 `open`、`request`、`event`、`openStream`、`cancel` 和 `release` 操作。Rust 负责协议、权限、租约、路由和数据段。Windows、Apple 和 Android 的少量原生代码只负责创建 WebView、注册消息回调、传递平台句柄和切回 UI 线程。
+
+| 引擎 | 控制消息 | 大数据和共享内存 | 方案结论 |
+| --- | --- | --- | --- |
+| CEF | Renderer 扩展、CEF 原生进程消息 | `CefSharedMemoryRegion` 可在 CEF 消息侧读取，V8 backing store 需要单独验证 | 当前主实现，先做控制面和 BlobRef |
+| WebView2 | `chrome.webview.postMessage`、`WebMessageReceived`、`postMessageWithAdditionalObjects` | `CoreWebView2SharedBuffer`、`PostSharedBufferToScript`、`sharedbufferreceived` 和 `releaseBuffer` | 原生共享缓冲能力最完整，可作为共享内存参考实现 |
+| WKWebView | `WKScriptMessageHandler`、`WKScriptMessageHandlerWithReply`、`WKUserContentController` | 系统公开页面桥没有 WebView2 同类的共享 ArrayBuffer API。使用自定义 URL scheme、增量 `Data` 回调和 App Group/文件映射作为数据面 | 控制面稳定，大数据走 BlobRef，严格 JS 零拷贝暂不承诺 |
+| Android WebView | `WebMessagePort`、`WebViewCompat`、`WebMessageCompat`、允许来源的 WebMessageListener | AndroidX 可选支持 ArrayBuffer，但 API 以 `byte[]` 交换。`android.os.SharedMemory` 可在原生进程间 mmap 和传递文件描述符，仍需自定义 JS 适配 | 默认 BlobRef，ArrayBuffer 作为能力探测后的中等载荷路径 |
+
+### CEF
+
+CEF 是当前实现的主路径。现有 DWebView MessagePort 继续提供页面兼容能力。新的 Broker 适配器应把小控制消息放到 CEF 的进程消息或 Renderer 扩展，不再把大二进制编码成 Base64 JSON。CEF 公开的 `CefProcessMessage` 同时支持参数列表和共享内存区域读取，但消息不能同时持有两种表示，且公开头文件没有通用的共享内存消息构造函数。因此共享内存阶段需要以实际 CEF 版本和 Rust binding 为准。
+
+### WebView2
+
+WebView2 的控制面使用 `chrome.webview.postMessage` 和 `WebMessageReceived`。消息可使用 JSON 或字符串，页面也可以使用 `postMessageWithAdditionalObjects` 传递 WebView2 支持的附加对象。大数据优先使用 `CoreWebView2SharedBuffer`。宿主通过 `PostSharedBufferToScript` 发布只读或读写权限，页面从 `sharedbufferreceived` 事件的 `getBuffer()` 取得 ArrayBuffer，消费完后调用 `chrome.webview.releaseBuffer()`。
+
+WebView2 共享缓冲区本质上是宿主可控的共享资源。Broker 仍需在共享缓冲区之外维护 capability、租约、目标来源和释放状态。只读缓冲区必须默认使用，避免不可信页面修改共享内容。适配器需要按 WebView2 Runtime 版本探测 `PostSharedBufferToScript` 和附加对象能力，未支持时自动降级到 BlobRef。
+
+### WKWebView
+
+WKWebView 控制面使用 `WKUserContentController` 注册的 `WKScriptMessageHandler`。需要同步回复时使用 `WKScriptMessageHandlerWithReply`。消息 body 经过 Objective-C/Swift 可桥接类型传递，Rust 适配器应使用稳定的二进制信封或 JSON 控制字段，并在原生侧校验来源 frame、content world、模块身份和文档代数。
+
+WKWebView 没有 WebView2 `sharedbufferreceived` 这类公开页面共享缓冲 API。大数据采用 `BlobRef` 和自定义 URL scheme。`WKURLSchemeHandler` 可以多次调用 `WKURLSchemeTask.didReceive(Data)` 增量发送资源，Broker 负责 Range、租约和取消。原生侧可以使用 mmap 或 App Group 文件映射减少 Rust 与平台层复制，但页面拿到 `Data`、Fetch body 或 ArrayBuffer 时仍可能发生一次 WebKit 边界复制。严格 JavaScript 零拷贝需要另行验证 WebKit 私有实现，不能作为公共 API 依赖。
+
+WK 的脚本注入应放在专用 `WKContentWorld`，不要把 Broker 的内部对象写入页面的普通全局环境。每次导航都会生成新的文档代数，旧消息处理器和 BlobRef 必须失效。
+
+### Android WebView
+
+Android API 23 起提供 `WebMessagePort`。AndroidX WebKit 的 `WebViewCompat` 和 `WebMessageCompat` 可以在运行时探测 `POST_WEB_MESSAGE`、`CREATE_WEB_MESSAGE_CHANNEL`、`WEB_MESSAGE_LISTENER` 和 `WEB_MESSAGE_ARRAY_BUFFER`。ArrayBuffer 能力存在时，应用可以发送或接收 ArrayBuffer，但公开 API 的宿主表示是 `byte[]`，不能据此宣称跨进程零拷贝。没有该能力时，控制面使用字符串编码，数据面直接降级到 BlobRef。
+
+Android 原生侧可以使用 `android.os.SharedMemory` 创建、映射、设置只读保护并通过 Parcelable 或文件描述符交给其他原生进程。这个共享段不能直接被普通 WebView JavaScript 读取。要让页面消费它，必须增加受权限控制的 JNI/WebView 适配器，或让页面通过内部 Blob URL/Range 资源读取。默认采用 BlobRef，只有媒体和高频数据基准证明必要时才启用 SharedMemory Ring Buffer。
+
+### 统一适配器接口
+
+Rust 核心不直接依赖任何一个 WebView SDK。平台适配器实现等价于以下接口：
+
+```rust
+trait WebViewIpcAdapter {
+    fn send_control(&self, envelope: &[u8]) -> Result<(), IpcError>;
+    fn publish_blob(&self, descriptor: BlobDescriptor) -> Result<(), IpcError>;
+    fn revoke_document(&self, generation: u64);
+    fn capabilities(&self) -> EngineCapabilities;
+}
+```
+
+`EngineCapabilities` 至少包含 `control_message`、`transferable_ports`、`array_buffer_message`、`shared_buffer_to_js`、`custom_scheme_stream` 和 `native_handle_transfer`。能力是运行时事实，不能只按操作系统名称推断。协议协商结果写入诊断报告，便于比较 CEF、WebView2、WKWebView 和 Android WebView 的实际性能。
 
 CEF 的 `CefProcessMessage` 公开接口提供参数列表和 `CefSharedMemoryRegion` 读取入口，但参数列表和共享内存区域是互斥表示，公开头文件没有一个通用的 `SetSharedMemoryRegion` 构造入口。因此第一版不应假定 Rust 可以直接构造任意 CEF 共享内存消息，而应先实现小控制消息和独立 BlobRef 数据面。
 
@@ -193,6 +244,8 @@ IPC 错误不能泄露未授权应用是否安装、文件绝对路径或其他 
 - CEF 版本和 V8 Sandbox 实测。
 - 音视频帧、丢帧、恢复和崩溃回收验收。
 
+每个引擎都必须先完成控制面和 BlobRef 验收，再单独启用共享缓冲能力。WebView2 可以优先验证原生 SharedBuffer，CEF 验证 CEF ProcessMessage/Renderer 扩展，WKWebView 验证自定义 scheme 流，Android WebView 验证 WebMessageCompat 特性探测和 SharedMemory 原生通道。
+
 ## 验收指标
 
 每个阶段都应记录：
@@ -229,6 +282,7 @@ IPC 错误不能泄露未授权应用是否安装、文件绝对路径或其他 
 3. macOS arm64 上是否采用 IOSurface 或 Metal 资源作为视频帧载荷。
 4. CEF Sandbox 开启时是否可以稳定地把共享段映射为 V8 ArrayBuffer。
 5. 是否需要跨应用的可靠事件日志，还是只提供在线事件和序号检测。
+6. 各平台的最小支持版本和运行时能力矩阵如何冻结，尤其是 WebView2 Runtime、WKWebView 系统版本和 AndroidX WebKit 版本。
 
 ## 参考资料
 
@@ -236,4 +290,10 @@ IPC 错误不能泄露未授权应用是否安装、文件绝对路径或其他 
 - [CEF CefSharedMemoryRegion header](https://github.com/chromiumembedded/cef/blob/master/include/cef_shared_memory_region.h)
 - [CEF CefProcessMessage header](https://github.com/chromiumembedded/cef/blob/master/include/cef_process_message.h)
 - [CEF V8 ArrayBuffer and backing store](https://github.com/chromiumembedded/cef/blob/master/include/cef_v8.h)
+- [WebView2 shared buffer and web message API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2)
+- [WKScriptMessageHandlerWithReply](https://developer.apple.com/documentation/webkit/wkscriptmessagehandlerwithreply)
+- [WKURLSchemeTask](https://developer.apple.com/documentation/webkit/wkurlschemetask)
+- [AndroidX WebMessageCompat](https://developer.android.com/reference/androidx/webkit/WebMessageCompat)
+- [AndroidX WebViewCompat](https://developer.android.com/reference/androidx/webkit/WebViewCompat)
+- [Android SharedMemory](https://developer.android.com/reference/android/os/SharedMemory)
 - [本仓库现有 DWebView MessagePort 规范](https://github.com/kingsword09/jixo-browser/blob/main/openspec/specs/dwebview-message-ports/spec.md)

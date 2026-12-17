@@ -23,6 +23,22 @@ The strict JavaScript ArrayBuffer zero-copy path requires a separate CEF/V8
 experiment because backing-store ownership, sandboxing and renderer handle
 lifetime are independent concerns.
 
+### WebView engine adapters
+
+The protocol is engine-neutral and the native bridge is replaceable. CEF uses
+its renderer extension or process-message path. WebView2 uses web messages and
+can use `CoreWebView2SharedBuffer` when the runtime supports it. WKWebView uses
+`WKScriptMessageHandler` for control and `WKURLSchemeHandler` for incremental
+BlobRef reads because the public script bridge has no WebView2-style shared
+ArrayBuffer API. Android WebView uses AndroidX `WebMessageCompat` and runtime
+feature detection for ArrayBuffer, while Android `SharedMemory` is reserved for
+native mappings that are exposed through a controlled adapter.
+
+Each adapter reports `EngineCapabilities` at runtime. Unsupported features
+fall back in this order: shared buffer, BlobRef stream, transferable or binary
+message, compact control message. The Rust broker never infers capability from
+the platform name alone.
+
 ### Lifecycle and security
 
 Connections are revoked on navigation, window close, profile destruction,

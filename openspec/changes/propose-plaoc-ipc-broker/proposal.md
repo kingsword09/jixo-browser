@@ -14,6 +14,8 @@ high-frequency data.
   generation.
 - Add a tiered data plane using compact control messages, BlobRef streams and a
   future shared-memory Ring Buffer extension.
+- Define engine adapters for CEF, WebView2, WKWebView and Android WebView,
+  including runtime feature detection and safe fallbacks.
 - Define flow control, quotas, lease expiry, crash cleanup and stable errors.
 - Keep the current DWebView MessagePort as a compatibility surface while moving
   large payloads away from Base64 and DevTools JSON.
@@ -38,4 +40,5 @@ This change is a proposal and architecture checkpoint. It does not yet expose
 the production JavaScript API or claim strict JavaScript zero-copy. The first
 implementation should start with the Broker and small control messages, then
 add BlobRef streams, and only then evaluate shared memory against measured
-media workloads.
+media workloads. CEF, WebView2, WKWebView and Android WebView must share the
+same protocol and security semantics while using engine-specific adapters.

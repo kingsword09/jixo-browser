@@ -10,6 +10,8 @@
 - [ ] 2.2 Add request/response, event, cancellation, timeout and stable error routing.
 - [ ] 2.3 Add CEF renderer-to-Browser-Process control-message adapters.
 - [ ] 2.4 Preserve the existing document-scoped MessagePort compatibility path.
+- [ ] 2.5 Define the engine-neutral adapter and runtime capability matrix.
+- [ ] 2.6 Add WebView2, WKWebView and Android WebView adapter design notes and fallback tests.
 
 ## 3. Data plane
 
@@ -17,6 +19,7 @@
 - [ ] 3.2 Add streaming and Range access without exposing host paths.
 - [ ] 3.3 Benchmark Base64, native control messages and BlobRef at five payload sizes.
 - [ ] 3.4 Prototype a shared-memory Ring Buffer behind an explicit capability.
+- [ ] 3.5 Compare WebView2 SharedBuffer, WKWebView custom-scheme streaming and Android SharedMemory paths.
 
 ## 4. Security and acceptance
 

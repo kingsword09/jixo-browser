@@ -61,3 +61,24 @@ transport for large inter-application data.
 
 - **WHEN** an application requests a stream above the control-message threshold
 - **THEN** the broker selects a reference or streaming transport instead of an embedded Base64 payload
+
+### Requirement: Adapt to the selected WebView engine
+
+The host SHALL expose one protocol and security model through engine-specific
+adapters for CEF, WebView2, WKWebView and Android WebView. Each adapter SHALL
+report runtime capabilities and SHALL provide a safe fallback when an engine
+does not support a requested binary or shared-memory feature.
+
+#### Scenario: Use an engine shared buffer
+
+- **WHEN** the WebView runtime reports a supported shared-buffer capability and
+  the capability token grants shared memory
+- **THEN** the broker may use the engine shared-buffer path with an explicit
+  read/write mode and release acknowledgement
+
+#### Scenario: Fall back on WKWebView or an older Android WebView
+
+- **WHEN** the selected engine lacks a public shared-buffer or ArrayBuffer
+  bridge for the requested operation
+- **THEN** the broker uses BlobRef streaming or a bounded binary message and
+  preserves the same identity, permission, lease and quota checks
