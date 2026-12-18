@@ -1,6 +1,8 @@
 "use strict";
 const filter = document.querySelector("#filter");
 const apps = [...document.querySelectorAll(".grid a")];
+const commandKey = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+document.querySelector("#search-shortcut").textContent = `${commandKey} K`;
 
 function updateSearch() {
   const word = filter.value.trim().toLocaleLowerCase();
@@ -12,7 +14,7 @@ function updateSearch() {
 }
 filter.addEventListener("input", updateSearch);
 document.addEventListener("keydown", event => {
-  if (event.metaKey && event.key.toLowerCase() === "k") {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     filter.select();
   } else if (event.key === "Escape") {

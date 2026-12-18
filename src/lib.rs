@@ -9,6 +9,9 @@ pub mod motion;
 pub mod navigation;
 pub mod profile;
 pub mod taskbar;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[path = "windows.rs"]
+pub mod windows;
 use browser_link::Target;
 use modules::Link;
 use profile::ProfileName;
@@ -16,6 +19,7 @@ use profile::ProfileName;
 use std::path::PathBuf;
 
 pub const MAC_CEF_API_HASH: &[u8] = b"e01e9208f887490aa249d57f56761ab9c0c3f7ac";
+pub const WINDOWS_CEF_API_HASH: &[u8] = b"8f211699a44daedd96ae2a89bbf3a8f2abc229f3";
 pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
 
 pub struct LaunchOptions {
@@ -222,8 +226,7 @@ impl LaunchOptions {
         }
         let data_dir = match data_dir {
             Some(path) => path,
-            None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set.")?)
-                .join("Library/Application Support/Fde2e Browser"),
+            None => default_data_dir()?,
         };
         Ok(Self {
             url,
@@ -285,9 +288,35 @@ impl LaunchOptions {
     }
 }
 
+fn default_data_dir() -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .ok_or("LOCALAPPDATA is not set.")?;
+        Ok(PathBuf::from(base).join("Fde2e Browser"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(
+            PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set.")?)
+                .join("Library/Application Support/Fde2e Browser"),
+        )
+    }
+}
+
+extern crate self as fde2e_browser;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_path(name: &str) -> String {
+        std::env::temp_dir()
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
 
     #[test]
     fn ordinary_launch_starts_on_desk_and_urls_stay_direct() {
@@ -314,44 +343,39 @@ mod tests {
 
     #[test]
     fn window_fixture_requires_one_loopback_run_and_a_catalogue() {
+        let data_dir = test_path("fde2e-windows-data");
+        let catalogue = test_path("fde2e-windows-catalogue");
+        let windows_test = format!("--windows-test={catalogue}");
+        let benchmark_test = format!("--benchmark-windows={catalogue}");
         let parse = |mode: &str, extra: &str| {
             LaunchOptions::parse([
-                "--data-dir=/tmp/fde2e-windows".into(),
+                format!("--data-dir={data_dir}"),
                 "--url=http://127.0.0.1:4281/".into(),
                 mode.into(),
                 extra.into(),
             ])
         };
-        let valid = parse("--windows-test=/tmp/test-catalogue", "--profile=window").unwrap();
+        let valid = parse(&windows_test, "--profile=window").unwrap();
         assert!(
             valid.windows_test && valid.smoke && !valid.bundle_test && !valid.benchmark_windows
         );
-        let timed = parse(
-            "--benchmark-windows=/tmp/test-catalogue",
-            "--profile=window",
-        )
-        .unwrap();
+        let timed = parse(&benchmark_test, "--profile=window").unwrap();
         assert!(timed.windows_test && timed.smoke && timed.benchmark_windows);
-        assert!(
-            parse(
-                "--benchmark-windows=/tmp/test-catalogue",
-                "--benchmark-tabs=1"
-            )
-            .is_err()
-        );
-        assert!(LaunchOptions::parse(["--benchmark-windows=/tmp/test-catalogue".into()]).is_err());
+        assert!(parse(&benchmark_test, "--benchmark-tabs=1").is_err());
+        assert!(LaunchOptions::parse([benchmark_test]).is_err());
         assert!(parse("--windows-test=relative", "--profile=window").is_err());
-        assert!(parse("--windows-test=/tmp/test-catalogue", "--open-app=demo.dweb").is_err());
-        assert!(parse("--windows-test=/tmp/test-catalogue", "--navigation-test").is_err());
+        assert!(parse(&windows_test, "--open-app=demo.dweb").is_err());
+        assert!(parse(&windows_test, "--navigation-test").is_err());
     }
 
     #[test]
     fn restricts_benchmark_to_bounded_fresh_loopback_runs() {
+        let data_dir = test_path("fde2e-benchmark");
         let parse = |count: &str, address: &str| {
             LaunchOptions::parse([
                 format!("--benchmark-tabs={count}"),
                 format!("--url={address}"),
-                "--data-dir=/tmp/fde2e-benchmark".into(),
+                format!("--data-dir={data_dir}"),
             ])
         };
         assert!(parse("10", "https://example.org/").is_err());
@@ -368,19 +392,25 @@ mod tests {
             vec!["--open-app=demo.dweb", "--install-manifest=a"],
             vec!["--update-manifest=a", "--url=https://example.org"],
             vec!["--open-app=web.browser.dweb"],
-            vec![
-                "--open-app=demo.dweb",
-                "--bundle-test",
-                "--url=http://127.0.0.1:80/",
-                "--data-dir=/tmp/fde2e",
-            ],
-            vec![
-                "--installed-bundle-test=/tmp/example",
-                "--open-app=demo.dweb",
-            ],
         ] {
             assert!(LaunchOptions::parse(args.into_iter().map(String::from)).is_err());
         }
+        assert!(
+            LaunchOptions::parse([
+                "--open-app=demo.dweb".into(),
+                "--bundle-test".into(),
+                "--url=http://127.0.0.1:80/".into(),
+                format!("--data-dir={}", test_path("fde2e-bundle")),
+            ])
+            .is_err()
+        );
+        assert!(
+            LaunchOptions::parse([
+                format!("--installed-bundle-test={}", test_path("fde2e-installed")),
+                "--open-app=demo.dweb".into(),
+            ])
+            .is_err()
+        );
     }
 
     #[test]
@@ -406,20 +436,21 @@ mod tests {
 
     #[test]
     fn keeps_native_selection_in_the_isolated_manager_flow() {
+        let data_dir = test_path("fde2e-check");
+        let other = test_path("other");
+        let native = test_path("fde2e-native-test");
         let parse = |path: &str| {
             LaunchOptions::parse([
                 format!("--native-manager-test={path}"),
                 "--url=http://127.0.0.1:22123/".into(),
-                "--data-dir=/tmp/fde2e-check".into(),
+                format!("--data-dir={data_dir}"),
             ])
         };
-        assert!(parse("/tmp/other").is_err());
+        assert!(parse(&other).is_err());
         assert!(parse("fde2e-native-relative").is_err());
-        let options = parse("/tmp/fde2e-native-test").unwrap();
+        let options = parse(&native).unwrap();
         assert!(options.smoke && options.native_picker_test && options.manager_test.is_some());
-        assert!(
-            LaunchOptions::parse(["--native-manager-test=/tmp/fde2e-native-test".into()]).is_err()
-        );
+        assert!(LaunchOptions::parse([format!("--native-manager-test={native}")]).is_err());
     }
 
     #[test]
@@ -430,10 +461,11 @@ mod tests {
     #[test]
     fn requires_isolated_loopback_fixture_for_smoke_mode() {
         assert!(LaunchOptions::parse(["--smoke-test".into()]).is_err());
+        let data_dir = format!("--data-dir={}", test_path("fde2e-smoke"));
         let options = LaunchOptions::parse([
             "--smoke-test".into(),
             "--url=http://127.0.0.1:54700/".into(),
-            "--data-dir=/tmp/fde2e-smoke".into(),
+            data_dir.clone(),
         ])
         .unwrap();
         assert!(options.smoke);
@@ -441,7 +473,7 @@ mod tests {
             LaunchOptions::parse([
                 "--smoke-test".into(),
                 "--url=http://127.0.0.1:80@example.org/".into(),
-                "--data-dir=/tmp/fde2e-smoke".into(),
+                data_dir,
             ])
             .is_err()
         );

@@ -1,0 +1,578 @@
+//! Drives the real Windows CEF windows for the isolated desktop acceptance.
+use super::{Action, Command, HOME, Shell, current};
+use crate::windows::SMOKE_PASSED;
+use cef::*;
+use fde2e_browser::{
+    javascript::Outcome,
+    modules::{BROWSER, DESK},
+};
+use std::{
+    cell::{Cell, RefCell},
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+};
+use windows_sys::Win32::UI::{
+    Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
+        SendInput,
+    },
+    WindowsAndMessaging::{
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetWindowPos,
+    },
+};
+
+const ALPHA: &str = "alpha.demo.dweb";
+const BETA: &str = "beta.demo.dweb";
+const GAMMA: &str = "gamma.demo.dweb";
+const DELTA: &str = "delta.demo.dweb";
+
+fn native_click(x: i32, y: i32) -> bool {
+    unsafe {
+        if SetCursorPos(x, y) == 0 {
+            return false;
+        }
+        let event = |flags| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        let click = [
+            event(MOUSEEVENTF_LEFTUP),
+            event(MOUSEEVENTF_LEFTDOWN),
+            event(MOUSEEVENTF_LEFTUP),
+        ];
+        let size = std::mem::size_of::<INPUT>() as i32;
+        SendInput(click.len() as u32, click.as_ptr(), size) == click.len() as u32
+    }
+}
+
+fn raise_test_window(shell: &Shell, key: &str) -> bool {
+    let Some(surface) = shell.surface_for(key) else {
+        return false;
+    };
+    unsafe {
+        SetWindowPos(
+            surface.window.window_handle().0.cast(),
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        ) != 0
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Driver {
+    stage: Cell<u8>,
+    polls: Cell<u16>,
+    pending: Cell<bool>,
+    reply: RefCell<Option<Outcome>>,
+    log_path: RefCell<Option<PathBuf>>,
+}
+
+impl Driver {
+    pub(super) fn report(&self, message: &str) {
+        println!("{message}");
+        if let Some(path) = self.log_path.borrow().as_ref()
+            && let Ok(mut log) = OpenOptions::new().create(true).append(true).open(path)
+        {
+            let _ = writeln!(log, "{message}");
+        }
+    }
+
+    fn advance(&self) {
+        self.stage.set(self.stage.get() + 1);
+        self.polls.set(0);
+        self.pending.set(false);
+        self.reply.take();
+    }
+
+    fn evaluate(&self, shell: &Shell, key: &str, script: &str) -> Option<Outcome> {
+        if let Some(result) = self.reply.take() {
+            self.pending.set(false);
+            return Some(result);
+        }
+        if self.pending.replace(true) {
+            return None;
+        }
+        let Some(tab) = shell
+            .surface_for(key)
+            .and_then(|surface| surface.selected.get())
+            .and_then(|id| shell.tab(id))
+        else {
+            self.pending.set(false);
+            return None;
+        };
+        let Some(browser) = tab.view.browser() else {
+            self.pending.set(false);
+            return None;
+        };
+        self.report(&format!(
+            "Windows acceptance submitted script evaluation for {key}"
+        ));
+        let key = key.to_owned();
+        tab.scripts
+            .evaluate(&browser, script, 5_000, move |result| {
+                if let Some(shell) = current() {
+                    shell.test.report(&format!(
+                        "Windows acceptance script result for {key}: {result:?}"
+                    ));
+                    shell.test.reply.replace(Some(result));
+                    Action::Test.later();
+                }
+            });
+        None
+    }
+
+    fn click_desktop_app(&self, shell: &Shell, id: &str) -> bool {
+        let Some(result) = self.evaluate(
+            shell,
+            DESK,
+            &format!(
+                r##"(()=>{{
+                    const item=document.querySelector('.grid a[data-app="{id}"]');
+                    if(!item || item.hidden || !item.getClientRects().length) throw Error("Missing app");
+                    const r=item.querySelector(".tile").getBoundingClientRect();
+                    return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)];
+                }})()"##
+            ),
+        ) else {
+            return false;
+        };
+        match result {
+            Ok(coords) => {
+                let Some([x, y]) = serde_json::from_str::<[i32; 2]>(&coords).ok() else {
+                    self.report(&format!(
+                        "Windows acceptance could not resolve Desk app coordinates: {coords}"
+                    ));
+                    return false;
+                };
+                let Some(tab) = shell
+                    .surface_for(DESK)
+                    .and_then(|surface| surface.selected.get())
+                    .and_then(|id| shell.tab(id))
+                else {
+                    self.report("Windows acceptance could not resolve the Desk browser view");
+                    return false;
+                };
+                let bounds = tab.view.bounds_in_screen();
+                let scale = tab
+                    .view
+                    .window()
+                    .and_then(|window| window.display())
+                    .map_or(1.0, |display| display.device_scale_factor());
+                let screen_x = ((bounds.x + x) as f32 * scale).round() as i32;
+                let screen_y = ((bounds.y + y) as f32 * scale).round() as i32;
+                self.report(&format!(
+                    "Windows Desk click geometry window={:?} window_screen={:?} view={:?} view_screen={bounds:?} scale={scale}",
+                    tab.surface.window.bounds(),
+                    tab.surface.window.bounds_in_screen(),
+                    tab.view.bounds(),
+                ));
+                if let Some(host) = tab.view.browser().and_then(|browser| browser.host()) {
+                    let event = MouseEvent { x, y, modifiers: 0 };
+                    host.send_mouse_move_event(Some(&event), 0);
+                    host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, 1);
+                    host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, 1);
+                }
+                if native_click(screen_x, screen_y) {
+                    self.report(&format!(
+                        "Windows acceptance clicked the Desk app tile at {screen_x},{screen_y}"
+                    ));
+                    true
+                } else {
+                    self.report("Windows acceptance could not inject a Desk pointer click");
+                    false
+                }
+            }
+            Err(error) => {
+                self.report(&format!(
+                    "Windows acceptance Desk evaluation failed: {error}"
+                ));
+                false
+            }
+        }
+    }
+
+    fn request_taskbar_click(&self, shell: &Shell, key: &str, close: bool) -> bool {
+        let Some((x, y)) = super::taskbar::click_point(shell, key, close) else {
+            return false;
+        };
+        if !native_click(x, y) {
+            return false;
+        }
+        self.report(&format!(
+            "Windows acceptance sent a native pointer click to the taskbar {key} {} control",
+            if close { "close" } else { "switch" }
+        ));
+        true
+    }
+
+    fn ready(shell: &Shell, key: &str, title: &str) -> bool {
+        shell
+            .surface_for(key)
+            .and_then(|surface| surface.selected.get().map(|id| (surface, id)))
+            .and_then(|(surface, id)| shell.tab(id).map(|tab| (surface, tab)))
+            .is_some_and(|(surface, tab)| {
+                tab.title == title
+                    && tab.view.is_visible() != 0
+                    && tab
+                        .view
+                        .browser()
+                        .is_some_and(|browser| browser.is_loading() == 0)
+                    && surface.window.is_closed() == 0
+            })
+    }
+
+    fn front(shell: &Shell, key: &str) -> bool {
+        shell.active().is_some_and(|tab| tab.surface.key == key)
+    }
+
+    pub(super) fn step(&self, shell: &Shell) {
+        if !shell.options.windows_test {
+            return;
+        }
+        if self.stage.get() == u8::MAX {
+            return;
+        }
+        if self.log_path.borrow().is_none() {
+            let path = shell.options.data_dir.join("windows-acceptance.log");
+            let _ = std::fs::write(&path, "Windows acceptance started\n");
+            self.log_path.replace(Some(path));
+        }
+        let stage = self.stage.get();
+        let mut advanced = false;
+        match stage {
+            0 if Self::ready(shell, DESK, "Dweb 桌面")
+                && Self::front(shell, DESK)
+                && shell.windows.borrow().len() == 1
+                && shell.surface_for(DESK).is_some()
+                && shell.taskbar.borrow().is_none() =>
+            {
+                if !raise_test_window(shell, DESK) {
+                    self.fail("Could not raise the isolated Desk window for pointer testing");
+                    return;
+                }
+                let result = self.evaluate(
+                    shell,
+                    DESK,
+                    r##"(() => {
+                        if(!isSecureContext || "updateTasks" in window ||
+                           location.origin!=="https://desk.browser.dweb" ||
+                           document.querySelectorAll(".grid a").length<4 ||
+                           document.querySelector("nav,footer") ||
+                           !Array.from(document.images).every(i=>i.complete && i.naturalWidth>0)) return false;
+                        const field=document.querySelector("#filter");
+                        const find=word=>{
+                            field.value=word;
+                            field.dispatchEvent(new Event("input"));
+                            return [...document.querySelectorAll(".grid a:not([hidden])")].map(a=>a.dataset.app).join(",");
+                        };
+                        const result=find("笔记")==="alpha.demo.dweb" &&
+                            find("BETA.DEMO")==="beta.demo.dweb" &&
+                            !find("absent") && !document.querySelector("#empty").hidden;
+                        find("");return result;
+                    })()"##,
+                );
+                if let Some(Ok(value)) = result {
+                    if value != "true" {
+                        self.fail("Desk rendering or local search did not match the fixture");
+                        return;
+                    }
+                    self.report(
+                        "Windows Desk grid, bundled icons, search and one-window startup confirmed",
+                    );
+                    if shell.open(HOME).is_none() {
+                        self.fail("Could not open the browser window");
+                        return;
+                    }
+                    advanced = true;
+                } else if result.is_some() {
+                    self.fail("Desk renderer evaluation failed");
+                    return;
+                }
+            }
+            1 if Self::ready(shell, BROWSER, "Dweb Browser") && Self::front(shell, BROWSER) => {
+                if !raise_test_window(shell, BROWSER) {
+                    self.fail("Could not raise the isolated browser window for pointer testing");
+                    return;
+                }
+                let Some(status) = super::taskbar::status(shell) else {
+                    self.fail("The floating taskbar was not created");
+                    return;
+                };
+                if !status.visible
+                    || status.active
+                    || !status.topmost
+                    || !status.no_activate
+                    || !status.tool_window
+                    || status.items != [BROWSER]
+                    || status.child_views != 2
+                    || status.bounds.width < 240
+                    || status.bounds.height < 60
+                {
+                    self.fail(&format!("Unexpected Windows taskbar state: {}x{}, visible {}, active {}, topmost {}, no-activate {}, items {:?}, views {}",
+                        status.bounds.width, status.bounds.height, status.visible, status.active,
+                        status.topmost, status.no_activate, status.items, status.child_views));
+                    return;
+                }
+                self.report(
+                    "Windows floating taskbar is topmost, non-activating and linked to the browser",
+                );
+                shell.navigate(&shell.options.url);
+                advanced = true;
+            }
+            2 if Self::ready(shell, BROWSER, "Window fixture") && Self::front(shell, BROWSER) => {
+                if !shell.focus_surface(DESK) {
+                    self.fail("Could not return to Desk");
+                    return;
+                }
+                advanced = true;
+            }
+            3 if Self::ready(shell, DESK, "Dweb 桌面") && Self::front(shell, DESK) => {
+                if !raise_test_window(shell, DESK) {
+                    self.fail("Could not raise Desk before opening its app tile");
+                    return;
+                }
+                advanced = self.click_desktop_app(shell, ALPHA);
+            }
+            4 if Self::ready(shell, ALPHA, "拾光笔记")
+                && Self::front(shell, ALPHA)
+                && shell.windows.borrow().len() == 3 =>
+            {
+                if !raise_test_window(shell, ALPHA) {
+                    self.fail("Could not raise the isolated app window");
+                    return;
+                }
+                let Some(status) = super::taskbar::status(shell) else {
+                    self.fail("The taskbar disappeared after opening an app");
+                    return;
+                };
+                if status.items.len() != 2
+                    || !status.items.iter().any(|key| key == BROWSER)
+                    || !status.items.iter().any(|key| key == ALPHA)
+                {
+                    self.fail(&format!(
+                        "The second app was not registered with the taskbar: {:?}",
+                        status.items
+                    ));
+                    return;
+                }
+                self.report(
+                    "Secondary app window registered with an independent live browser view",
+                );
+                if !shell.activate_app(BETA, false) {
+                    self.fail("Could not open the second installed app");
+                    return;
+                }
+                advanced = true;
+            }
+            5 if Self::ready(shell, BETA, "晴雨")
+                && Self::front(shell, BETA)
+                && shell.windows.borrow().len() == 4 =>
+            {
+                if !shell.activate_app(GAMMA, false) {
+                    self.fail("Could not open the third installed app");
+                    return;
+                }
+                advanced = true;
+            }
+            6 if Self::ready(shell, GAMMA, "蒲公英")
+                && Self::front(shell, GAMMA)
+                && shell.windows.borrow().len() == 5 =>
+            {
+                if !shell.activate_app(DELTA, false) {
+                    self.fail("Could not open the fourth installed app");
+                    return;
+                }
+                advanced = true;
+            }
+            7 if Self::ready(shell, DELTA, "远山")
+                && Self::front(shell, DELTA)
+                && shell.windows.borrow().len() == 6 =>
+            {
+                let Some(status) = super::taskbar::status(shell) else {
+                    self.fail("The taskbar disappeared while opening app windows");
+                    return;
+                };
+                self.report(&format!(
+                    "Taskbar bounds={:?}, app entries={}, horizontal scrollbar={}",
+                    status.bounds,
+                    status.items.len(),
+                    status.horizontal_scrollbar
+                ));
+                if status.items.len() != 5
+                    || status.items.first().map(String::as_str) != Some(DELTA)
+                    || !(900..=960).contains(&status.bounds.width)
+                {
+                    self.fail(&format!(
+                        "Five taskbar entries did not fit within the work area: items {:?}, scrollbar {}, bounds {:?}",
+                        status.items, status.horizontal_scrollbar, status.bounds
+                    ));
+                    return;
+                }
+                self.report(
+                    "Taskbar showed five independent app windows within a bounded native switcher",
+                );
+                self.report("WINDOW_TEST_SINGLE_INSTANCE");
+                if !shell.focus_surface(BROWSER) {
+                    self.fail("Could not focus the browser window after bounded taskbar layout");
+                    return;
+                }
+                advanced = true;
+            }
+            8 if Self::ready(shell, BROWSER, "Window fixture")
+                && Self::front(shell, BROWSER)
+                && shell
+                    .surface_for(ALPHA)
+                    .is_some_and(|surface| surface.window.is_visible() != 0) =>
+            {
+                if !self.request_taskbar_click(shell, DESK, false) {
+                    self.fail("Could not resolve the Desk taskbar control");
+                    return;
+                }
+                advanced = true;
+            }
+            9 if Self::front(shell, DESK)
+                && shell
+                    .surface_for(BROWSER)
+                    .is_some_and(|surface| surface.window.is_visible() == 0)
+                && [ALPHA, BETA, GAMMA, DELTA].iter().all(|key| {
+                    shell
+                        .surface_for(key)
+                        .is_some_and(|surface| surface.window.is_visible() == 0)
+                }) =>
+            {
+                let Some(status) = super::taskbar::status(shell) else {
+                    self.fail("The taskbar disappeared while Desk was showing");
+                    return;
+                };
+                if status.hidden != 5 || !status.visible {
+                    self.fail(&format!(
+                        "Workspace hide state was incomplete, hidden {}",
+                        status.hidden
+                    ));
+                    return;
+                }
+                self.report("Taskbar Desk control hid all five app windows without closing them");
+                if !self.request_taskbar_click(shell, DESK, false) {
+                    self.fail("Could not resolve the Desk restore control");
+                    return;
+                }
+                advanced = true;
+            }
+            10 if Self::front(shell, BROWSER)
+                && [BROWSER, ALPHA, BETA, GAMMA, DELTA].iter().all(|key| {
+                    shell
+                        .surface_for(key)
+                        .is_some_and(|surface| surface.window.is_visible() != 0)
+                }) =>
+            {
+                self.report(
+                    "Taskbar restored the original browser workspace and retained all five app windows",
+                );
+                if !shell.focus_surface(ALPHA) {
+                    self.fail("Could not focus the installed app window");
+                    return;
+                }
+                shell.perform(Action::Minimize);
+                advanced = true;
+            }
+            11 if shell
+                .surface_for(ALPHA)
+                .is_some_and(|surface| surface.window.is_minimized() != 0) =>
+            {
+                if !shell.focus_surface(ALPHA) {
+                    self.fail("Could not restore the minimized app window");
+                    return;
+                }
+                advanced = true;
+            }
+            12 if Self::front(shell, ALPHA)
+                && shell.surface_for(ALPHA).is_some_and(|surface| {
+                    surface.window.is_visible() != 0 && surface.window.is_minimized() == 0
+                }) =>
+            {
+                self.report("Taskbar restored a minimized application window");
+                if let Some(surface) = shell.surface_for(ALPHA) {
+                    surface.window.close();
+                }
+                advanced = true;
+            }
+            13 if shell.surface_for(ALPHA).is_none()
+                && super::taskbar::status(shell)
+                    .is_some_and(|status| !status.items.iter().any(|key| key == ALPHA)) =>
+            {
+                self.report(
+                    "Closing the app retired its taskbar entry and preserved the other windows",
+                );
+                if !self.request_taskbar_click(shell, DESK, false) {
+                    self.fail("Could not resolve the Desk workspace control");
+                    return;
+                }
+                advanced = true;
+            }
+            14 if Self::front(shell, DESK)
+                && shell
+                    .surface_for(BROWSER)
+                    .is_some_and(|surface| surface.window.is_visible() == 0) =>
+            {
+                shell.perform(Action::CloseWindow);
+                advanced = true;
+            }
+            15 if shell.surface_for(DESK).is_none()
+                && super::taskbar::status(shell).is_none()
+                && Self::ready(shell, BROWSER, "Window fixture")
+                && Self::front(shell, BROWSER) =>
+            {
+                self.report(
+                    "Closing Desk restored the remaining browser workspace and removed the taskbar",
+                );
+                self.report("Windows acceptance passed");
+                self.stage.set(u8::MAX);
+                SMOKE_PASSED.set(true);
+                Action::Quit.later();
+                return;
+            }
+            _ => {}
+        }
+        if advanced {
+            self.advance();
+        } else {
+            let polls = self.polls.get() + 1;
+            self.polls.set(polls);
+            if polls > 120 {
+                let active = shell
+                    .active()
+                    .map(|tab| (tab.surface.key.clone(), tab.title));
+                self.fail(&format!(
+                    "Windows acceptance stage {stage} timed out, active {active:?}, windows {:?}",
+                    shell.windows.borrow().keys().collect::<Vec<_>>()
+                ));
+                return;
+            }
+        }
+        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+    }
+
+    fn fail(&self, message: &str) {
+        self.report(&format!("Windows acceptance failed: {message}"));
+        Action::Quit.later();
+    }
+}
+
+pub(super) fn shutdown_complete(options: &super::LaunchOptions) {
+    if options.windows_test {
+        let path = options.data_dir.join("windows-acceptance.log");
+        if let Ok(mut log) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(log, "CEF shutdown completed");
+        }
+    }
+}

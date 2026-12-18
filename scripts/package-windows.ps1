@@ -1,0 +1,136 @@
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path -Parent $PSScriptRoot)
+
+$target = 'x86_64-pc-windows-msvc'
+$archiveName = 'cef_binary_156.0.31+ge603d97+chromium-156.0.8078.100_windows64_minimal.tar.bz2'
+$archiveSha256 = 'C691636862B5F6BAB05E76D77BD1B57799659552A25A5BC8B7EAA365DE6E63FD'
+$archiveStem = $archiveName.Substring(0, $archiveName.Length - '.tar.bz2'.Length)
+$cache = Join-Path $PWD '.cache\cef'
+$official = Join-Path $cache $archiveStem
+$archive = Join-Path $cache $archiveName
+$dist = Join-Path $PWD 'dist'
+$staging = Join-Path $dist ('.windows-package-' + [guid]::NewGuid().ToString('N'))
+$published = Join-Path $dist 'Fde2e Browser Windows x64'
+
+New-Item -ItemType Directory -Path $cache -Force | Out-Null
+New-Item -ItemType Directory -Path $dist -Force | Out-Null
+
+if (-not (Test-Path -LiteralPath $official -PathType Container)) {
+    if ($env:FDE2E_CEF_ARCHIVE) {
+        $archive = [System.IO.Path]::GetFullPath($env:FDE2E_CEF_ARCHIVE)
+    } elseif (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+        $url = "https://cef-builds.spotifycdn.com/$archiveName"
+        & curl.exe --fail --show-error --silent --location --retry 3 --output $archive $url
+        if ($LASTEXITCODE -ne 0) { throw "CEF download failed with exit code $LASTEXITCODE" }
+    }
+
+    if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+        throw "CEF archive was not found at $archive"
+    }
+    $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    if ($actualHash -ne $archiveSha256) {
+        throw "CEF archive SHA-256 mismatch. Expected $archiveSha256, got $actualHash"
+    }
+    & tar.exe -xjf $archive -C $cache
+    if ($LASTEXITCODE -ne 0) { throw "CEF extraction failed with exit code $LASTEXITCODE" }
+}
+
+$release = Join-Path $official 'Release'
+$resources = Join-Path $official 'Resources'
+$importLibrary = Join-Path $release 'libcef.lib'
+if (-not (Test-Path -LiteralPath $importLibrary -PathType Leaf)) {
+    throw "The pinned CEF package is missing $importLibrary"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $resources 'locales') -PathType Container)) {
+    throw 'The pinned CEF package is missing its locale resources.'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $official 'bootstrap.exe') -PathType Leaf)) {
+    throw 'The pinned CEF package is missing its official Windows GUI bootstrap.'
+}
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+    throw 'Visual Studio Build Tools could not be located. Install the MSVC x64 tools and CMake.'
+}
+$vsInstall = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+if ([string]::IsNullOrWhiteSpace($vsInstall)) {
+    throw 'Visual Studio Build Tools with the x64 MSVC compiler are required.'
+}
+$vsDevCmd = Join-Path $vsInstall 'Common7\Tools\VsDevCmd.bat'
+$environmentLines = @(& $env:ComSpec /d /s /c ('call "' + $vsDevCmd + '" -no_logo -arch=x64 -host_arch=x64 && set'))
+if ($LASTEXITCODE -ne 0) { throw 'Could not load the Visual Studio x64 build environment.' }
+foreach ($line in $environmentLines) {
+    $separator = $line.IndexOf('=')
+    if ($separator -gt 0) {
+        $name = $line.Substring(0, $separator)
+        $value = $line.Substring($separator + 1)
+        Set-Item -LiteralPath "Env:$name" -Value $value
+    }
+}
+
+$env:CEF_PATH = $official
+$env:FDE2E_CEF_WINDOWS_LIB_DIR = $release
+$env:FDE2E_CEF_WINDOWS_BOOTSTRAP = '1'
+Write-Output "Building $target with the pinned CEF 156.0.31 bootstrap runtime."
+cargo build --locked --release --target $target --lib
+if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE" }
+
+$metadata = cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed.' }
+$library = Join-Path $metadata.target_directory "$target\release\fde2e_browser.dll"
+if (-not (Test-Path -LiteralPath $library -PathType Leaf)) {
+    throw "The release library was not produced at $library"
+}
+$exports = & dumpbin.exe /exports $library
+if ($LASTEXITCODE -ne 0 -or -not ($exports | Select-String -SimpleMatch 'RunWinMain')) {
+    throw 'The CEF GUI bootstrap entry point RunWinMain is missing from the Windows library.'
+}
+
+New-Item -ItemType Directory -Path $staging | Out-Null
+try {
+    Copy-Item -LiteralPath (Join-Path $official 'bootstrap.exe') -Destination (Join-Path $staging 'Fde2e Browser.exe')
+    Copy-Item -LiteralPath $library -Destination (Join-Path $staging 'Fde2e Browser.dll')
+    Get-ChildItem -LiteralPath $release -File | Where-Object {
+        $_.Extension -notin @('.lib', '.pdb', '.exp', '.obj', '.ilk')
+    } | Copy-Item -Destination $staging
+    Get-ChildItem -LiteralPath $resources -Force | Copy-Item -Destination $staging -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $official 'LICENSE.txt') -Destination (Join-Path $staging 'CEF-LICENSE.txt')
+    $credits = Join-Path $official 'CREDITS.html'
+    if (Test-Path -LiteralPath $credits -PathType Leaf) {
+        Copy-Item -LiteralPath $credits -Destination (Join-Path $staging 'CEF-CREDITS.html')
+    }
+    @'
+Fde2e Browser Windows x64
+
+Run Fde2e Browser.exe. Keep its matching DLL, CEF runtime files, resource packs and locales folder together.
+The official CEF GUI bootstrap supplies the sandbox information without opening a console window.
+'@ | Set-Content -LiteralPath (Join-Path $staging 'README.txt') -Encoding utf8
+
+    if (Test-Path -LiteralPath $published -PathType Container) {
+        $previous = Join-Path $dist ('.windows-package-previous-' + [guid]::NewGuid().ToString('N'))
+        Move-Item -LiteralPath $published -Destination $previous
+        try {
+            Move-Item -LiteralPath $staging -Destination $published
+        } catch {
+            Move-Item -LiteralPath $previous -Destination $published
+            throw
+        }
+        $resolvedDist = [System.IO.Path]::GetFullPath($dist).TrimEnd('\') + '\'
+        $resolvedPrevious = [System.IO.Path]::GetFullPath($previous)
+        if (-not $resolvedPrevious.StartsWith($resolvedDist, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Refusing to remove a previous package outside dist.'
+        }
+        Remove-Item -LiteralPath $resolvedPrevious -Recurse -Force
+    } else {
+        Move-Item -LiteralPath $staging -Destination $published
+    }
+    Write-Output "Package written to $published"
+} finally {
+    if (Test-Path -LiteralPath $staging -PathType Container) {
+        $resolvedDist = [System.IO.Path]::GetFullPath($dist).TrimEnd('\') + '\'
+        $resolvedStaging = [System.IO.Path]::GetFullPath($staging)
+        if ($resolvedStaging.StartsWith($resolvedDist, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Remove-Item -LiteralPath $resolvedStaging -Recurse -Force
+        }
+    }
+}
