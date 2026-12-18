@@ -1,23 +1,17 @@
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
+use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use cef::*;
 use url::Url;
 
 fn submit(shell: &Shell, link: &str) {
     shell.perform(Action::Edit);
-    shell
-        .surface()
-        .controls
-        .address
-        .set_text(Some(&CefString::from(link)));
-    shell.surface().window.send_key_press(13, 0);
+    shell.surface().controls.address.set_text(link);
+    shell.surface().send_key_press(13);
 }
 
 impl Driver {
     pub(super) fn routes_step(&self, shell: &Shell) {
         let Some(tab) = shell.active() else { return };
-        let Some(browser) = tab.view.browser() else {
-            return;
-        };
+        let browser = tab.browser.clone();
         let stage = self.stage.get();
         let count = shell.tabs.borrow().entries().len();
         let id = browser.identifier();
@@ -57,7 +51,7 @@ impl Driver {
             }
             5 if self.polls.get() >= 2
                 && title == "route-fourth"
-                && shell.surface().controls.address.has_focus() != 0 =>
+                && shell.surface().controls.address.has_focus() =>
             {
                 let mut url = Url::parse("dweb://openinbrowser").unwrap();
                 url.query_pairs_mut()
@@ -113,6 +107,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), 75);
     }
 }

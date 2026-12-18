@@ -8,7 +8,7 @@ mod ports;
 mod profiles;
 mod routes;
 mod windows;
-use super::{Action, Command, HOME, SMOKE_PASSED, Shell};
+use super::{Action, HOME, SMOKE_PASSED, Shell, command_task};
 use cef::*;
 use fde2e_browser::library::{Page, downloads::Status};
 use std::cell::Cell;
@@ -143,9 +143,7 @@ impl Driver {
             return;
         }
         let Some(tab) = shell.active() else { return };
-        let Some(browser) = tab.view.browser() else {
-            return;
-        };
+        let browser = tab.browser.clone();
         let count = shell.tabs.borrow().entries().len();
         let id = browser.identifier();
         let stage = self.stage.get();
@@ -162,9 +160,13 @@ impl Driver {
             println!("Navigation stage {stage}, {count} tabs, selected {id}, title {title}");
         }
         match stage {
-            1 if title == "nav-first" && count == 1 && tab.view.is_drawn() != 0 => {
-                let area = shell.surface().content.bounds();
-                let bar = shell.surface().controls.strip_bounds();
+            1 if title == "nav-first"
+                && count == 1
+                && tab.surface.browser_is_drawn(&tab.browser) =>
+            {
+                let surf = shell.surface();
+                let area = surf.controls.viewport_bounds(&surf);
+                let bar = surf.controls.strip_bounds(&surf);
                 println!("Page bounds {area:?}, tab strip {bar:?}");
                 if bar.height != 60 || bar.y < area.y + area.height || area.height < 200 {
                     eprintln!("Incorrect CEF page or tab strip layout");
@@ -181,20 +183,16 @@ impl Driver {
                 shell.perform(Action::Select(id));
                 self.advance();
             }
-            2 if shell.surface().controls.address.has_focus() != 0 => {
-                let address = CefString::from(&shell.surface().controls.address.text()).to_string();
+            2 if shell.surface().controls.address.has_focus() => {
+                let address = shell.surface().controls.address.text();
                 if address != shell.options.url {
                     eprintln!("Address editor does not show the current URL");
                     Action::Quit.later();
                     return;
                 }
                 let url = address.trim_end_matches("/first").to_owned() + "/second";
-                shell
-                    .surface()
-                    .controls
-                    .address
-                    .set_text(Some(&CefString::from(url.as_str())));
-                shell.surface().window.send_key_press(13, 0);
+                shell.surface().controls.address.set_text(url.as_str());
+                shell.surface().send_key_press(13);
                 self.advance();
             }
             3 if title == "nav-second" && browser.can_go_back() != 0 => {
@@ -381,24 +379,24 @@ impl Driver {
                     Action::Quit.later();
                     return;
                 }
-                shell.surface().window.set_size(Some(&Size {
-                    width: 520,
-                    height: 480,
-                }));
+                shell.surface().set_size(520, 480);
                 self.advance();
             }
-            30 if shell.surface().content.size().width == 520
-                && shell.surface().controls.strip_bounds().width == 520
-                && shell.surface().controls.strip_bounds().height == 60 =>
+            30 if {
+                let s = shell.surface();
+                s.controls.viewport_bounds(&s).width == 520
+                    && s.controls.strip_bounds(&s).width == 520
+                    && s.controls.strip_bounds(&s).height == 60
+            } =>
             {
-                shell.surface().window.set_size(Some(&Size {
-                    width: 1100,
-                    height: 740,
-                }));
+                shell.surface().set_size(1100, 740);
                 self.advance();
             }
-            31 if shell.surface().content.size().width == 1100
-                && shell.surface().controls.strip_bounds().width == 1100 =>
+            31 if {
+                let s = shell.surface();
+                s.controls.viewport_bounds(&s).width == 1100
+                    && s.controls.strip_bounds(&s).width == 1100
+            } =>
             {
                 shell.perform(Action::New);
                 self.advance();
@@ -424,6 +422,6 @@ impl Driver {
                 }
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), 75);
     }
 }

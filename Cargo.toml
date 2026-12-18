@@ -27,7 +27,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAp
     "NSAlert", "NSColor", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem",
     "NSLayoutConstraint", "NSViewController", "NSTitlebarAccessoryViewController",
     "NSScreen", "NSScrollView", "NSVisualEffectView"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSObject", "NSURL", "NSString", "NSData"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSObject", "NSURL", "NSString", "NSData", "NSNotification", "NSRunLoop", "NSTimer", "NSGeometry"] }
+dispatch2 = "0.3"
+nsh-platform-macos = { version = "0.10.1", default-features = false }
 
 [target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
 cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
@@ -42,12 +44,17 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+nsh-platform-windows = { version = "0.10.1", default-features = false }
 
 [dependencies]
 base64 = "0.23.1"
 sha2 = "0.10.9"
 getrandom = "0.4"
 rusqlite = "0.37"
+nsh-base = { version = "0.10.1", default-features = false }
+nsh-core = "0.10.1"
+nsh-engine = { version = "0.10.1", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 url = "2.5"
 percent-encoding = "2"

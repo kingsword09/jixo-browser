@@ -1,5 +1,5 @@
 //! The fixture checks both DOM storage and cookies on a single loopback origin.
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
+use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use cef::*;
 use fde2e_browser::profile::ProfileName;
 use std::path::Path;
@@ -7,9 +7,7 @@ use std::path::Path;
 impl Driver {
     pub(super) fn profile_step(&self, shell: &Shell) {
         let Some(tab) = shell.active() else { return };
-        let Some(browser) = tab.view.browser() else {
-            return;
-        };
+        let browser = tab.browser.clone();
         let Some(context) = browser.host().and_then(|host| host.request_context()) else {
             return;
         };
@@ -142,7 +140,7 @@ impl Driver {
                 && browser.identifier() == self.original.get()
                 && *profile == named
                 && title == "scope-named"
-                && tab.view.is_drawn() != 0 =>
+                && tab.surface.browser_is_drawn(&tab.browser) =>
             {
                 if let Some(frame) = browser.main_frame() {
                     frame.execute_java_script(
@@ -174,6 +172,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 80);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), 80);
     }
 }

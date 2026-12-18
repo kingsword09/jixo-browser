@@ -1,4 +1,4 @@
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
+use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::current;
 use cef::*;
 use fde2e_browser::modules::DIRECTORY;
@@ -32,9 +32,7 @@ const QUERY: &str = r#"(async () => {
 impl Driver {
     pub(super) fn modules_step(&self, shell: &Shell) {
         let Some(tab) = shell.active() else { return };
-        let Some(browser) = tab.view.browser() else {
-            return;
-        };
+        let browser = tab.browser.clone();
         let title = tab.title.as_str();
         let ready = browser.is_loading() == 0;
         let stage = self.stage.get();
@@ -83,8 +81,8 @@ impl Driver {
                     .surface()
                     .controls
                     .address
-                    .set_text(Some(&CefString::from("file://dns.std.dweb/")));
-                shell.surface().window.send_key_press(13, 0);
+                    .set_text("file://dns.std.dweb/");
+                shell.surface().send_key_press(13);
             }
             7 if ready
                 && tab.session.profile.is_private()
@@ -111,6 +109,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), 75);
     }
 }

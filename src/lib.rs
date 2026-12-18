@@ -10,6 +10,7 @@ pub mod motion;
 pub mod navigation;
 pub mod profile;
 pub mod taskbar;
+pub mod ui;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 #[path = "windows.rs"]
 pub mod windows;

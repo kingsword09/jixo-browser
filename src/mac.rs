@@ -2,30 +2,169 @@ mod shell;
 
 use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use cef::*;
-use fde2e_browser::{LaunchOptions, MAC_CEF_API_HASH};
+use dispatch2::DispatchQueue;
+use fde2e_browser::{
+    LaunchOptions, MAC_CEF_API_HASH,
+    engine::cef::pump::{ExternalMessagePump, PumpAction},
+};
 use objc2::{
-    DefinedClass, define_class, extern_methods, msg_send,
+    DefinedClass, MainThreadMarker, define_class, extern_methods, msg_send,
     rc::Retained,
     runtime::{AnyObject, Bool},
 };
-use objc2_app_kit::{NSApplication, NSEvent};
-use std::{cell::Cell, ffi::CStr, ptr, rc::Rc};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType,
+};
+use objc2_foundation::{NSPoint, NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+    ptr,
+    rc::Rc,
+    sync::OnceLock,
+    time::Duration,
+};
+
+static PUMP: OnceLock<ExternalMessagePump> = OnceLock::new();
+
+fn pump() -> &'static ExternalMessagePump {
+    PUMP.get_or_init(ExternalMessagePump::new)
+}
 
 thread_local! {
     static BROWSERS: Cell<usize> = const { Cell::new(0) };
     static FAILED: Cell<bool> = const { Cell::new(false) };
     static SMOKE_PASSED: Cell<bool> = const { Cell::new(false) };
+    static PUMP_TIMER: RefCell<Option<Retained<NSTimer>>> = const { RefCell::new(None) };
+    static PUMP_HEARTBEAT: RefCell<Option<Retained<NSTimer>>> = const { RefCell::new(None) };
+    static LOOP_STOPPED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) static ACCOUNTED_BROWSERS: OnceLock<std::sync::Mutex<std::collections::HashSet<i32>>> =
+    OnceLock::new();
+
+pub(crate) fn stop_message_loop() {
+    if LOOP_STOPPED.replace(true) {
+        return;
+    }
+    apply_pump_action_main(pump().stop());
+    stop_pump_heartbeat();
+    let app = DesktopApplication::shared_application();
+    app.stop(None);
+    // Post a benign application-defined event so `NSApplication::run` wakes
+    // immediately from its event wait instead of stalling until the next input.
+    if let Some(event) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        NSPoint::new(0.0, 0.0),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        0,
+        0,
+    ) {
+        app.postEvent_atStart(&event, true);
+    }
+}
+
+pub(crate) fn schedule_pump_work(delay_ms: i64) {
+    if MainThreadMarker::new().is_some() {
+        apply_pump_action_main(pump().schedule(delay_ms));
+    } else {
+        DispatchQueue::main().exec_async(move || {
+            apply_pump_action_main(pump().schedule(delay_ms));
+        });
+    }
+}
+
+fn cancel_timer() {
+    if let Some(timer) = PUMP_TIMER.take() {
+        timer.invalidate();
+    }
+}
+
+fn start_pump_heartbeat() {
+    let app = DesktopApplication::shared_application();
+    let timer = unsafe {
+        NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            1.0 / 30.0,
+            &app,
+            objc2::sel!(fde2ePumpHeartbeat:),
+            None,
+            true,
+        )
+    };
+    unsafe {
+        NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+    }
+    PUMP_HEARTBEAT.replace(Some(timer));
+}
+
+fn stop_pump_heartbeat() {
+    if let Some(timer) = PUMP_HEARTBEAT.take() {
+        timer.invalidate();
+    }
+}
+
+fn apply_pump_action_main(action: PumpAction) {
+    match action {
+        PumpAction::Noop => {}
+        PumpAction::CancelAll => cancel_timer(),
+        PumpAction::DispatchImmediate => {
+            cancel_timer();
+            DispatchQueue::main().exec_async(|| perform_pump_work(false));
+        }
+        PumpAction::ScheduleTimer(duration) => {
+            cancel_timer();
+            arm_timer(duration, true);
+        }
+    }
+}
+
+fn arm_timer(duration: Duration, from_timer: bool) {
+    if !pump().is_active() {
+        return;
+    }
+    let app = DesktopApplication::shared_application();
+    let sel = if from_timer {
+        objc2::sel!(fde2ePumpTimer:)
+    } else {
+        objc2::sel!(fde2ePumpImmediate:)
+    };
+    let timer = unsafe {
+        NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            duration.as_secs_f64(),
+            &app,
+            sel,
+            None,
+            false,
+        )
+    };
+    unsafe {
+        NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+    }
+    PUMP_TIMER.replace(Some(timer));
+}
+
+fn perform_pump_work(from_timer: bool) {
+    if !pump().begin_work(from_timer) {
+        return;
+    }
+    do_message_loop_work();
+    let next = pump().end_work();
+    apply_pump_action_main(next);
 }
 
 #[derive(Default)]
-struct ApplicationState {
+pub(crate) struct ApplicationState {
     sending_event: Cell<Bool>,
 }
 
 define_class! {
     #[unsafe(super(NSApplication))]
     #[ivars = ApplicationState]
-    struct DesktopApplication;
+    pub(crate) struct DesktopApplication;
 
     impl DesktopApplication {
         #[unsafe(method(sendEvent:))]
@@ -35,6 +174,23 @@ define_class! {
                 let _: () = unsafe { msg_send![super(self), sendEvent: event] };
             }
             self.ivars().sending_event.set(previous);
+        }
+
+        #[unsafe(method(fde2ePumpImmediate:))]
+        fn pump_immediate(&self, _timer: &NSTimer) {
+            PUMP_TIMER.replace(None);
+            perform_pump_work(false);
+        }
+
+        #[unsafe(method(fde2ePumpTimer:))]
+        fn pump_timer(&self, _timer: &NSTimer) {
+            PUMP_TIMER.replace(None);
+            perform_pump_work(true);
+        }
+
+        #[unsafe(method(fde2ePumpHeartbeat:))]
+        fn pump_heartbeat(&self, _timer: &NSTimer) {
+            perform_pump_work(false);
         }
 
         #[unsafe(method(fde2eTask:))]
@@ -54,7 +210,7 @@ define_class! {
 
         #[unsafe(method(fde2eMinimize:))]
         fn minimize(&self, sender: &objc2_app_kit::NSButton) {
-            if let Some(window)=sender.window(){
+            if let Some(window) = sender.window() {
                 shell::minimize_window(window.windowNumber());
             }
         }
@@ -85,7 +241,7 @@ define_class! {
 impl DesktopApplication {
     extern_methods! {
         #[unsafe(method(sharedApplication))]
-        fn shared_application() -> Retained<Self>;
+        pub(crate) fn shared_application() -> Retained<Self>;
     }
 }
 
@@ -104,7 +260,10 @@ wrap_app! {
                 // The local acceptance profile must never request access to a user's keychain.
                 command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
                 command_line.append_switch(Some(&CefString::from("disable-background-networking")));
-                command_line.append_switch_with_value(Some(&CefString::from("host-resolver-rules")),Some(&CefString::from("MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")));
+                command_line.append_switch_with_value(
+                    Some(&CefString::from("host-resolver-rules")),
+                    Some(&CefString::from("MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")),
+                );
             }
         }
 
@@ -123,8 +282,12 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             if !shell::create(Rc::clone(&self.options)) {
                 FAILED.set(true);
-                quit_message_loop();
+                stop_message_loop();
             }
+        }
+
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            schedule_pump_work(delay_ms);
         }
     }
 }
@@ -151,10 +314,13 @@ pub fn run() -> Result<(), String> {
     if api.is_null() || unsafe { CStr::from_ptr(api) }.to_bytes() != MAC_CEF_API_HASH {
         return Err("The bundled CEF framework has an incompatible macOS ABI.".into());
     }
-    let _application = DesktopApplication::shared_application();
+    let _mtm = MainThreadMarker::new().ok_or("macOS UI must start on the main thread.")?;
+    let application = DesktopApplication::shared_application();
+    application.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let args = cef::args::Args::new();
     let settings = Settings {
         command_line_args_disabled: 1,
+        external_message_pump: 1,
         root_cache_path: CefString::from(options.data_dir.to_string_lossy().as_ref()),
         cache_path: CefString::from(cache_dir.to_string_lossy().as_ref()),
         ..Settings::default()
@@ -171,8 +337,17 @@ pub fn run() -> Result<(), String> {
         return Err("CEF initialization failed.".into());
     }
 
-    run_message_loop();
+    if !LOOP_STOPPED.get() {
+        start_pump_heartbeat();
+        schedule_pump_work(0);
+        application.run();
+    }
+    cancel_timer();
+    stop_pump_heartbeat();
+    let _ = pump().stop();
     shell::release();
+    // Drain any final CEF tasks before calling shutdown.
+    do_message_loop_work();
     drop(app);
     shutdown();
     if FAILED.get() || (options.smoke && !SMOKE_PASSED.get()) {

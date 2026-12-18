@@ -1,23 +1,297 @@
-//! Native window ownership stays on the CEF UI thread. Never hold a RefCell
-//! borrow while AppKit or CEF may synchronously dispatch another callback.
+//! Host-owned macOS `NSWindow` + embedded NSH `AppView` + registered
+//! `"dweb.cef_view"` `NativeComponent` hosting CEF Alloy child browsers.
+//!
+//! Native window ownership stays on the main / CEF UI thread. Never hold a
+//! `RefCell` borrow while AppKit or CEF may synchronously dispatch callbacks.
+
 use super::{Action, Controls, Session, Shell, current};
 use cef::*;
-use fde2e_browser::{LaunchOptions, modules, motion::Motion};
-use objc2::{Message, rc::Retained, runtime::AnyObject};
-use objc2_app_kit::{
-    NSAccessibility, NSButton, NSImage, NSLayoutAttribute, NSTitlebarAccessoryViewController,
-    NSView, NSWindow, NSWindowAnimationBehavior as Behavior, NSWindowStyleMask, NSWorkspace,
+use fde2e_browser::{
+    modules,
+    motion::Motion,
+    ui::{
+        chrome::shell_root,
+        model::{CEF_NATIVE_COMPONENT, ChromeSnapshot, split_layout},
+    },
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use nsh_platform_macos::{AppOptions, AppView, NativeComponent};
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{Bool, ProtocolObject},
+};
+use objc2_app_kit::{
+    NSAccessibility, NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSImage,
+    NSLayoutAttribute, NSScreen, NSTitlebarAccessoryViewController, NSView, NSViewController,
+    NSWindow, NSWindowAnimationBehavior as Behavior, NSWindowButton, NSWindowCollectionBehavior,
+    NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+};
+use objc2_foundation::{
+    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+};
+use serde_json::Value as JsonValue;
 use std::{
     cell::{Cell, RefCell},
+    ffi::c_void,
     rc::{Rc, Weak},
 };
 
+#[derive(Default)]
+struct CefContainerIvars {}
+
+define_class! {
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = CefContainerIvars]
+    struct CefContainerView;
+
+    impl CefContainerView {
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, new_size: NSSize) {
+            let _: () = unsafe { msg_send![super(self), setFrameSize: new_size] };
+            sync_subviews_to_bounds(self);
+        }
+
+        #[unsafe(method(layout))]
+        fn layout(&self) {
+            let _: () = unsafe { msg_send![super(self), layout] };
+            sync_subviews_to_bounds(self);
+        }
+
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> Bool {
+            Bool::NO
+        }
+    }
+}
+
+impl CefContainerView {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(CefContainerIvars::default());
+        let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        view.setWantsLayer(true);
+        view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        view
+    }
+}
+
+fn sync_subviews_to_bounds(container: &NSView) {
+    let bounds = container.bounds();
+    if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
+        return;
+    }
+    let subviews = container.subviews();
+    for i in 0..subviews.count() {
+        let child = subviews.objectAtIndex(i);
+        child.setFrame(bounds);
+    }
+}
+
+struct CefViewComponent {
+    container: Retained<NSView>,
+    surface_key: String,
+    mounted: Rc<Cell<bool>>,
+}
+
+impl NativeComponent for CefViewComponent {
+    fn view(&self) -> Retained<NSView> {
+        self.mounted.set(true);
+        self.container.clone()
+    }
+
+    fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
+        if name == "surfaceKey"
+            && let Some(key) = value.and_then(|v| v.as_str())
+        {
+            self.surface_key = key.to_owned();
+        }
+        sync_subviews_to_bounds(&self.container);
+        if name == "activeTab" && !self.surface_key.is_empty() {
+            Action::SyncChrome(self.surface_key.clone()).later();
+        }
+    }
+
+    fn focus(&mut self, _direction: nsh_platform_macos::FocusDirection) -> bool {
+        if let Some(shell) = current()
+            && let Some(surface) = shell.surface_for(&self.surface_key)
+            && let Some(id) = surface.selected.get()
+            && let Some(tab) = shell.tab(id)
+            && let Some(host) = tab.browser.host()
+        {
+            host.set_focus(1);
+            return true;
+        }
+        false
+    }
+}
+
+struct WindowDelegateIvars {
+    key: String,
+}
+
+define_class! {
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = WindowDelegateIvars]
+    struct HostWindowDelegate;
+
+    unsafe impl NSObjectProtocol for HostWindowDelegate {}
+
+    unsafe impl NSWindowDelegate for HostWindowDelegate {
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _sender: &NSWindow) -> Bool {
+            let key = &self.ivars().key;
+            if let Some(shell) = current() {
+                let allow = shell.can_close_in(key);
+                return Bool::new(allow);
+            }
+            Bool::YES
+        }
+
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            let key = self.ivars().key.clone();
+            if let Some(shell) = current() {
+                shell.window_gone(&key);
+            }
+        }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            let key = &self.ivars().key;
+            if let Some(shell) = current()
+                && let Some(surface) = shell.surface_for(key)
+                && let Some(id) = surface.selected.get()
+                && shell.tabs.borrow_mut().select(id)
+            {
+                surface.motion.borrow_mut().restore();
+                Action::SyncBar.later();
+            }
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            let key = &self.ivars().key;
+            if let Some(shell) = current()
+                && let Some(surface) = shell.surface_for(key)
+            {
+                surface.sync_container_frame();
+                if key == modules::BROWSER {
+                    surface.controls.queue_resize(surface.content_size().0);
+                }
+            }
+        }
+
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn window_will_enter_fullscreen(&self, _notification: &NSNotification) {
+            notify_fullscreen(&self.ivars().key, false, true);
+        }
+
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn window_did_enter_fullscreen(&self, _notification: &NSNotification) {
+            notify_fullscreen(&self.ivars().key, true, true);
+        }
+
+        #[unsafe(method(windowWillExitFullScreen:))]
+        fn window_will_exit_fullscreen(&self, _notification: &NSNotification) {
+            notify_fullscreen(&self.ivars().key, false, false);
+        }
+
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn window_did_exit_fullscreen(&self, _notification: &NSNotification) {
+            notify_fullscreen(&self.ivars().key, true, false);
+        }
+
+        #[unsafe(method(windowDidMiniaturize:))]
+        fn window_did_miniaturize(&self, _notification: &NSNotification) {
+            Action::SyncBar.later();
+        }
+
+        #[unsafe(method(windowDidDeminiaturize:))]
+        fn window_did_deminiaturize(&self, _notification: &NSNotification) {
+            if let Some(shell) = current()
+                && let Some(surface) = shell.surface_for(&self.ivars().key)
+            {
+                surface.motion.borrow_mut().restore();
+                surface.hidden.set(false);
+                Action::SyncBar.later();
+            }
+        }
+    }
+}
+
+impl HostWindowDelegate {
+    fn new(mtm: MainThreadMarker, key: String) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(WindowDelegateIvars { key });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+fn notify_fullscreen(key: &str, completed: bool, target: bool) {
+    let Some(shell) = current() else { return };
+    let Some(surface) = shell.surface_for(key) else {
+        return;
+    };
+    let fullscreen = surface.fullscreen();
+    if shell.options.windows_test {
+        if !completed {
+            surface
+                .transition_started
+                .set(Some(std::time::Instant::now()));
+        } else if let Some(started) = surface.transition_started.take() {
+            #[repr(C)]
+            struct MachTimebaseInfo {
+                numer: u32,
+                denom: u32,
+            }
+            unsafe extern "C" {
+                fn mach_absolute_time() -> u64;
+                fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
+            }
+            let mut info = MachTimebaseInfo { numer: 1, denom: 1 };
+            unsafe {
+                mach_timebase_info(&mut info);
+            }
+            let ticks = unsafe { mach_absolute_time() };
+            let end =
+                (u128::from(ticks) * u128::from(info.numer) / u128::from(info.denom.max(1))) as u64;
+            println!(
+                "Native transition {key} fullscreen={fullscreen} elapsed_ms={:.1} end_ns={end}",
+                started.elapsed().as_secs_f64() * 1000.
+            );
+        }
+    }
+    if !completed {
+        surface.motion.borrow_mut().native_start(target);
+        Action::SyncBar.later();
+    } else {
+        post_task(
+            ThreadId::UI,
+            Some(&mut FinishFullscreen::new(Rc::downgrade(&surface))),
+        );
+    }
+}
+
+pub(super) fn preferred_size(key: &str) -> (i32, i32) {
+    match key {
+        modules::DESK => (1152, 760),
+        modules::BROWSER => (1100, 740),
+        modules::JMM => (790, 610),
+        _ => (860, 620),
+    }
+}
+
 pub(super) struct Surface {
     pub key: String,
-    pub window: Window,
-    pub content: Panel,
+    window: Retained<NSWindow>,
+    _delegate: Retained<HostWindowDelegate>,
+    app_view: Rc<AppView>,
+    container: Retained<NSView>,
+    component_mounted: Rc<Cell<bool>>,
+    closed: Cell<bool>,
     pub controls: Controls,
     pub selected: Cell<Option<i32>>,
     pub mounted: RefCell<Weak<Session>>,
@@ -33,23 +307,103 @@ pub(super) struct Surface {
 }
 
 impl Surface {
-    pub fn new(key: &str, window: &Window) -> Option<Rc<Self>> {
-        let layout = window.set_to_box_layout(Some(&BoxLayoutSettings {
-            cross_axis_alignment: AxisAlignment::STRETCH,
-            ..Default::default()
-        }))?;
-        let content = panel_create(None)?;
-        content.set_to_fill_layout()?;
-        window.add_child_view(Some(&mut View::from(&content)));
-        layout.set_flex_for_view(Some(&mut View::from(&content)), 1);
-        let controls = Controls::install(window)?;
-        if key != modules::BROWSER {
-            controls.hide();
+    pub fn new(key: &str) -> Option<Rc<Self>> {
+        let mtm = MainThreadMarker::new()?;
+        let (width, height) = preferred_size(key);
+        let content_rect = NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(width as f64, height as f64),
+        );
+        let mask = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable
+            | NSWindowStyleMask::FullSizeContentView;
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                mtm.alloc(),
+                content_rect,
+                mask,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe {
+            window.setReleasedWhenClosed(false);
         }
+        window.setMinSize(NSSize::new(430.0, 300.0));
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setBackgroundColor(Some(&NSColor::whiteColor()));
+        window.setCollectionBehavior(
+            window.collectionBehavior() | NSWindowCollectionBehavior::FullScreenPrimary,
+        );
+        window.center();
+
+        let delegate = HostWindowDelegate::new(mtm, key.to_owned());
+        window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+
+        let initial_layout = split_layout(width, height, key == modules::BROWSER);
+        let container_rect = NSRect::new(
+            NSPoint::new(0.0, (height - initial_layout.viewport.height) as f64),
+            NSSize::new(
+                initial_layout.viewport.width.max(1) as f64,
+                initial_layout.viewport.height.max(1) as f64,
+            ),
+        );
+        let container: Retained<NSView> =
+            Retained::into_super(CefContainerView::new(mtm, container_rect));
+        let component_mounted = Rc::new(Cell::new(false));
+
+        let options = AppOptions {
+            app_id: format!("ai.jixo.browser.{key}"),
+            size: (width, height),
+            title: key.to_owned(),
+            ..AppOptions::default()
+        };
+        let app_view = AppView::new(mtm, options);
+
+        let factory_container = container.clone();
+        let factory_mounted = Rc::clone(&component_mounted);
+        let factory_key = key.to_owned();
+        app_view.register_component(
+            CEF_NATIVE_COMPONENT,
+            Rc::new(move |_ctx| {
+                Box::new(CefViewComponent {
+                    container: factory_container.clone(),
+                    surface_key: factory_key.clone(),
+                    mounted: Rc::clone(&factory_mounted),
+                })
+            }),
+        );
+
+        let controls = Controls::new(key, app_view.host(), width);
+        let initial_snapshot = ChromeSnapshot {
+            surface_key: key.to_owned(),
+            show_chrome: key == modules::BROWSER,
+            tab_width: 220,
+            ..Default::default()
+        };
+        app_view.load(shell_root(initial_snapshot));
+
+        let host_view = app_view.view();
+        host_view.setFrame(content_rect);
+        // Attach the CEF container immediately to the window content view so
+        // synchronous `browser_host_create_browser_sync` has a live NSWindow
+        // ancestor before NSH's first async layout commit. Once NSH mounts the
+        // registered `"dweb.cef_view"` component, `NshView::set_native` adopts
+        // this exact same `container` NSView into the viewport slot.
+        host_view.addSubview(&container);
+        window.setContentView(Some(&host_view));
+
         let surface = Rc::new(Self {
-            key: key.into(),
-            window: window.clone(),
-            content,
+            key: key.to_owned(),
+            window,
+            _delegate: delegate,
+            app_view,
+            container,
+            component_mounted,
+            closed: Cell::new(false),
             controls,
             selected: Cell::default(),
             mounted: RefCell::default(),
@@ -65,12 +419,11 @@ impl Surface {
         });
         surface.install_titlebar();
         surface.apply_motion_preference();
-        if let Some(window) = surface.native()
-            && let Some(button) =
-                window.standardWindowButton(objc2_app_kit::NSWindowButton::MiniaturizeButton)
+        if let Some(button) = surface
+            .window
+            .standardWindowButton(NSWindowButton::MiniaturizeButton)
         {
             let app = crate::mac::DesktopApplication::shared_application();
-            // DesktopApplication owns this selector for its entire lifetime.
             unsafe {
                 button.setTarget(Some(&app));
                 button.setAction(Some(objc2::sel!(fde2eMinimize:)));
@@ -80,15 +433,9 @@ impl Surface {
     }
 
     fn install_titlebar(&self) {
-        let Some(mtm) = objc2::MainThreadMarker::new() else {
+        let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let Some(window) = self.native() else {
-            return;
-        };
-        window.setStyleMask(window.styleMask() | NSWindowStyleMask::FullSizeContentView);
-        window.setTitlebarAppearsTransparent(true);
-        window.setTitleVisibility(objc2_app_kit::NSWindowTitleVisibility::Hidden);
         if self.key == modules::DESK {
             return;
         }
@@ -128,37 +475,213 @@ impl Surface {
             }
         };
         button.setBordered(false);
-        button.setToolTip(Some(&NSString::from_str("打开应用设置")));
-        button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{}设置", label))));
-        button.setTag(window.windowNumber());
-        button.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(30., 30.)));
+        button.setToolTip(Some(&NSString::from_str("应用设置")));
+        button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{label} 设置"))));
+        button.setTag(self.window.windowNumber());
+        button.setFrame(NSRect::new(NSPoint::new(4.0, 4.0), NSSize::new(26.0, 22.0)));
+        let holder = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(34.0, 28.0)),
+        );
+        holder.addSubview(&button);
         let accessory = NSTitlebarAccessoryViewController::new(mtm);
-        accessory.setView(&button);
-        accessory.setLayoutAttribute(NSLayoutAttribute::Left);
-        window.addTitlebarAccessoryViewController(&accessory);
+        accessory.setLayoutAttribute(NSLayoutAttribute::Leading);
+        let controller: &NSViewController = &accessory;
+        controller.setView(&holder);
+        self.window.addTitlebarAccessoryViewController(&accessory);
         self.titlebar.replace(Some(accessory));
     }
 
+    pub fn container_handle(&self) -> *mut c_void {
+        Retained::as_ptr(&self.container) as *mut c_void
+    }
+
+    pub fn sync_container_frame(&self) {
+        if self.closed.get() {
+            return;
+        }
+        let (w, h) = self.content_size();
+        if !self.component_mounted.get() {
+            let layout = split_layout(w, h, self.key == modules::BROWSER);
+            let rect = NSRect::new(
+                NSPoint::new(0.0, (h - layout.viewport.height) as f64),
+                NSSize::new(
+                    layout.viewport.width.max(1) as f64,
+                    layout.viewport.height.max(1) as f64,
+                ),
+            );
+            self.container.setFrame(rect);
+        }
+        sync_subviews_to_bounds(&self.container);
+    }
+
+    pub fn sync_browser_view(&self, browser: &Browser, visible: bool) {
+        let Some(host) = browser.host() else { return };
+        let handle = host.window_handle();
+        if handle.is_null() {
+            return;
+        }
+        let Some(view) = (unsafe { handle.cast::<NSView>().as_ref() }) else {
+            return;
+        };
+        let bounds = self.container.bounds();
+        if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
+            view.setFrame(bounds);
+        }
+        view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        view.setHidden(!visible);
+        host.was_hidden(i32::from(!visible));
+    }
+
+    pub fn detach_browser_view(browser: &Browser) {
+        let Some(host) = browser.host() else { return };
+        let handle = host.window_handle();
+        if !handle.is_null()
+            && let Some(view) = unsafe { handle.cast::<NSView>().as_ref() }
+        {
+            view.setHidden(true);
+        }
+        host.was_hidden(1);
+    }
+
+    pub fn browser_is_visible(browser: &Browser) -> bool {
+        let Some(host) = browser.host() else {
+            return false;
+        };
+        let handle = host.window_handle();
+        if handle.is_null() {
+            return false;
+        }
+        unsafe { handle.cast::<NSView>().as_ref() }.is_some_and(|v| !v.isHidden())
+    }
+
+    pub fn browser_is_attached(browser: &Browser) -> bool {
+        let Some(host) = browser.host() else {
+            return false;
+        };
+        let handle = host.window_handle();
+        if handle.is_null() {
+            return false;
+        }
+        unsafe { handle.cast::<NSView>().as_ref() }
+            .is_some_and(|v| unsafe { v.superview() }.is_some())
+    }
+
+    pub fn browser_is_drawn(&self, browser: &Browser) -> bool {
+        !self.closed.get()
+            && self.window.isVisible()
+            && Self::browser_is_attached(browser)
+            && Self::browser_is_visible(browser)
+    }
+
+    pub fn content_size(&self) -> (i32, i32) {
+        let rect = self.window.contentLayoutRect();
+        let frame = self.window.contentView().map_or(rect, |v| v.bounds());
+        (
+            frame.size.width.round() as i32,
+            frame.size.height.round() as i32,
+        )
+    }
+
+    pub fn bounds(&self) -> Rect {
+        let f = self.window.frame();
+        Rect {
+            x: f.origin.x.round() as i32,
+            y: f.origin.y.round() as i32,
+            width: f.size.width.round() as i32,
+            height: f.size.height.round() as i32,
+        }
+    }
+
+    pub fn size(&self) -> Size {
+        let (w, h) = self.content_size();
+        Size {
+            width: w,
+            height: h,
+        }
+    }
+
+    pub fn set_size(&self, width: i32, height: i32) {
+        if self.closed.get() {
+            return;
+        }
+        self.window
+            .setContentSize(NSSize::new(width.max(430) as f64, height.max(300) as f64));
+        self.sync_container_frame();
+        if self.key == modules::BROWSER {
+            self.controls.queue_resize(width.max(430));
+        }
+    }
+
+    pub fn set_bounds(&self, rect: Rect) {
+        if self.closed.get() {
+            return;
+        }
+        self.window.setFrame_display(
+            NSRect::new(
+                NSPoint::new(rect.x as f64, rect.y as f64),
+                NSSize::new(rect.width.max(430) as f64, rect.height.max(300) as f64),
+            ),
+            true,
+        );
+        self.sync_container_frame();
+    }
+
+    pub fn set_position(&self, x: i32, y: i32) {
+        if self.closed.get() {
+            return;
+        }
+        self.window.setFrameOrigin(NSPoint::new(x as f64, y as f64));
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.get()
+    }
+
+    pub fn mark_closed_and_stop(&self) {
+        if !self.closed.replace(true) {
+            self.window.setDelegate(None);
+            self.app_view.stop();
+        }
+    }
+
+    pub fn finish_close(&self) {
+        self.mark_closed_and_stop();
+        let subviews = self.container.subviews();
+        for index in (0..subviews.count()).rev() {
+            subviews.objectAtIndex(index).removeFromSuperview();
+        }
+        self.container.removeFromSuperview();
+        self.window.setContentView(None);
+    }
+
+    pub fn close(&self) {
+        if self.closed.get() {
+            return;
+        }
+        if let Some(shell) = current() {
+            let allow = shell.can_close_in(&self.key);
+            if allow {
+                self.window.close();
+            }
+        } else {
+            self.window.close();
+        }
+    }
+
     pub fn native(&self) -> Option<Retained<NSWindow>> {
-        objc2::MainThreadMarker::new()?;
-        if self.window.is_closed() != 0 {
+        if self.closed.get() {
             return None;
         }
-        // The macOS CEF window handle is a borrowed AppKit object. Resolve
-        // the owning NSWindow on the UI thread before dispatching any events.
-        let object = unsafe { self.window.window_handle().cast::<AnyObject>().as_ref() }?;
-        if let Some(view) = object.downcast_ref::<NSView>() {
-            return view.window();
-        }
-        object
-            .downcast_ref::<NSWindow>()
-            .map(|window| window.retain())
+        Some(self.window.clone())
     }
 
     pub fn set_title(&self, title: String) {
         if *self.title.borrow() != title {
-            self.window
-                .set_title(Some(&CefString::from(title.as_str())));
+            self.window.setTitle(&NSString::from_str(&title));
             self.title.replace(title);
         }
     }
@@ -185,17 +708,13 @@ impl Surface {
     }
 
     pub fn minimized(&self) -> bool {
-        self.native().map_or_else(
-            || self.window.is_minimized() != 0,
-            |w| w.isMiniaturized() || (self.hidden.get() && !w.isVisible()),
-        )
+        self.native()
+            .is_some_and(|w| w.isMiniaturized() || (self.hidden.get() && !w.isVisible()))
     }
 
     pub fn fullscreen(&self) -> bool {
-        self.native().map_or_else(
-            || self.window.is_fullscreen() != 0,
-            |w| w.styleMask().contains(NSWindowStyleMask::FullScreen),
-        )
+        self.native()
+            .is_some_and(|w| w.styleMask().contains(NSWindowStyleMask::FullScreen))
     }
 
     pub fn minimize(self: &Rc<Self>) {
@@ -205,8 +724,6 @@ impl Surface {
         let Some(ticket) = self.motion.borrow_mut().begin_minimize() else {
             return;
         };
-        // Coalesce a restore issued during the same dispatch turn before
-        // AppKit moves focus to a different Stage Manager group.
         post_task(
             ThreadId::UI,
             Some(&mut Minimize::new(Rc::downgrade(self), ticket, false)),
@@ -220,8 +737,6 @@ impl Surface {
         self.apply_motion_preference();
         if let Some(window) = self.native() {
             window.miniaturize(None);
-        } else {
-            self.window.minimize();
         }
         post_delayed_task(
             ThreadId::UI,
@@ -231,8 +746,6 @@ impl Surface {
     }
 
     fn finish_minimize(&self, ticket: u64) {
-        // Stage Manager can keep this window visible without marking it
-        // miniaturized. Only put it away if a sibling remains accessible.
         let pending = self.motion.borrow_mut().finish_minimize(ticket);
         if pending
             && let Some(window) = self.native()
@@ -269,12 +782,10 @@ impl Surface {
         }
     }
 
-    fn set_fullscreen(&self, target: bool) {
+    fn set_fullscreen(&self, _target: bool) {
         self.apply_motion_preference();
         if let Some(window) = self.native() {
             window.toggleFullScreen(None);
-        } else {
-            self.window.set_fullscreen(i32::from(target));
         }
     }
 
@@ -315,31 +826,23 @@ impl Surface {
     }
 
     pub fn front(&self) {
-        if self.window.is_closed() != 0 {
+        if self.closed.get() {
             return;
         }
         let interrupted = self.motion.borrow_mut().restore();
         let hidden = self.hidden.replace(false);
-        if interrupted || self.minimized() || hidden || self.window.is_visible() == 0 {
+        if interrupted || self.minimized() || hidden || !self.window.isVisible() {
             self.apply_motion_preference();
-            if let Some(window) = self.native() {
-                if window.isMiniaturized() {
-                    window.deminiaturize(None);
-                } else if interrupted || hidden {
-                    window.makeKeyAndOrderFront(None);
-                } else {
-                    self.window.show();
-                }
-            } else if self.window.is_minimized() != 0 {
-                self.window.restore();
+            if self.window.isMiniaturized() {
+                self.window.deminiaturize(None);
             } else {
-                self.window.show();
+                self.window.makeKeyAndOrderFront(None);
             }
+        } else if !self.window.isKeyWindow() {
+            self.window.makeKeyAndOrderFront(None);
         }
-        if self.window.is_active() == 0 {
-            self.window.bring_to_top();
-            self.window.activate();
-        }
+        #[allow(deprecated)]
+        crate::mac::DesktopApplication::shared_application().activateIgnoringOtherApps(true);
     }
 
     pub fn finish_edit(&self) {
@@ -349,10 +852,20 @@ impl Surface {
             self.controls.hide();
         }
     }
+
+    pub fn send_key_press(&self, key_code: i32) {
+        match key_code {
+            13 => Action::Submit.later(),
+            27 => Action::Cancel.later(),
+            _ => {}
+        }
+    }
+
+    pub fn stop_nsh(&self) {
+        self.app_view.stop();
+    }
 }
 
-// Delayed work belongs to the original window, even if a tab is closed
-// or a new window later opens under the same module identifier.
 wrap_task! {
     struct Minimize { surface: Weak<Surface>, ticket: u64, finish: bool }
     impl Task {
@@ -386,15 +899,20 @@ wrap_task! {
         fn execute(&self) {
             if self.intent == super::FOCUS_INTENT.get()
                 && let Some(surface) = self.surface.upgrade()
-                && !surface.transitioning() && !surface.minimized()
+                && !surface.transitioning()
+                && !surface.minimized()
                 && let Some(window) = surface.native()
-                && window.isVisible() && window.isOnActiveSpace()
-                && crate::mac::DesktopApplication::shared_application().isActive() {
+                && window.isVisible()
+                && window.isOnActiveSpace()
+                && crate::mac::DesktopApplication::shared_application().isActive()
+            {
                 if !window.isKeyWindow() {
                     window.makeKeyAndOrderFront(None);
                 }
-                if window.isKeyWindow() && let Some(shell) = current()
-                    && let Some(id) = surface.selected.get() {
+                if window.isKeyWindow()
+                    && let Some(shell) = current()
+                    && let Some(id) = surface.selected.get()
+                {
                     shell.tabs.borrow_mut().select(id);
                 }
             }
@@ -414,31 +932,36 @@ impl Shell {
     }
 
     pub(super) fn ensure_surface(&self, key: &str) -> Option<Rc<Surface>> {
-        if let Some(existing) = self.surface_for(key) {
+        if let Some(existing) = self.surface_for(key)
+            && !existing.is_closed()
+        {
             return Some(existing);
         }
-        let window = window_create_top_level(Some(&mut DesktopWindow::new(key.to_owned(), None)))?;
-        let surface = Surface::new(key, &window)?;
+        let surface = Surface::new(key)?;
         surface.previous.set(self.tabs.borrow().active());
         let cascade = (self.windows.borrow().len() % 6) as i32;
         if let Some(tab) = self.active() {
-            let b = tab.surface.window.bounds();
+            let b = tab.surface.bounds();
             let shift = if cascade == 0 { 24 } else { 32 };
-            let size = window.size();
-            let area = window.display().map(|d| d.work_area());
-            let mut pos = Point {
-                x: b.x + shift,
-                y: b.y + shift,
-            };
-            if let Some(area) = area {
-                pos.x = pos.x.min(area.x + area.width - size.width).max(area.x);
-                pos.y = pos.y.min(area.y + area.height - size.height).max(area.y);
+            let f = surface.window.frame();
+            let mut x = b.x + shift;
+            let mut y = b.y - shift;
+            if let Some(mtm) = MainThreadMarker::new()
+                && let Some(screen) = NSScreen::mainScreen(mtm)
+            {
+                let area = screen.visibleFrame();
+                x = x
+                    .min((area.origin.x + area.size.width - f.size.width) as i32)
+                    .max(area.origin.x as i32);
+                y = y
+                    .min((area.origin.y + area.size.height - f.size.height) as i32)
+                    .max(area.origin.y as i32);
             }
-            window.set_position(Some(&pos));
+            surface.set_position(x, y);
         }
         self.windows
             .borrow_mut()
-            .insert(key.into(), Rc::clone(&surface));
+            .insert(key.to_owned(), Rc::clone(&surface));
         Some(surface)
     }
 
@@ -458,48 +981,89 @@ impl Shell {
 
     pub(super) fn close_all(&self) {
         self.quitting();
-        let windows: Vec<_> = self
-            .windows
-            .borrow()
-            .values()
-            .map(|s| s.window.clone())
-            .collect();
-        for window in windows {
-            if window.is_closed() == 0 {
-                window.close();
+        let surfaces: Vec<_> = self.windows.borrow().values().cloned().collect();
+        for surface in surfaces {
+            if !surface.is_closed() {
+                surface.close();
             }
+        }
+        if crate::mac::BROWSERS.get() == 0 {
+            crate::mac::stop_message_loop();
         }
     }
 
-    fn window_gone(&self, key: &str) {
+    pub(super) fn window_gone(&self, key: &str) {
         let surface = self.windows.borrow_mut().remove(key);
         let Some(surface) = surface else {
             return;
         };
-        let ids: Vec<_> = self
+        let tabs: Vec<_> = self
             .tabs
             .borrow()
             .entries()
             .iter()
             .filter(|(_, t)| Rc::ptr_eq(&t.surface, &surface))
-            .map(|(id, _)| *id)
+            .map(|(id, t)| (*id, t.browser.clone()))
             .collect();
+        let ids: Vec<_> = tabs.iter().map(|(id, _)| *id).collect();
         let active = self
             .tabs
             .borrow()
             .active()
             .is_some_and(|id| ids.contains(&id));
-        for id in ids {
-            let removed = self.tabs.borrow_mut().remove(id);
-            if let Some(tab) = removed {
+        for (id, browser) in &tabs {
+            self.closing.borrow_mut().insert(*id, browser.clone());
+            if let Some(tab) = self.tabs.borrow().get(*id) {
+                tab.scripts.close();
+            }
+        }
+        surface.finish_close();
+        let browsers: Vec<_> = tabs.into_iter().map(|(_, browser)| browser).collect();
+        for browser in &browsers {
+            let id = browser.identifier();
+            let accounted = crate::mac::ACCOUNTED_BROWSERS
+                .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&id);
+            if accounted {
+                crate::mac::BROWSERS.with(|count| count.set(count.get().saturating_sub(1)));
+            }
+            if let Some(host) = browser.host() {
+                host.close_browser(1);
+            }
+        }
+        if crate::mac::BROWSERS.get() == 0 {
+            crate::mac::stop_message_loop();
+        }
+        for id in &ids {
+            if let Some(tab) = self.tabs.borrow_mut().remove(*id) {
                 tab.scripts.close();
             }
         }
         if active {
-            let target = surface
-                .previous
-                .get()
-                .filter(|id| self.tabs.borrow().get(*id).is_some())
+            let directory =
+                if key != modules::BROWSER && key != modules::DESK && key != modules::JMM {
+                    self.tabs
+                        .borrow()
+                        .entries()
+                        .iter()
+                        .find(|(_, tab)| {
+                            tab.surface.key == modules::BROWSER
+                                && tab.address == modules::DIRECTORY
+                                && !tab.session.profile.is_private()
+                        })
+                        .map(|(id, _)| *id)
+                } else {
+                    None
+                };
+            let target = directory
+                .or_else(|| {
+                    surface
+                        .previous
+                        .get()
+                        .filter(|id| self.tabs.borrow().get(*id).is_some())
+                })
                 .or_else(|| self.active().and_then(|t| t.surface.selected.get()));
             if let Some(id) = target {
                 self.tabs.borrow_mut().select(id);
@@ -509,110 +1073,33 @@ impl Shell {
         Action::SyncBar.later();
     }
 
-    fn can_close_in(&self, key: &str) -> i32 {
+    pub(super) fn can_close_in(&self, key: &str) -> bool {
         let Some(surface) = self.surface_for(key) else {
-            return 1;
+            return true;
         };
         surface.apply_motion_preference();
-        let views: Vec<_> = self
+        let browsers: Vec<_> = self
             .tabs
             .borrow()
             .entries()
             .iter()
             .filter(|(_, t)| Rc::ptr_eq(&t.surface, &surface))
-            .map(|(_, t)| t.view.clone())
+            .map(|(_, t)| t.browser.clone())
             .collect();
-        for view in views {
-            if let Some(browser) = view.browser()
-                && let Some(host) = browser.host()
+        if browsers.is_empty() {
+            return true;
+        }
+        let mut all_ready = true;
+        for browser in browsers {
+            let id = browser.identifier();
+            surface.closing.set(Some(id));
+            if let Some(host) = browser.host()
                 && host.is_ready_to_be_closed() == 0
+                && host.try_close_browser() == 0
             {
-                surface.closing.set(Some(browser.identifier()));
-                if host.try_close_browser() == 0 {
-                    return 0;
-                }
+                all_ready = false;
             }
         }
-        1
-    }
-}
-
-wrap_window_delegate! {
-    pub(super) struct DesktopWindow { key:String, options:Option<Rc<LaunchOptions>> }
-    impl ViewDelegate {
-        fn preferred_size(&self,_view:Option<&mut View>)->Size {
-            match self.key.as_str(){
-                modules::DESK=>Size{width:1152,height:760},
-                modules::BROWSER=>Size{width:1100,height:740},
-                modules::JMM=>Size{width:790,height:610},
-                _=>Size{width:860,height:620},
-            }
-        }
-        fn minimum_size(&self,_view:Option<&mut View>)->Size { Size{width:430,height:300} }
-    }
-    impl PanelDelegate {}
-    impl WindowDelegate {
-        fn on_window_created(&self,window:Option<&mut Window>){
-            if let Some(options)=&self.options
-                && window.and_then(|w|Shell::setup(w,Rc::clone(options))).is_none(){
-                super::FAILED.set(true);
-                quit_message_loop();
-            }
-        }
-        fn on_window_activation_changed(&self,_window:Option<&mut Window>,active:i32) {
-            if active!=0 && let Some(shell)=current() && let Some(surface)=shell.surface_for(&self.key)
-                && let Some(id)=surface.selected.get() && shell.tabs.borrow_mut().select(id) {
-                surface.motion.borrow_mut().restore();
-                Action::SyncBar.later();
-            }
-        }
-        fn on_window_fullscreen_transition(&self,_window:Option<&mut Window>,is_completed:i32) {
-            if let Some(shell)=current() && let Some(surface)=shell.surface_for(&self.key) {
-                let fullscreen = surface.fullscreen();
-                if shell.options.windows_test {
-                    if is_completed == 0 {
-                        surface.transition_started.set(Some(std::time::Instant::now()));
-                    } else if let Some(started) = surface.transition_started.take() {
-                        // Convert Mach ticks to nanoseconds (1:1 on Intel, 125/3 on Apple Silicon)
-                        // so `end_ns` matches SCStreamFrameInfoDisplayTime on both architectures.
-                        #[repr(C)]
-                        struct MachTimebaseInfo { numer: u32, denom: u32 }
-                        unsafe extern "C" {
-                            fn mach_absolute_time() -> u64;
-                            fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
-                        }
-                        let mut info = MachTimebaseInfo { numer: 1, denom: 1 };
-                        unsafe { mach_timebase_info(&mut info); }
-                        let ticks = unsafe { mach_absolute_time() };
-                        let end = (u128::from(ticks) * u128::from(info.numer) / u128::from(info.denom.max(1))) as u64;
-                        println!("Native transition {} fullscreen={fullscreen} elapsed_ms={:.1} end_ns={end}",self.key, started.elapsed().as_secs_f64()*1000.);
-                    }
-                }
-                if is_completed == 0 {
-                    surface.motion.borrow_mut().native_start(!fullscreen);
-                    Action::SyncBar.later();
-                } else {
-                    // Leave the native notification stack before reversing.
-                    post_task(ThreadId::UI,Some(&mut FinishFullscreen::new(Rc::downgrade(&surface))));
-                }
-            }
-        }
-        fn on_window_bounds_changed(&self,_window:Option<&mut Window>,bounds:Option<&Rect>){
-            if self.key == modules::BROWSER && let Some(bounds)=bounds
-                && let Some(surface)=current().and_then(|shell|shell.surface_for(&self.key)) {
-                surface.controls.queue_resize(bounds.width);
-            }
-        }
-        fn with_standard_window_buttons(&self,_window:Option<&mut Window>)->i32 {1}
-        fn can_resize(&self,_window:Option<&mut Window>)->i32 {1}
-        fn can_maximize(&self,_window:Option<&mut Window>)->i32 {1}
-        fn can_minimize(&self,_window:Option<&mut Window>)->i32 {1}
-        fn can_close(&self,_window:Option<&mut Window>)->i32 {
-            current().map_or(1,|shell|shell.can_close_in(&self.key))
-        }
-        fn on_window_destroyed(&self,_window:Option<&mut Window>) {
-            if let Some(shell)=current(){shell.window_gone(&self.key);}
-        }
-        fn window_runtime_style(&self)->RuntimeStyle {RuntimeStyle::ALLOY}
+        all_ready
     }
 }

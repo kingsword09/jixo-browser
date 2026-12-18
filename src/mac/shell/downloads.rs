@@ -1,6 +1,6 @@
 //! CEF owns the transfer. Only the per-session ID and a control callback live
 //! on the UI thread. No DownloadItem reference survives its callback.
-use super::{Action, Command, Page, Shell, current};
+use super::{Action, Page, Shell, command_task, current};
 use cef::*;
 use fde2e_browser::library::Library;
 use fde2e_browser::library::downloads::{Control, Status};
@@ -53,7 +53,7 @@ impl Transfers {
         if !self.refresh_pending.replace(true) {
             post_delayed_task(
                 ThreadId::UI,
-                Some(&mut Command::new(Action::RefreshDownloads)),
+                Some(&mut command_task(Action::RefreshDownloads)),
                 120,
             );
         }
@@ -61,21 +61,19 @@ impl Transfers {
 
     pub(super) fn refresh(&self, shell: &Shell) {
         self.refresh_pending.set(false);
-        let views: Vec<_> = shell
+        let browsers: Vec<_> = shell
             .tabs
             .borrow()
             .entries()
             .iter()
             .filter(|(_, t)| t.address == Page::Downloads.address())
-            .map(|(_, t)| t.view.clone())
+            .map(|(_, t)| t.browser.clone())
             .collect();
-        for view in views {
-            if let Some(browser) = view.browser() {
-                if browser.is_loading() == 0 {
-                    browser.reload_ignore_cache();
-                } else {
-                    self.schedule_refresh();
-                }
+        for browser in browsers {
+            if browser.is_loading() == 0 {
+                browser.reload_ignore_cache();
+            } else {
+                self.schedule_refresh();
             }
         }
     }

@@ -1,0 +1,29 @@
+# Tasks
+
+- [x] 1. Finalize and strictly validate OpenSpec change `adopt-nsh-desktop-shell` (`openspec validate adopt-nsh-desktop-shell --strict`).
+- [x] 2. Add NSH `0.10.1` crates (`nsh-core`, `nsh-base`, `nsh-engine`, target-gated `nsh-platform-macos` and `nsh-platform-windows`, all with `default-features = false`) to `Cargo.toml` and update `Cargo.lock`.
+- [x] 3. Implement shared CEF external message pump state machine (`src/engine/cef/pump.rs`) with deterministic unit tests.
+- [x] 4. Implement shared pure-Rust NSH desktop UI shell (`src/ui/mod.rs`, `src/ui/model.rs`, `src/ui/chrome.rs`, `src/ui/taskbar.rs`) covering:
+  - Bottom 60pt browser tab strip with resize-reuse visible-range tracking, address editor, navigation buttons (`←`, `→`, `↻`), native overview/overflow popup menus, and app settings / management sheet/panel.
+  - Embedded `native("dweb.cef_view")` viewport element.
+  - Typed `HostChannel` snapshot/command protocol and deterministic unit tests.
+- [x] 5. Migrate macOS host (`src/mac/`) from CEF Views to host-owned `NSWindow` + embedded `nsh_platform_macos::AppView` + `"dweb.cef_view"` `NativeComponent` + CEF child browsers + external message pump:
+  - Wire `external_message_pump: 1`, `on_schedule_message_pump_work`, and `NSRunLoopCommonModes` timer / main-queue driver + clean `NSApplication` exit into `cef::shutdown()`.
+  - Implement host-owned `NSWindow` + `NSWindowDelegate` (transparent titlebar, settings accessory, minimize/restore/fullscreen, Reduce Motion, frame move/resize isolation) hosting `AppView`.
+  - Implement `"dweb.cef_view"` `NativeComponent` with container `NSView` frame sync and CEF child browser (`set_as_child` / `browser_host_create_browser_sync`, popups, tab switching, `do_close`).
+  - Wire `HostChannel` commands/state and keep all macOS acceptance suites green.
+- [ ] 6. Migrate Windows host (`src/windows/`) from CEF Views to host-owned Win32 `HWND` + embedded `nsh_platform_windows::AppView` + `"dweb.cef_view"` `NativeComponent` + CEF child browsers + external message pump:
+  - Wire `OleInitialize`, `external_message_pump: 1`, message-only pump `HWND` (`WM_CEF_PUMP` / `SetTimer`), main-thread `GetMessageW` loop, and clean `cef::shutdown()` + `OleUninitialize()`.
+  - Implement host-owned Win32 top-level `HWND` hosting `AppView` + `"dweb.cef_view"` `NativeComponent` (`window()` + `window_placed`) + CEF child browsers (including popups, shortcuts, single-instance, minimize/restore/fullscreen).
+  - Replace CEF Views in `src/windows/taskbar.rs` with a topmost `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` Win32 window hosting NSH taskbar UI.
+  - Remove all remaining CEF Views (`window_create_top_level`, `browser_view_create`, `panel_create`, `textfield_create`, `label_button_create`, `menu_model_create`) calls across macOS and Windows.
+- [x] 7. Verify macOS (`arm64` runtime + `x86_64` cross-check):
+  - `cargo fmt --all --check`
+  - `cargo test --locked`
+  - `cargo clippy --locked --all-targets -- -D warnings`
+  - `cargo check --locked --all-targets --target x86_64-apple-darwin`
+  - `./scripts/package-macos.sh`
+  - `scripts/smoke-macos.py` (default, `--modules`, `--routes`, `--profiles`, `--javascript`, `--navigation`), `scripts/test-bundle-macos.py` (default & `--installed`), `scripts/test-manager-macos.py`, `scripts/test-windows-macos.py`.
+- [ ] 8. Verify Windows (`x86_64` on `BFS-windows`):
+  - Push/sync to `BFS-windows` (`D:\github\jixo-browser`) and run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, `.\scripts\package-windows.ps1`, and live GUI `.\scripts\test-windows-windows.ps1` via `rex`.
+- [ ] 9. Validate, archive `adopt-nsh-desktop-shell`, commit separately, push to `origin/main`, and fast-forward `BFS-windows`.

@@ -1,6 +1,6 @@
 //! Exercise real CEF top-level windows on the macOS UI loop.
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
-use crate::mac::shell::current;
+use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
+use crate::mac::shell::{Surface, current};
 use cef::*;
 use fde2e_browser::modules::{BROWSER, DESK, JMM};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSWindowStyleMask};
@@ -43,8 +43,8 @@ fn double_click(panel: &NSPanel) -> bool {
 const A: &str = "alpha.demo.dweb";
 const B: &str = "beta.demo.dweb";
 
-fn bounds(window: &Window) -> [i32; 4] {
-    let r = window.bounds();
+fn bounds(surface: &Surface) -> [i32; 4] {
+    let r = surface.bounds();
     [r.x, r.y, r.width, r.height]
 }
 
@@ -82,8 +82,8 @@ impl Driver {
         let ready = |key: &str, title: &str| {
             tab(key).is_some_and(|t| {
                 t.title == title
-                    && t.view.is_visible() != 0
-                    && t.view.browser().is_some_and(|b| b.is_loading() == 0)
+                    && Surface::browser_is_visible(&t.browser)
+                    && t.browser.is_loading() == 0
             })
         };
         let front = |key: &str| shell.active().is_some_and(|t| t.surface.key == key);
@@ -119,9 +119,7 @@ impl Driver {
         let count = shell.windows.borrow().len();
         let evaluate = |key: &str, script: &str| {
             let Some(tab) = tab(key) else { return false };
-            let Some(browser) = tab.view.browser() else {
-                return false;
-            };
+            let browser = tab.browser.clone();
             tab.scripts.evaluate(&browser, script, 5000, |result| {
                 if let Some(shell) = current() {
                     shell.test.replies.borrow_mut().push(("window", result));
@@ -156,7 +154,7 @@ impl Driver {
                 .as_ref()
                 .ok()
                 .and_then(|s| serde_json::from_str::<[i32; 2]>(s).ok())
-                && let Some(browser) = tab(DESK).and_then(|t| t.view.browser())
+                && let Some(browser) = tab(DESK).map(|t| t.browser)
             {
                 click(&browser, x, y);
                 return true;
@@ -236,8 +234,10 @@ impl Driver {
                         .as_ref()
                         .is_some_and(|s| s.native().is_some_and(|w| w.isMovable()))
                     || ![A, B, BROWSER, JMM, DESK].iter().all(|k| {
-                        tab(k)
-                            .is_some_and(|t| t.view.is_attached() != 0 && t.view.is_visible() != 0)
+                        tab(k).is_some_and(|t| {
+                            Surface::browser_is_attached(&t.browser)
+                                && Surface::browser_is_visible(&t.browser)
+                        })
                     })
                 {
                     eprintln!("Invalid window handles or missing live content");
@@ -262,27 +262,26 @@ impl Driver {
                 );
                 println!("Transparent titlebars and per-app settings icons confirmed");
                 println!("Five distinct live native windows confirmed");
-                self.other_bounds
-                    .set(Some(bounds(&b.as_ref().unwrap().window)));
+                self.other_bounds.set(Some(bounds(b.as_ref().unwrap())));
                 advanced = shell.activate_app(A, false);
             }
             12 if front(A) && count == 5 => {
-                let window = &a.as_ref().unwrap().window;
+                let target_surface = a.as_ref().unwrap();
                 self.strip_rebuilds
                     .set(surface(BROWSER).unwrap().controls.rebuilds.get());
-                println!("Initial application bounds {:?}", bounds(window));
-                window.set_bounds(Some(&Rect {
+                println!("Initial application bounds {:?}", bounds(target_surface));
+                target_surface.set_bounds(Rect {
                     x: 104,
                     y: 116,
                     width: 696,
                     height: 490,
-                }));
+                });
             }
             13 if a
                 .as_ref()
-                .is_some_and(|s| bounds(&s.window) == [104, 116, 696, 490])
+                .is_some_and(|s| bounds(s) == [104, 116, 696, 490])
                 && b.as_ref()
-                    .is_some_and(|s| Some(bounds(&s.window)) == self.other_bounds.get()) =>
+                    .is_some_and(|s| Some(bounds(s)) == self.other_bounds.get()) =>
             {
                 if surface(BROWSER).unwrap().controls.rebuilds.get() != self.strip_rebuilds.get() {
                     eprintln!("Moving another window rebuilt the browser controls");
@@ -431,15 +430,11 @@ impl Driver {
                 }
                 println!("Reduced ordering motion verified and live preference restored");
                 self.strip_rebuilds.set(browser.controls.rebuilds.get());
-                browser.window.set_size(Some(&Size {
-                    width: 1132,
-                    height: 710,
-                }));
+                browser.set_size(1132, 710);
             }
             33 if polls >= 2
                 && surface(BROWSER).is_some_and(|s| {
-                    s.window.size().width == 1132
-                        && s.controls.rebuilds.get() == self.strip_rebuilds.get()
+                    s.size().width == 1132 && s.controls.rebuilds.get() == self.strip_rebuilds.get()
                 }) =>
             {
                 println!("Width change reused the browser controls");
@@ -482,7 +477,7 @@ impl Driver {
             }
             38 if desktop && polls >= 3 => {
                 advanced = tab(DESK)
-                    .and_then(|t| t.view.browser())
+                    .map(|t| t.browser)
                     .is_some_and(|b| emulate_motion(&b, true));
             }
             39 if desktop => {
@@ -495,7 +490,7 @@ impl Driver {
             }
             40 if ok() => {
                 advanced = tab(DESK)
-                    .and_then(|t| t.view.browser())
+                    .map(|t| t.browser)
                     .is_some_and(|b| emulate_motion(&b, false));
             }
             41 if desktop && bar_visible => {
@@ -687,7 +682,7 @@ impl Driver {
                     eprintln!(
                         "Window {key} {:?} {:?}, minimized {}, fullscreen {}",
                         tab(key).map(|t| t.title),
-                        bounds(&s.window),
+                        bounds(s),
                         s.minimized(),
                         s.fullscreen()
                     );
@@ -700,6 +695,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), delay);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), delay);
     }
 }

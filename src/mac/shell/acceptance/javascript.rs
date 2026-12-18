@@ -1,4 +1,4 @@
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell};
+use super::{Action, Driver, SMOKE_PASSED, Shell, command_task};
 use crate::mac::shell::current;
 use cef::*;
 use fde2e_browser::javascript::Outcome;
@@ -15,9 +15,7 @@ fn record(name: &'static str, outcome: Outcome) {
 impl Driver {
     pub(super) fn javascript_step(&self, shell: &Shell) {
         let Some(tab) = shell.active() else { return };
-        let Some(browser) = tab.view.browser() else {
-            return;
-        };
+        let browser = tab.browser.clone();
         let ready = browser.is_loading() == 0;
         let title = tab.title.as_str();
         let stage = self.stage.get();
@@ -130,6 +128,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), 75);
     }
 }

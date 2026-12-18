@@ -1,6 +1,6 @@
 //! Run only in a newly-created, test-only profile. The first chooser is a
 //! real AppKit panel. Subsequent selections originate from the local fixture.
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
+use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::current;
 use cef::*;
 use fde2e_browser::modules::{DESK, DIRECTORY, MANAGER};
@@ -45,9 +45,7 @@ impl Driver {
         let Some(tab) = shell.active() else {
             return;
         };
-        let Some(browser) = tab.view.browser() else {
-            return;
-        };
+        let browser = tab.browser.clone();
         let ready = browser.is_loading() == 0;
         let home = ready && tab.address == MANAGER && tab.title == "安装管理";
         let normal = tab.session.profile == shell.normal.profile;
@@ -106,9 +104,7 @@ impl Driver {
             else {
                 return false;
             };
-            let Some(view) = desk.view.browser() else {
-                return false;
-            };
+            let view = desk.browser.clone();
             if view.is_loading() != 0 || desk.title != "Dweb 桌面" {
                 return false;
             }
@@ -234,6 +230,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 85);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), 85);
     }
 }

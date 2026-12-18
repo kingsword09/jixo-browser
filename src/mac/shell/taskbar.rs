@@ -1,7 +1,6 @@
 //! One nonactivating AppKit panel per Desk session. This owns no web content.
 use super::{Action, Shell, Surface};
 use crate::mac::DesktopApplication;
-use cef::ImplWindow;
 use fde2e_browser::{
     modules::{BROWSER, DESK, JMM},
     taskbar::{FOOT, Frame, GRIP, ROW, WIDTH},
@@ -484,7 +483,7 @@ impl Shell {
             .find(|s| s.key != DESK && s.native().is_some_and(|w| w.windowNumber() == number))
         {
             if close {
-                surface.window.close();
+                surface.close();
             } else {
                 self.focus_surface(&surface.key);
             }
@@ -548,7 +547,7 @@ impl Shell {
         let mut top = None;
         for weak in hidden.into_iter().rev() {
             if let Some(surface) = weak.upgrade()
-                && surface.window.is_closed() == 0
+                && !surface.is_closed()
                 && surface.show_from_desk()
             {
                 top = Some(surface);

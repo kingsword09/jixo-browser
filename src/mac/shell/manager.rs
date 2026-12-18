@@ -62,11 +62,7 @@ impl Shell {
         }
         match action {
             ManagerAction::Choose => {
-                let Some(host) = self
-                    .active()
-                    .and_then(|t| t.view.browser())
-                    .and_then(|b| b.host())
-                else {
+                let Some(host) = self.active().map(|t| t.browser).and_then(|b| b.host()) else {
                     return;
                 };
                 self.manager.checking.set(true);

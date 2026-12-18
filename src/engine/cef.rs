@@ -3,6 +3,7 @@ pub mod javascript;
 pub mod local;
 pub mod ports;
 pub mod profiles;
+pub mod pump;
 
 use super::capabilities::EngineCapabilities;
 

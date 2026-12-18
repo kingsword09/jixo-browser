@@ -129,7 +129,7 @@ impl Shell {
     pub(super) fn open_web(&self, address: &str) -> bool {
         if let Some(tab) = self.active() {
             tab.surface.finish_edit();
-            tab.surface.window.layout();
+            tab.surface.controls.push_snapshot(self, &tab.surface);
         }
         self.open_in(std::rc::Rc::clone(&self.normal), address)
             .is_some()

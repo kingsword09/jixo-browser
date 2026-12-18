@@ -29,7 +29,7 @@ impl Shell {
         if !Rc::ptr_eq(&tab.session, &self.normal) || tab.address != DESKTOP {
             return None;
         }
-        let browser = tab.view.browser()?;
+        let browser = tab.browser.clone();
         let frame = browser.main_frame()?;
         (CefString::from(&frame.url()).to_string() == DESKTOP).then_some(browser)
     }

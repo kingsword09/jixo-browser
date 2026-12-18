@@ -1,4 +1,4 @@
-use super::{Action, Command, Driver, SMOKE_PASSED, Shell, click};
+use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::current;
 use cef::*;
 use fde2e_browser::modules::{DIRECTORY, MANAGER};
@@ -99,12 +99,8 @@ fn capture(result: fde2e_browser::javascript::Outcome) {
 
 fn enter_link(shell: &Shell) {
     shell.perform(Action::Edit);
-    shell
-        .surface()
-        .controls
-        .address
-        .set_text(Some(&CefString::from(OPEN)));
-    shell.surface().window.send_key_press(13, 0);
+    shell.surface().controls.address.set_text(OPEN);
+    shell.surface().send_key_press(13);
 }
 
 impl Driver {
@@ -118,9 +114,7 @@ impl Driver {
             return;
         };
         let Some(tab) = shell.active() else { return };
-        let Some(browser) = tab.view.browser() else {
-            return;
-        };
+        let browser = tab.browser.clone();
         let stage = self.stage.get();
         let ready = browser.is_loading() == 0;
         let profile = bundle.profile(&shell.normal.profile);
@@ -235,8 +229,8 @@ impl Driver {
                     .surface()
                     .controls
                     .address
-                    .set_text(Some(&CefString::from(outbound(shell, "typed").as_str())));
-                shell.surface().window.send_key_press(13, 0);
+                    .set_text(outbound(shell, "typed").as_str());
+                shell.surface().send_key_press(13);
             }
             18 if in_app && count == 2 => {
                 println!("CEF application survived automatic navigation and unrelated DWeb link");
@@ -470,6 +464,6 @@ impl Driver {
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+        post_delayed_task(ThreadId::UI, Some(&mut command_task(Action::Test)), 75);
     }
 }
