@@ -22,13 +22,20 @@ for (index, size) in sizes.enumerated() {
     windows.append(window)
 }
 app.activate(ignoringOtherApps: true)
+var timebase = mach_timebase_info_data_t()
+mach_timebase_info(&timebase)
+func monotonicNs() -> UInt64 {
+    let ticks = mach_absolute_time()
+    let denom = UInt64(max(timebase.denom, 1))
+    return (ticks / denom) * UInt64(timebase.numer) + ((ticks % denom) * UInt64(timebase.numer)) / denom
+}
 var start: UInt64 = 0
 var observers: [NSObjectProtocol] = []
 for window in windows.suffix(2) {
     for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification,
                  NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
         observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { event in
-            let now = mach_absolute_time()
+            let now = monotonicNs()
             if name == NSWindow.willEnterFullScreenNotification || name == NSWindow.willExitFullScreenNotification {
                 start = now
                 return

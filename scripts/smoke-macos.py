@@ -8,6 +8,7 @@ import ctypes
 import http.server
 import pathlib
 import sqlite3
+import platform
 import subprocess
 import sys
 import tempfile
@@ -386,17 +387,17 @@ def main():
         finally:
             server.shutdown()
     if args.modules:
-        print("macOS x64 acceptance passed: DWeb module lookup, origin isolation and launch.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: DWeb module lookup, origin isolation and launch.")
     elif args.routes:
-        print("macOS x64 acceptance passed: DWeb browser deep links, tab selection and history.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: DWeb browser deep links, tab selection and history.")
     elif args.javascript:
-        print("macOS x64 acceptance passed: document-start scripts, awaited JS, message ports and view disposal.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: document-start scripts, awaited JS, message ports and view disposal.")
     elif args.profiles:
-        print("macOS x64 acceptance passed: cookies, localStorage, named and private sessions, tabs and popup.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: cookies, localStorage, named and private sessions, tabs and popup.")
     elif args.navigation:
-        print("macOS x64 acceptance passed: navigation, tabs, popup, home, bookmarks, history and provider.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: navigation, tabs, popup, home, bookmarks, history and provider.")
     else:
-        print("macOS x64 acceptance passed: renderer, JavaScript, animation and clean shutdown.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: renderer, JavaScript, animation and clean shutdown.")
 
 
 if __name__ == "__main__":

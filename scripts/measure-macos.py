@@ -26,8 +26,21 @@ MIB = 1024 * 1024
 OS = ct.CDLL(None)
 
 
+class Timebase(ct.Structure):
+    _fields_ = [("numer", ct.c_uint32), ("denom", ct.c_uint32)]
+
+
+TIMEBASE = Timebase(1, 1)
+if platform.system() == "Darwin":
+    OS.mach_timebase_info(ct.byref(TIMEBASE))
+
+
+def mach_ticks_to_ns(ticks):
+    return (ticks * TIMEBASE.numer) // max(TIMEBASE.denom, 1)
+
+
 class Usage(ct.Structure):
-    # sys/resource.h, rusage_info_v2. On Intel macOS user and system ticks are ns.
+    # sys/resource.h, rusage_info_v2. user and system are Mach absolute time ticks.
     _fields_ = [("uuid", ct.c_uint8 * 16)] + [(name, ct.c_uint64) for name in (
         "user", "system", "pkg_idle_wakeups", "interrupt_wakeups", "pageins",
         "wired", "rss", "footprint", "start", "exit", "child_user", "child_system",
@@ -107,7 +120,8 @@ def sample(pid, before, cef):
         usage = Usage()
         check(OS.proc_pid_rusage(p, 2, ct.byref(usage)) == 0, "Process census changed during measurement")
         data[(p, usage.start)] = Counters(roles[p],
-                                          usage.user, usage.system, usage.footprint, usage.rss)
+                                          mach_ticks_to_ns(usage.user), mach_ticks_to_ns(usage.system),
+                                          usage.footprint, usage.rss)
     check(len(data) > 1 and any(row.role == "host" and row.footprint > 0 for row in data.values()),
           "Missing host or child resource counters")
     if cef:
@@ -307,8 +321,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/performance.json"))
     args = parser.parse_args()
-    check(platform.system() == "Darwin" and platform.machine() == "x86_64" and args.rounds >= 1,
-          "Use a positive round count on Intel macOS")
+    check(platform.system() == "Darwin" and platform.machine() in ("x86_64", "arm64") and args.rounds >= 1,
+          "Use a positive round count on macOS (x86_64 or arm64)")
     app = args.app.resolve()
     subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], check=True)
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())

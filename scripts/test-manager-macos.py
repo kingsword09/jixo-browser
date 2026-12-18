@@ -7,6 +7,7 @@ import http.server
 import json
 from pathlib import Path
 import sqlite3
+import platform
 import subprocess
 import tempfile
 import threading
@@ -108,7 +109,7 @@ def main():
             assert not db.execute("SELECT url FROM visits WHERE url LIKE 'https://%.dweb/%'").fetchall()
         assert len(list(profile.glob("Profile-*/browser-library.sqlite3"))) == 2
         picker = "native file selection" if args.native else "fixture callback"
-        print(f"macOS x64 acceptance passed: {picker}, review, cancellation, live install, update and removal.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: {picker}, review, cancellation, live install, update and removal.")
 
 
 if __name__ == "__main__":

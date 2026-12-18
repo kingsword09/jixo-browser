@@ -21,7 +21,10 @@ fn main() {
         }
         return;
     }
-    if target != "x86_64-apple-darwin" {
+    if !matches!(
+        target.as_str(),
+        "x86_64-apple-darwin" | "aarch64-apple-darwin"
+    ) {
         return;
     }
     if let Some(frameworks) = std::env::var_os("FDE2E_CEF_FRAMEWORKS") {

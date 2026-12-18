@@ -5,6 +5,7 @@ import argparse
 import http.server
 from pathlib import Path
 import runpy
+import platform
 import subprocess
 import tempfile
 import threading
@@ -60,7 +61,7 @@ def main():
             benchmark["validate"](markers, "".join(lines), code)
             if not dragged:
                 raise RuntimeError("No native drag ran")
-            print("macOS x64 acceptance passed: native titlebar drag, unchanged siblings, retained draft and clean exit.")
+            print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: native titlebar drag, unchanged siblings, retained draft and clean exit.")
         except Exception:
             print("".join(lines)[-1400:])
             raise

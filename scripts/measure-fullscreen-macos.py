@@ -111,8 +111,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/fullscreen.json"))
     args = parser.parse_args()
-    if platform.machine() != "x86_64" or platform.system() != "Darwin" or args.rounds < 1:
-        parser.error("Choose a positive round count on Intel macOS")
+    if platform.machine() not in ("x86_64", "arm64") or platform.system() != "Darwin" or args.rounds < 1:
+        parser.error("Choose a positive round count on macOS (x86_64 or arm64)")
     app = args.app.resolve()
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     exe = app / "Contents/MacOS/Fde2e Browser"

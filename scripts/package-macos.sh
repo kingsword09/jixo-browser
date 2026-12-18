@@ -2,14 +2,32 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [[ $(uname -s) != Darwin || $(uname -m) != x86_64 ]]; then
-    echo "This packaging target is Intel macOS." >&2
+if [[ $(uname -s) != Darwin ]]; then
+    echo "This packaging target is macOS (x86_64 or arm64)." >&2
     exit 1
 fi
 
+host_arch=$(uname -m)
+case "$host_arch" in
+    x86_64)
+        target=x86_64-apple-darwin
+        archive_name='cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_macosx64_client.tar.xz'
+        archive_sha256=09c9b8a5cd105b6f785e6d2b5a58833e2fd409715dd34a78b444ea381556fe07
+        ;;
+    arm64)
+        target=aarch64-apple-darwin
+        archive_name='cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_macosarm64_client.tar.xz'
+        archive_sha256=7ee976bc6e961fc0123d065ba0dd62db8f617f79235040f866df1d68acd7974b
+        ;;
+    *)
+        printf 'Unsupported macOS architecture: %s (expected x86_64 or arm64).
+' "$host_arch" >&2
+        exit 1
+        ;;
+esac
+
 # A partial Rustup installation can leave ~/.cargo/bin/cargo dangling even
 # though the exact toolchain is present. Limit the override to this process.
-target=x86_64-apple-darwin
 channel=$(python3 - <<'PYTHON'
 import re
 import tomllib
@@ -39,8 +57,6 @@ else
 fi
 printf 'Packaging with %s (%s)\n' "$toolchain" "$(cargo --version)" >&2
 
-archive_name='cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_macosx64_client.tar.xz'
-archive_sha256=09c9b8a5cd105b6f785e6d2b5a58833e2fd409715dd34a78b444ea381556fe07
 archive_stem=${archive_name%.tar.xz}
 cache="$PWD/.cache/cef"
 official="$cache/$archive_stem"

@@ -164,8 +164,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/motion.json"))
     args = parser.parse_args()
-    if platform.machine() != "x86_64" or platform.system() != "Darwin" or args.rounds < 1:
-        parser.error("Choose a positive round count on Intel macOS")
+    if platform.machine() not in ("x86_64", "arm64") or platform.system() != "Darwin" or args.rounds < 1:
+        parser.error("Choose a positive round count on macOS (x86_64 or arm64)")
     apps = {"revised": args.app.resolve()}
     if args.baseline:
         apps["before"] = args.baseline.resolve()

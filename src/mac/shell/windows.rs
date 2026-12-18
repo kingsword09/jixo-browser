@@ -573,10 +573,18 @@ wrap_window_delegate! {
                     if is_completed == 0 {
                         surface.transition_started.set(Some(std::time::Instant::now()));
                     } else if let Some(started) = surface.transition_started.take() {
-                        // Intel macOS uses a 1 ns mach timebase. Record the same
-                        // monotonic clock as SCStreamFrameInfoDisplayTime.
-                        unsafe extern "C" { fn mach_absolute_time() -> u64; }
-                        let end = unsafe { mach_absolute_time() };
+                        // Convert Mach ticks to nanoseconds (1:1 on Intel, 125/3 on Apple Silicon)
+                        // so `end_ns` matches SCStreamFrameInfoDisplayTime on both architectures.
+                        #[repr(C)]
+                        struct MachTimebaseInfo { numer: u32, denom: u32 }
+                        unsafe extern "C" {
+                            fn mach_absolute_time() -> u64;
+                            fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
+                        }
+                        let mut info = MachTimebaseInfo { numer: 1, denom: 1 };
+                        unsafe { mach_timebase_info(&mut info); }
+                        let ticks = unsafe { mach_absolute_time() };
+                        let end = (u128::from(ticks) * u128::from(info.numer) / u128::from(info.denom.max(1))) as u64;
                         println!("Native transition {} fullscreen={fullscreen} elapsed_ms={:.1} end_ns={end}",self.key, started.elapsed().as_secs_f64()*1000.);
                     }
                 }

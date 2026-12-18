@@ -18,7 +18,7 @@ name = "fde2e-cef-helper"
 path = "src/bin/helper.rs"
 test = false
 
-[target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
+[target.'cfg(all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 cef = { version = "=156.7.0", default-features = false, features = ["dox"] }
 libloading = "0.9"
 objc2 = "0.6.5"

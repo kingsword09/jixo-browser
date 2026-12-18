@@ -1,4 +1,7 @@
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "macos",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 fn run() -> Result<i32, Box<dyn std::error::Error>> {
     use cef::sys::{CEF_API_VERSION_LAST, cef_app_t, cef_main_args_t};
     use fde2e_browser::MAC_CEF_API_HASH;
@@ -58,7 +61,10 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
 }
 
 fn main() -> std::process::ExitCode {
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[cfg(all(
+        target_os = "macos",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     match run() {
         Ok(code) if (0..=255).contains(&code) => return std::process::ExitCode::from(code as u8),
         Ok(code) => eprintln!("CEF helper returned {code}"),

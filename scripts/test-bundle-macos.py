@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
+import platform
 import subprocess
 import tempfile
 import threading
@@ -285,7 +286,7 @@ def main():
             evidence["lifecycle"] = report
             evidence["exit_code"] = result.returncode
             publish(evidence, args.engine_out)
-        print("macOS x64 acceptance passed: verified bundle, isolated origin, binary, workers and storage.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: verified bundle, isolated origin, binary, workers and storage.")
 
 
 if __name__ == "__main__":

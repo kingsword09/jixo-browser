@@ -94,8 +94,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/desktop-performance.json"))
     args = parser.parse_args()
-    check(platform.system() == "Darwin" and platform.machine() == "x86_64" and args.rounds > 0,
-          "Use a positive round count on Intel macOS")
+    check(platform.system() == "Darwin" and platform.machine() in ("x86_64", "arm64") and args.rounds > 0,
+          "Use a positive round count on macOS (x86_64 or arm64)")
     app = args.app.resolve()
     subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())

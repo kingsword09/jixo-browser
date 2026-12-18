@@ -6,6 +6,7 @@ import hashlib
 import http.server
 import json
 from pathlib import Path
+import platform
 import subprocess
 import tempfile
 import threading
@@ -83,7 +84,7 @@ def main():
                       "Taskbar folded and expanded without taking keyboard focus",
                       "Closing Desk restored the remaining workspace", "CEF shutdown completed"]:
             assert event in result.stdout, result.stdout
-        print("macOS x64 acceptance passed: desktop, search, taskbar, independent native app windows, bounds, minimize, restore, fullscreen and close.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: desktop, search, taskbar, independent native app windows, bounds, minimize, restore, fullscreen and close.")
 
 
 if __name__ == "__main__":
