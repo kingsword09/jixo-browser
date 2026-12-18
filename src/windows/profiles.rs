@@ -1,101 +1,19 @@
-//! Request contexts live on the CEF UI thread. The library and read-only
-//! module metadata are shared with the resource handler on the IO thread.
+//! Windows UI-thread profile session management backed by `engine::profiles`
+//! and `engine::cef::profiles`.
 use super::{Shell, current, local};
-use cef::*;
-use fde2e_browser::{bundle::Bundle, library::Library, modules::Registry, profile::ProfileName};
-use std::{
-    collections::HashMap,
-    rc::Rc,
-    sync::{Arc, Mutex, MutexGuard},
+use crate::{
+    bundle::Bundle,
+    engine::{
+        cef::profiles::{CefSession, create_request_context},
+        profiles::{PendingProfiles, next_private_profile},
+    },
+    profile::ProfileName,
 };
+use cef::*;
+use std::{rc::Rc, sync::Arc};
 
-pub struct Session {
-    pub profile: ProfileName,
-    pub context: RequestContext,
-    pub library: Arc<Library>,
-    app_host: Option<String>,
-    registry: Arc<Mutex<Registry>>,
-}
-
-impl Session {
-    pub(super) fn module(&self) -> Option<&str> {
-        self.app_host.as_deref()?.strip_prefix("www.")
-    }
-
-    pub(super) fn app_target(&self, url: &str) -> Option<fde2e_browser::navigation::AppTarget> {
-        self.app_host
-            .as_deref()
-            .map(|host| fde2e_browser::navigation::app_target(host, url))
-    }
-
-    pub(super) fn registry(&self) -> MutexGuard<'_, Registry> {
-        self.registry.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub(super) fn parse_link(&self, input: &str) -> Option<super::Link> {
-        super::Link::parse_in(input, &self.registry())
-    }
-
-    pub(super) fn bind(
-        profile: ProfileName,
-        context: RequestContext,
-        options: &super::LaunchOptions,
-        catalog: &fde2e_browser::apps::Catalog,
-        assets: Option<Arc<Bundle>>,
-    ) -> Option<Rc<Self>> {
-        let library = match profile.library_dir(&options.data_dir) {
-            Some(path) => Library::open(&path),
-            None => Library::in_memory(),
-        }
-        .map_err(|e| eprintln!("Cannot open the browser library: {e}"))
-        .ok()?;
-        let library = Arc::new(library);
-        let mut registry = Registry::default();
-        if profile == options.profile {
-            registry.enable_desktop();
-        }
-        if profile == options.profile && (!options.smoke || options.manager_test.is_some()) {
-            registry.enable_management();
-        }
-        let mut app_host = None;
-        for entry in catalog.values() {
-            let owns_assets = profile == entry.profile(&options.profile);
-            if profile == options.profile || owns_assets {
-                registry.add(entry);
-            }
-            let bundle = if owns_assets {
-                app_host = Some(entry.host());
-                Some(Arc::clone(assets.as_ref()?))
-            } else {
-                None
-            };
-            if !local::register_bundle(&context, &entry.host(), bundle) {
-                eprintln!("Cannot reserve a local application origin");
-                return None;
-            }
-        }
-        let registry = Arc::new(Mutex::new(registry));
-        if !local::register(&context, Arc::clone(&library), Arc::clone(&registry)) {
-            eprintln!("Cannot register local pages for the browser profile");
-            return None;
-        }
-        Some(Rc::new(Self {
-            profile,
-            context,
-            library,
-            app_host,
-            registry,
-        }))
-    }
-}
-
-pub(super) struct Pending {
-    context: RequestContext,
-    urls: Vec<String>,
-    assets: Option<Arc<Bundle>>,
-}
-
-pub(super) type Opening = HashMap<ProfileName, Pending>;
+pub type Session = CefSession;
+pub(super) type Opening = PendingProfiles<RequestContext>;
 
 impl Shell {
     pub(super) fn session_for(&self, id: i32) -> Option<Rc<Session>> {
@@ -106,10 +24,8 @@ impl Shell {
     }
 
     pub(super) fn open_private(&self) -> Option<()> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).ok()?;
-        let id = format!("{:032x}", u128::from_le_bytes(random));
-        self.open_profile(self.normal.profile.private(&id)?, super::HOME)
+        let private = next_private_profile(&self.normal.profile)?;
+        self.open_profile(private, super::HOME)
     }
 
     pub(super) fn open_profile(&self, profile: ProfileName, address: &str) -> Option<()> {
@@ -135,34 +51,23 @@ impl Shell {
         if let Some(session) = existing {
             return self.open_in(session, address);
         }
-        if let Some(pending) = self.opening.borrow_mut().get_mut(&profile) {
-            pending.urls.push(address.into());
+        if self
+            .opening
+            .borrow_mut()
+            .enqueue_if_pending(&profile, address)
+        {
             return Some(());
         }
-        let mut settings = RequestContextSettings::default();
-        if let Some(dir) = profile.cache_dir(&self.options.data_dir) {
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| eprintln!("Cannot create profile directory: {e}"))
-                .ok()?;
-            settings.cache_path = CefString::from(dir.to_str()?);
-        }
-        let context = request_context_create_context(
-            Some(&settings),
-            Some(&mut Ready::new(profile.clone(), assets.clone())),
-        )?;
-        self.opening.borrow_mut().insert(
-            profile,
-            Pending {
-                context,
-                urls: vec![address.into()],
-                assets,
-            },
-        );
+        let mut handler = Ready::new(profile.clone(), assets.clone());
+        let context = create_request_context(&profile, &self.options.data_dir, &mut handler)?;
+        self.opening
+            .borrow_mut()
+            .insert(profile, context, address, assets);
         Some(())
     }
 
     fn profile_ready(&self, profile: &ProfileName) {
-        let pending = self.opening.borrow_mut().remove(profile);
+        let pending = self.opening.borrow_mut().take(profile);
         let Some(pending) = pending else { return };
         let Some(session) = Session::bind(
             profile.clone(),
@@ -189,7 +94,7 @@ wrap_request_context_handler! {
         fn resource_request_handler(&self, _browser:Option<&mut Browser>, _frame:Option<&mut Frame>,
             request:Option<&mut Request>, _navigation:i32, _download:i32,
             _initiator:Option<&CefString>, _disable:Option<&mut i32>) -> Option<ResourceRequestHandler> {
-            local::range_request(self.assets.as_ref()?,request?)
+            local::range_request(self.assets.as_ref()?, request?)
         }
 
         fn on_request_context_initialized(&self, _context: Option<&mut RequestContext>) {

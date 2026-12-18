@@ -1,6 +1,6 @@
 //! Host-only local package management. Navigation requests never perform a
 //! write on the IO thread. The active tab and document must survive dispatch.
-use super::{Shell, current, local};
+use super::{Shell, current};
 use cef::*;
 use fde2e_browser::{
     apps::{Catalog, Entry, Review},
@@ -197,7 +197,7 @@ impl Shell {
                             .map(|(_, tab)| Rc::clone(&tab.session)),
                     ) {
                         if registered.insert(session.profile.clone())
-                            && !local::register_bundle(&session.context, &entry.host(), None)
+                            && !session.reserve_bundle_origin(&entry.host(), None)
                         {
                             eprintln!("Cannot reserve {} in an existing context", entry.host());
                         }

@@ -35,7 +35,7 @@ use fde2e_browser::library::Library;
 use fde2e_browser::{
     LaunchOptions, SMOKE_TITLE,
     library::{Change, PROVIDERS, Page},
-    modules::{self, Link},
+    modules,
     navigation::{self, HOME, TabSet},
 };
 use std::os::windows::ffi::OsStrExt;

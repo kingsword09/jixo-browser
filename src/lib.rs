@@ -1,6 +1,7 @@
 pub mod apps;
 pub mod browser_link;
 pub mod bundle;
+pub mod engine;
 pub mod javascript;
 pub mod library;
 pub mod message;
