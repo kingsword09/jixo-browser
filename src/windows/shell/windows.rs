@@ -1,174 +1,729 @@
-//! CEF owns each top-level Win32 window. Window placement and lifecycle stay
-//! on the CEF UI thread so its Views remain attached to their native parent.
+//! Application-owned Win32 windows hosting NSH chrome and CEF child browsers.
+
 use super::{Action, Controls, Shell, current};
 use cef::*;
-use fde2e_browser::{LaunchOptions, modules};
+use fde2e_browser::{
+    modules,
+    ui::{
+        chrome::shell_root,
+        model::{CEF_NATIVE_COMPONENT, ChromeSnapshot},
+    },
+};
+use nsh_platform_windows::{AppOptions, AppView, NativeComponent, WindowPlacement};
+use serde_json::Value as JsonValue;
 use std::{
     cell::{Cell, RefCell},
+    ffi::c_void,
     rc::{Rc, Weak},
 };
+use windows_sys::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow,
+        GetParent, GetWindowRect, HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer,
+        MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetParent,
+        SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WM_ACTIVATE,
+        WM_CLOSE, WM_DESTROY, WM_NCCREATE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+        WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    },
+};
+
+thread_local! {
+    static HOSTS: RefCell<std::collections::HashMap<isize, Weak<Surface>>> = RefCell::default();
+}
+
+const HOST_CLASS: &str = "Fde2eNshHostWindow";
+const ACTIVATE_TIMER: usize = 1;
+
+fn activation_debug(message: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("jixo-win-act.log"))
+    {
+        let _ = writeln!(f, "{message}");
+    }
+}
+const WM_NSH_ACTIVATE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 41;
+
+#[derive(Clone, Copy)]
+pub struct NativeWindowHandle(pub *mut c_void);
+
+struct CefViewComponent {
+    container: HWND,
+    surface_key: String,
+}
+
+impl NativeComponent for CefViewComponent {
+    fn window(&self) -> Option<nsh_platform_windows::windows::Win32::Foundation::HWND> {
+        Some(nsh_platform_windows::windows::Win32::Foundation::HWND(
+            self.container as *mut c_void,
+        ))
+    }
+
+    fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
+        if name == "surfaceKey"
+            && let Some(key) = value.and_then(JsonValue::as_str)
+        {
+            self.surface_key = key.to_owned();
+        }
+        if name == "activeTab"
+            && let Some(surface) = current().and_then(|shell| shell.surface_for(&self.surface_key))
+        {
+            surface.sync_browser_views();
+        }
+    }
+
+    fn window_placed(&mut self, at: Option<WindowPlacement>) {
+        let Some(surface) = current().and_then(|shell| shell.surface_for(&self.surface_key)) else {
+            return;
+        };
+        if let Some(placement) = at {
+            let bounds = placement.bounds;
+            unsafe {
+                MoveWindow(
+                    self.container,
+                    bounds.left,
+                    bounds.top,
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top,
+                    1,
+                );
+            }
+            surface.sync_browser_views();
+        } else {
+            let browsers: Vec<_> = current()
+                .map(|shell| {
+                    shell
+                        .tabs
+                        .borrow()
+                        .entries()
+                        .iter()
+                        .filter(|(_, tab)| tab.surface.key == self.surface_key)
+                        .filter_map(|(_, tab)| tab.view.browser())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for browser in browsers {
+                if let Some(host) = browser.host() {
+                    unsafe {
+                        ShowWindow(host.window_handle().0 as *mut c_void, SW_HIDE);
+                    }
+                }
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn host_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    let surface = HOSTS.with_borrow(|hosts| hosts.get(&(hwnd as isize)).and_then(Weak::upgrade));
+    match message {
+        WM_CLOSE => {
+            if let Some(surface) = surface
+                && let Some(shell) = current()
+                && shell.can_close_in(&surface.key) == 0
+            {
+                return 0;
+            }
+            unsafe {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_SIZE => {
+            if let Some(surface) = surface {
+                let size = surface.window.client_size();
+                unsafe {
+                    MoveWindow(surface.app_view.hwnd().0, 0, 0, size.width, size.height, 1);
+                }
+                surface.sync_browser_views();
+            }
+            0
+        }
+        WM_ACTIVATE => {
+            activation_debug(&format!(
+                "activate msg key={:?} code={} selected={:?}",
+                surface.as_ref().map(|s| s.key.as_str()),
+                wparam & 0xffff,
+                surface.as_ref().and_then(|s| s.selected.get())
+            ));
+            if wparam & 0xffff != 0
+                && let Some(surface) = surface
+                && let Some(shell) = current()
+                && let Some(id) = surface.selected.get()
+                && shell.tabs.borrow_mut().select(id)
+            {
+                Action::SyncBar.later();
+            }
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_NSH_ACTIVATE => {
+            activation_debug(&format!(
+                "deferred activate key={:?} selected={:?}",
+                surface.as_ref().map(|s| s.key.as_str()),
+                surface.as_ref().and_then(|s| s.selected.get())
+            ));
+            if let Some(surface) = surface
+                && let Some(shell) = current()
+            {
+                if let Some(id) = surface.selected.get() {
+                    shell.tabs.borrow_mut().select(id);
+                    if let Some(tab) = shell.tab(id)
+                        && let Some(host) = tab.browser.host()
+                    {
+                        host.set_focus(1);
+                    }
+                    Action::SyncBar.later();
+                }
+                unsafe {
+                    SetForegroundWindow(hwnd);
+                }
+            }
+            0
+        }
+        WM_TIMER if wparam == ACTIVATE_TIMER => {
+            unsafe {
+                KillTimer(hwnd, ACTIVATE_TIMER);
+                PostMessageW(hwnd, WM_NSH_ACTIVATE, 0, 0);
+            }
+            0
+        }
+        WM_DESTROY => {
+            if let Some(surface) = surface
+                && let Some(shell) = current()
+            {
+                shell.window_gone(&surface.key);
+            }
+            0
+        }
+        WM_NCCREATE => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn register_host_class() {
+    let class_name = wide(HOST_CLASS);
+    let class = WNDCLASSW {
+        style: 0,
+        lpfnWndProc: Some(host_window_proc),
+        hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
+        lpszClassName: class_name.as_ptr(),
+        ..unsafe { std::mem::zeroed() }
+    };
+    unsafe {
+        RegisterClassW(&class);
+    }
+}
+
+pub struct HostWindow {
+    pub(super) hwnd: HWND,
+    closed: Cell<bool>,
+    fullscreen: Cell<bool>,
+    restore_bounds: Cell<Option<Rect>>,
+}
+
+impl HostWindow {
+    pub fn window_handle(&self) -> NativeWindowHandle {
+        NativeWindowHandle(self.hwnd)
+    }
+    pub fn size(&self) -> Size {
+        self.client_size()
+    }
+    pub fn client_size(&self) -> Size {
+        let mut r = unsafe { std::mem::zeroed::<RECT>() };
+        unsafe { GetClientRect(self.hwnd, &mut r) };
+        Size {
+            width: r.right - r.left,
+            height: r.bottom - r.top,
+        }
+    }
+    pub fn bounds(&self) -> Rect {
+        let mut r = unsafe { std::mem::zeroed::<RECT>() };
+        unsafe { GetWindowRect(self.hwnd, &mut r) };
+        Rect {
+            x: r.left,
+            y: r.top,
+            width: r.right - r.left,
+            height: r.bottom - r.top,
+        }
+    }
+    pub fn bounds_in_screen(&self) -> Rect {
+        self.bounds()
+    }
+    pub fn set_bounds(&self, bounds: Option<&Rect>) {
+        if let Some(r) = bounds {
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    std::ptr::null_mut(),
+                    r.x,
+                    r.y,
+                    r.width,
+                    r.height,
+                    SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    pub fn set_position(&self, p: Option<&Point>) {
+        if let Some(p) = p {
+            let b = self.bounds();
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    std::ptr::null_mut(),
+                    p.x,
+                    p.y,
+                    b.width,
+                    b.height,
+                    SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    pub fn is_closed(&self) -> i32 {
+        i32::from(self.closed.get() || unsafe { IsWindow(self.hwnd) } == 0)
+    }
+    pub fn is_visible(&self) -> i32 {
+        unsafe { IsWindowVisible(self.hwnd) }
+    }
+    pub fn is_minimized(&self) -> i32 {
+        unsafe { IsIconic(self.hwnd) }
+    }
+    pub fn is_fullscreen(&self) -> i32 {
+        i32::from(self.fullscreen.get())
+    }
+    pub fn is_active(&self) -> i32 {
+        i32::from(unsafe { GetForegroundWindow() } == self.hwnd)
+    }
+    pub fn show(&self) {
+        unsafe {
+            ShowWindow(self.hwnd, SW_SHOW);
+            SetTimer(self.hwnd, ACTIVATE_TIMER, 80, None);
+        }
+    }
+    pub fn hide(&self) {
+        unsafe {
+            ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+    pub fn restore(&self) {
+        unsafe {
+            ShowWindow(self.hwnd, SW_RESTORE);
+        }
+    }
+    pub fn minimize(&self) {
+        unsafe {
+            ShowWindow(self.hwnd, SW_MINIMIZE);
+        }
+    }
+    pub fn activate(&self) {
+        activation_debug(&format!(
+            "post activate key={}",
+            HOSTS.with_borrow(|h| h
+                .get(&(self.hwnd as isize))
+                .and_then(Weak::upgrade)
+                .map_or("?".to_owned(), |s| s.key.clone()))
+        ));
+        unsafe {
+            SetTimer(self.hwnd, ACTIVATE_TIMER, 80, None);
+        }
+    }
+    pub fn bring_to_top(&self) {
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+    pub fn close(&self) {
+        unsafe {
+            PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+        }
+    }
+    pub fn layout(&self) {
+        self.sync_children();
+    }
+    fn sync_children(&self) {
+        if let Some(surface) =
+            HOSTS.with_borrow(|hosts| hosts.get(&(self.hwnd as isize)).and_then(Weak::upgrade))
+        {
+            surface.sync_app_view();
+        }
+    }
+    pub fn set_title(&self, title: Option<&CefString>) {
+        if let Some(title) = title {
+            unsafe {
+                SetWindowTextW(self.hwnd, wide(&title.to_string()).as_ptr());
+            }
+        }
+    }
+    pub fn set_fullscreen(&self, fullscreen: i32) {
+        if (fullscreen != 0) == self.fullscreen.get() {
+            return;
+        }
+        if fullscreen != 0 {
+            let b = self.bounds();
+            self.restore_bounds.set(Some(b));
+            let mut info = unsafe { std::mem::zeroed::<MONITORINFO>() };
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+            unsafe {
+                windows_sys::Win32::Graphics::Gdi::GetMonitorInfoW(monitor, &mut info);
+                SetWindowLongPtrW(
+                    self.hwnd,
+                    windows_sys::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+                    windows_sys::Win32::UI::WindowsAndMessaging::WS_POPUP as isize,
+                );
+                SetWindowPos(
+                    self.hwnd,
+                    HWND_TOP,
+                    info.rcMonitor.left,
+                    info.rcMonitor.top,
+                    info.rcMonitor.right - info.rcMonitor.left,
+                    info.rcMonitor.bottom - info.rcMonitor.top,
+                    SWP_FRAMECHANGED,
+                );
+            }
+            self.fullscreen.set(true);
+        } else {
+            unsafe {
+                SetWindowLongPtrW(
+                    self.hwnd,
+                    windows_sys::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+                    (WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN) as isize,
+                );
+                if let Some(b) = self.restore_bounds.take() {
+                    SetWindowPos(
+                        self.hwnd,
+                        HWND_TOP,
+                        b.x,
+                        b.y,
+                        b.width,
+                        b.height,
+                        SWP_FRAMECHANGED,
+                    );
+                }
+            }
+            self.fullscreen.set(false);
+        }
+    }
+    pub fn display(&self) -> Option<HostDisplay> {
+        Some(HostDisplay(self.hwnd))
+    }
+}
+
+pub struct HostDisplay(HWND);
+impl HostDisplay {
+    pub fn work_area(&self) -> Rect {
+        let mut info = unsafe { std::mem::zeroed::<MONITORINFO>() };
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let monitor = unsafe { MonitorFromWindow(self.0, MONITOR_DEFAULTTONEAREST) };
+        unsafe {
+            windows_sys::Win32::Graphics::Gdi::GetMonitorInfoW(monitor, &mut info);
+        }
+        Rect {
+            x: info.rcWork.left,
+            y: info.rcWork.top,
+            width: info.rcWork.right - info.rcWork.left,
+            height: info.rcWork.bottom - info.rcWork.top,
+        }
+    }
+    pub fn device_scale_factor(&self) -> f32 {
+        1.0
+    }
+}
 
 pub struct Surface {
     pub key: String,
-    pub window: Window,
-    pub content: Panel,
-    pub controls: Controls,
+    pub window: HostWindow,
+    pub app_view: Rc<AppView>,
+    container: HWND,
+    pub(crate) controls: Controls,
     pub selected: Cell<Option<i32>>,
     pub mounted: RefCell<Weak<super::profiles::Session>>,
     pub closing: Cell<Option<i32>>,
     pub previous: Cell<Option<i32>>,
-    pub title: RefCell<String>,
+    pub(super) title: RefCell<String>,
 }
 
 impl Surface {
-    pub fn new(key: &str, window: &Window) -> Option<Rc<Self>> {
-        let layout = window.set_to_box_layout(Some(&BoxLayoutSettings {
-            cross_axis_alignment: AxisAlignment::STRETCH,
+    pub fn new(key: &str) -> Option<Rc<Self>> {
+        register_host_class();
+        let (width, height) = preferred_size(key);
+        let title = wide(key);
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                wide(HOST_CLASS).as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                windows_sys::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+                windows_sys::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+                width,
+                height,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            )
+        };
+        if hwnd.is_null() {
+            return None;
+        }
+        let container = unsafe {
+            CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("").as_ptr(),
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VISIBLE,
+                0,
+                0,
+                width,
+                height,
+                hwnd,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        if container.is_null() {
+            return None;
+        }
+        let app_view = AppView::new(
+            Some(nsh_platform_windows::windows::Win32::Foundation::HWND(hwnd)),
+            AppOptions {
+                app_id: format!("ai.jixo.browser.{key}"),
+                size: (width, height),
+                title: key.to_owned(),
+                ..AppOptions::default()
+            },
+        )
+        .ok()?;
+        let component_key = key.to_owned();
+        app_view.register_component(
+            CEF_NATIVE_COMPONENT,
+            Rc::new(move |_| {
+                Box::new(CefViewComponent {
+                    container,
+                    surface_key: component_key.clone(),
+                })
+            }),
+        );
+        app_view.load(shell_root(ChromeSnapshot {
+            surface_key: key.to_owned(),
+            show_chrome: key == modules::BROWSER,
+            tab_width: 220,
             ..Default::default()
-        }))?;
-        let content = panel_create(None)?;
-        content.set_to_fill_layout()?;
-        window.add_child_view(Some(&mut View::from(&content)));
-        layout.set_flex_for_view(Some(&mut View::from(&content)), 1);
-        let controls = Controls::install(window)?;
-        if key != modules::BROWSER {
-            controls.hide();
-        }
-        for (command, key_code, shift) in [
-            (super::ACCELERATOR_NEW, b'T' as i32, false),
-            (super::ACCELERATOR_NEW_PRIVATE, b'N' as i32, true),
-            (super::ACCELERATOR_NEW_NORMAL, b'N' as i32, false),
-            (super::ACCELERATOR_CLOSE, b'W' as i32, false),
-            (super::ACCELERATOR_CLOSE_WINDOW, b'W' as i32, true),
-            (super::ACCELERATOR_MINIMIZE, b'M' as i32, false),
-            (super::ACCELERATOR_QUIT, b'Q' as i32, false),
-            (super::ACCELERATOR_BOOKMARK, b'D' as i32, false),
-            (super::ACCELERATOR_HISTORY, b'Y' as i32, false),
-            (super::ACCELERATOR_DOWNLOADS, b'J' as i32, false),
-            (super::ACCELERATOR_BOOKMARKS, b'B' as i32, true),
-            (super::ACCELERATOR_EDIT, b'L' as i32, false),
-            (super::ACCELERATOR_RELOAD, b'R' as i32, false),
-            (super::ACCELERATOR_BACK, 0xDB, false),
-            (super::ACCELERATOR_FORWARD, 0xDD, false),
-            (super::ACCELERATOR_DESK, b'D' as i32, true),
-            (super::ACCELERATOR_FULLSCREEN, 0x0D, true),
-        ] {
-            window.set_accelerator(command, key_code, i32::from(shift), 1, 0, 1);
-        }
-        for index in 0..9 {
-            window.set_accelerator(
-                super::ACCELERATOR_TAB_BASE + index,
-                b'1' as i32 + index,
-                0,
-                1,
-                0,
-                1,
-            );
-        }
-        Some(Rc::new(Self {
+        }));
+        let controls = Controls::new(key, app_view.host(), width);
+        let surface = Rc::new(Self {
             key: key.to_owned(),
-            window: window.clone(),
-            content,
+            window: HostWindow {
+                hwnd,
+                closed: Cell::new(false),
+                fullscreen: Cell::new(false),
+                restore_bounds: Cell::new(None),
+            },
+            app_view,
+            container,
             controls,
             selected: Cell::new(None),
             mounted: RefCell::new(Weak::new()),
             closing: Cell::new(None),
             previous: Cell::new(None),
             title: RefCell::new(String::new()),
-        }))
+        });
+        HOSTS.with_borrow_mut(|hosts| {
+            hosts.insert(hwnd as isize, Rc::downgrade(&surface));
+        });
+        unsafe {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        surface.sync_app_view();
+        Some(surface)
     }
-
-    pub fn set_title(&self, title: String) {
-        if *self.title.borrow() != title {
-            self.window
-                .set_title(Some(&CefString::from(title.as_str())));
-            self.title.replace(title);
+    pub fn container_handle(&self) -> cef::sys::HWND {
+        cef::sys::HWND(self.container as *mut _)
+    }
+    pub fn sync_app_view(&self) {
+        let s = self.window.size();
+        unsafe {
+            MoveWindow(self.app_view.hwnd().0, 0, 0, s.width, s.height, 1);
+        }
+        self.sync_browser_views();
+    }
+    pub fn sync_browser_view(&self, browser: &Browser, visible: bool) {
+        if let Some(host) = browser.host() {
+            let h = host.window_handle().0 as *mut c_void;
+            unsafe {
+                SetParent(h, self.container);
+                let mut r = std::mem::zeroed::<RECT>();
+                windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(self.container, &mut r);
+                MoveWindow(h, 0, 0, r.right - r.left, r.bottom - r.top, 1);
+                ShowWindow(h, if visible { SW_SHOW } else { SW_HIDE });
+            }
+            host.was_hidden(i32::from(!visible));
         }
     }
-
+    pub fn sync_browser_views(&self) {
+        if let Some(shell) = current() {
+            for (id, t) in shell
+                .tabs
+                .borrow()
+                .entries()
+                .iter()
+                .filter(|(_, t)| t.surface.key == self.key)
+            {
+                if let Some(b) = t.view.browser() {
+                    self.sync_browser_view(&b, Some(*id) == self.selected.get());
+                }
+            }
+        }
+    }
+    pub fn detach_browser_view(b: &Browser) {
+        if let Some(h) = b.host() {
+            let hwnd = h.window_handle().0 as *mut c_void;
+            unsafe {
+                ShowWindow(hwnd, SW_HIDE);
+                SetParent(hwnd, std::ptr::null_mut());
+            }
+            h.was_hidden(1);
+        }
+    }
+    pub fn browser_is_visible(b: &Browser) -> bool {
+        b.host()
+            .is_some_and(|h| unsafe { IsWindowVisible(h.window_handle().0 as *mut c_void) != 0 })
+    }
+    pub fn browser_is_attached(b: &Browser) -> bool {
+        b.host().is_some_and(|h| unsafe {
+            IsWindow(h.window_handle().0 as *mut c_void) != 0
+                && !GetParent(h.window_handle().0 as *mut c_void).is_null()
+        })
+    }
+    pub fn browser_is_drawn(&self, b: &Browser) -> bool {
+        self.window.is_visible() != 0 && Self::browser_is_visible(b)
+    }
+    pub fn content_size(&self) -> (i32, i32) {
+        let s = self.window.size();
+        (s.width, s.height)
+    }
+    pub fn size(&self) -> Size {
+        self.window.size()
+    }
+    pub fn bounds(&self) -> Rect {
+        self.window.bounds()
+    }
+    pub fn is_closed(&self) -> bool {
+        self.window.is_closed() != 0
+    }
     pub fn fullscreen(&self) -> bool {
         self.window.is_fullscreen() != 0
     }
-
+    pub fn minimized(&self) -> bool {
+        self.window.is_minimized() != 0
+    }
+    pub fn set_size(&self, w: i32, h: i32) {
+        let b = self.bounds();
+        self.window.set_bounds(Some(&Rect {
+            x: b.x,
+            y: b.y,
+            width: w,
+            height: h,
+        }));
+    }
+    pub fn set_bounds(&self, r: Rect) {
+        self.window.set_bounds(Some(&r));
+        self.sync_app_view();
+    }
+    pub fn set_position(&self, x: i32, y: i32) {
+        self.window.set_position(Some(&Point { x, y }));
+    }
+    pub fn set_title(&self, t: String) {
+        if *self.title.borrow() != t {
+            self.window.set_title(Some(&CefString::from(t.as_str())));
+            self.title.replace(t);
+        }
+    }
+    pub fn front(&self) {
+        self.window.restore();
+        self.window.show();
+        self.window.activate();
+    }
+    pub fn close(&self) {
+        self.window.close();
+    }
     pub fn minimize(&self) {
         if !self.fullscreen() {
             self.window.minimize();
         }
     }
-
     pub fn toggle_fullscreen(&self) {
         self.window.set_fullscreen(i32::from(!self.fullscreen()));
     }
-
-    pub fn front(&self) {
-        if self.window.is_closed() == 0 {
-            if self.window.is_minimized() != 0 {
-                self.window.restore();
-            }
-            self.window.show();
-            self.window.bring_to_top();
-            self.window.activate();
-        }
-    }
-
     pub fn finish_edit(&self) {
         if self.key == modules::BROWSER {
-            self.controls.set_editing(false);
+            self.controls.set_editing(false)
         } else {
-            self.controls.hide();
+            self.controls.hide()
         }
     }
+    pub fn stop_nsh(&self) {
+        self.app_view.stop();
+    }
+}
+
+fn preferred_size(key: &str) -> (i32, i32) {
+    match key {
+        modules::DESK => (1152, 760),
+        modules::BROWSER => (1100, 740),
+        modules::JMM => (790, 610),
+        _ => (860, 620),
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
 }
 
 impl Shell {
     pub(super) fn surface_for(&self, key: &str) -> Option<Rc<Surface>> {
         self.windows.borrow().get(key).cloned()
     }
-
     pub(super) fn surface(&self) -> Rc<Surface> {
-        self.active()
-            .map(|tab| tab.surface)
-            .expect("a selected window for an active command")
+        self.active().map(|t| t.surface).expect("selected surface")
     }
-
     pub(super) fn ensure_surface(&self, key: &str) -> Option<Rc<Surface>> {
-        if let Some(surface) = self.surface_for(key) {
-            return Some(surface);
+        if let Some(s) = self.surface_for(key) {
+            return Some(s);
         }
-        let window = window_create_top_level(Some(&mut DesktopWindow::new(key.to_owned(), None)))?;
-        let surface = self.surface_for(key)?;
-        surface.previous.set(self.tabs.borrow().active());
-        let cascade = (self.windows.borrow().len() % 6) as i32;
-        if let Some(tab) = self.active() {
-            let bounds = tab.surface.window.bounds();
-            let shift = if cascade == 0 { 24 } else { 32 };
-            let size = window.size();
-            let area = window.display().map(|display| display.work_area());
-            let mut position = Point {
-                x: bounds.x + shift,
-                y: bounds.y + shift,
-            };
-            if let Some(area) = area {
-                position.x = position.x.min(area.x + area.width - size.width).max(area.x);
-                position.y = position
-                    .y
-                    .min(area.y + area.height - size.height)
-                    .max(area.y);
-            }
-            window.set_position(Some(&position));
-        }
+        let s = Surface::new(key)?;
+        s.previous.set(self.tabs.borrow().active());
         self.windows
             .borrow_mut()
-            .insert(key.to_owned(), Rc::clone(&surface));
-        window.show();
-        Some(surface)
+            .insert(key.to_owned(), Rc::clone(&s));
+        Some(s)
     }
-
     pub(super) fn focus_surface(&self, key: &str) -> bool {
-        let Some(surface) = self.surface_for(key) else {
+        let Some(s) = self.surface_for(key) else {
             return false;
         };
-        let Some(id) = surface.selected.get() else {
+        let Some(id) = s.selected.get() else {
             return false;
         };
         if !self.tabs.borrow_mut().select(id) {
@@ -177,163 +732,69 @@ impl Shell {
         self.activate();
         true
     }
-
     pub(super) fn close_all(&self) {
         super::taskbar::quitting(self);
-        let windows = self
-            .windows
-            .borrow()
-            .values()
-            .map(|surface| surface.window.clone())
-            .collect::<Vec<_>>();
-        for window in windows {
-            if window.is_closed() == 0 {
-                window.close();
-            }
+        for s in self.windows.borrow().values() {
+            s.close();
         }
     }
-
     pub fn window_gone(&self, key: &str) {
-        let surface = self.windows.borrow_mut().remove(key);
-        let Some(surface) = surface else { return };
+        let s = self.windows.borrow_mut().remove(key);
+        let Some(s) = s else { return };
         super::taskbar::window_gone(self, key);
-        let ids = self
+        s.stop_nsh();
+        let ids: Vec<_> = self
             .tabs
             .borrow()
             .entries()
             .iter()
-            .filter(|(_, tab)| Rc::ptr_eq(&tab.surface, &surface))
+            .filter(|(_, t)| Rc::ptr_eq(&t.surface, &s))
             .map(|(id, _)| *id)
-            .collect::<Vec<_>>();
+            .collect();
         let active = self
             .tabs
             .borrow()
             .active()
             .is_some_and(|id| ids.contains(&id));
-        for id in ids {
-            if let Some(tab) = self.tabs.borrow_mut().remove(id) {
-                tab.scripts.close();
+        for id in &ids {
+            if let Some(t) = self.tabs.borrow_mut().remove(*id) {
+                t.scripts.close();
             }
         }
         if active {
-            let target = surface
+            if let Some(id) = s
                 .previous
                 .get()
                 .filter(|id| self.tabs.borrow().get(*id).is_some())
-                .or_else(|| self.active().and_then(|tab| tab.surface.selected.get()));
-            if let Some(id) = target {
+                .or_else(|| self.active().and_then(|t| t.surface.selected.get()))
+            {
                 self.tabs.borrow_mut().select(id);
             }
         }
         Action::SyncBar.later();
     }
-
-    pub fn can_close_in(&self, key: &str) -> i32 {
-        let Some(surface) = self.surface_for(key) else {
+    pub(crate) fn can_close_in(&self, key: &str) -> i32 {
+        let Some(s) = self.surface_for(key) else {
             return 1;
         };
-        let views = self
+        let bs: Vec<_> = self
             .tabs
             .borrow()
             .entries()
             .iter()
-            .filter(|(_, tab)| Rc::ptr_eq(&tab.surface, &surface))
-            .map(|(_, tab)| tab.view.clone())
-            .collect::<Vec<_>>();
-        for view in views {
-            if let Some(host) = view.browser().and_then(|browser| browser.host())
-                && host.is_ready_to_be_closed() == 0
+            .filter(|(_, t)| Rc::ptr_eq(&t.surface, &s))
+            .filter_map(|(_, t)| t.view.browser())
+            .collect();
+        for b in bs {
+            if let Some(h) = b.host()
+                && h.is_ready_to_be_closed() == 0
             {
-                if let Some(browser) = view.browser() {
-                    surface.closing.set(Some(browser.identifier()));
-                }
-                if host.try_close_browser() == 0 {
+                s.closing.set(Some(b.identifier()));
+                if h.try_close_browser() == 0 {
                     return 0;
                 }
             }
         }
         1
-    }
-
-    pub(super) fn sync_bar(&self) {
-        super::taskbar::sync(self);
-    }
-}
-
-wrap_window_delegate! {
-    pub(super) struct DesktopWindow { key: String, options: Option<Rc<LaunchOptions>> }
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            match self.key.as_str() {
-                modules::DESK => Size { width: 1152, height: 760 },
-                modules::BROWSER => Size { width: 1100, height: 740 },
-                modules::JMM => Size { width: 790, height: 610 },
-                _ => Size { width: 860, height: 620 },
-            }
-        }
-        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 430, height: 300 }
-        }
-    }
-    impl PanelDelegate {}
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            if let Some(options) = &self.options {
-                if window
-                    .and_then(|window| Shell::setup(window, Rc::clone(options)))
-                    .is_none()
-                {
-                    super::FAILED.set(true);
-                    quit_message_loop();
-                }
-            } else if let Some(window) = window
-                && let Some(shell) = current()
-                && let Some(surface) = Surface::new(&self.key, window)
-            {
-                surface.previous.set(shell.tabs.borrow().active());
-                shell
-                    .windows
-                    .borrow_mut()
-                    .insert(self.key.clone(), surface);
-            }
-        }
-        fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
-            if active != 0
-                && let Some(shell) = current()
-                && let Some(surface) = shell.surface_for(&self.key)
-                && let Some(id) = surface.selected.get()
-                && shell.tabs.borrow_mut().select(id)
-            {
-                super::taskbar::selected_task(&shell, &surface);
-                Action::SyncBar.later();
-            }
-        }
-        fn on_accelerator(&self, _window: Option<&mut Window>, command_id: i32) -> i32 {
-            if let Some(shell) = current() {
-                shell.accelerator(command_id);
-                1
-            } else {
-                0
-            }
-        }
-        fn on_window_bounds_changed(&self, _window: Option<&mut Window>, bounds: Option<&Rect>) {
-            if self.key == modules::BROWSER
-                && let Some(bounds) = bounds
-                && let Some(surface) = current().and_then(|shell| shell.surface_for(&self.key))
-            {
-                surface.controls.queue_resize(bounds.width);
-            }
-        }
-        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            current().map_or(1, |shell| shell.can_close_in(&self.key))
-        }
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            if let Some(shell) = current() { shell.window_gone(&self.key); }
-        }
-        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
     }
 }

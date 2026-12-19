@@ -122,6 +122,7 @@ $duplicateChecked = $false
 $logLineCount = 0
 $output = [System.Collections.Generic.List[string]]::new()
 $started = [System.Diagnostics.Stopwatch]::StartNew()
+$keepArtifacts = $false
 try {
     New-AppFixture (Get-Item -LiteralPath $root) 'alpha' '拾光笔记' '<textarea placeholder="记点什么…"></textarea>' '#f8f5eb'
     New-AppFixture (Get-Item -LiteralPath $root) 'beta' '晴雨' '<strong>26°</strong><p>晴朗，微风</p>' '#d5ebff'
@@ -216,7 +217,7 @@ try {
                 throw "Windows browser process exited early with code $($browserProcess.ExitCode)"
             }
         } elseif ($launcherProcess.HasExited -and $launcherProcess.ExitCode -ne 38 -and $processes.Count -eq 0) {
-            throw "Windows bootstrap exited with code $($launcherProcess.ExitCode) before creating the Desk window"
+            throw "Windows bootstrap exited with code $($launcherProcess.ExitCode) before creating the Desk window`n$($output -join [Environment]::NewLine)"
         }
         if (-not $finished) { Start-Sleep -Milliseconds 100 }
     }
@@ -252,6 +253,16 @@ try {
     }
     Write-Output 'Windows x64 acceptance passed with one Desk window, five app entries, taskbar switching, workspace restore and single-instance startup.'
 } finally {
+    if ($launcherProcess -and $launcherProcess.HasExited -and $launcherProcess.ExitCode -ne 0 -and -not $finished) {
+        $keepArtifacts = $true
+        Write-Output "Windows acceptance artifacts retained at $root"
+        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name -in @('chrome_debug.log', 'windows-acceptance.log')) {
+                Write-Output "=== $($_.FullName) ==="
+                Get-Content -LiteralPath $_.FullName -Tail 100
+            }
+        }
+    }
     if ($browserProcess -and -not $browserProcess.HasExited) {
         $null = $browserProcess.CloseMainWindow()
         if (-not $browserProcess.WaitForExit(5000)) {
@@ -267,7 +278,7 @@ try {
         Stop-Job -Job $serverJob -ErrorAction SilentlyContinue
         Remove-Job -Job $serverJob -Force -ErrorAction SilentlyContinue
     }
-    if (Test-Path -LiteralPath $root) {
+    if (-not $keepArtifacts -and (Test-Path -LiteralPath $root)) {
         $resolvedTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
         $resolvedRoot = [System.IO.Path]::GetFullPath($root)
         if (-not $resolvedRoot.StartsWith($resolvedTemp, [System.StringComparison]::OrdinalIgnoreCase) -or
