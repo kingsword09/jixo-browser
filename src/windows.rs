@@ -1,17 +1,23 @@
 //! Initial Windows host. CEF owns the top-level HWND and view hierarchy while
 //! Windows-specific shell integrations are added behind this module.
 use cef::*;
-use fde2e_browser::{LaunchOptions, SMOKE_TITLE, modules};
-use std::{cell::Cell, ffi::OsStr, os::windows::ffi::OsStrExt, rc::Rc};
+use fde2e_browser::{
+    LaunchOptions, SMOKE_TITLE,
+    engine::cef::pump::{ExternalMessagePump, PumpAction},
+    modules,
+};
+use std::{cell::Cell, ffi::OsStr, os::windows::ffi::OsStrExt, ptr, rc::Rc, sync::OnceLock};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0},
     System::Threading::{
-        CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-        ReleaseMutex, WaitForSingleObject,
+        CreateMutexW, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW, ReleaseMutex, WaitForSingleObject,
     },
     UI::WindowsAndMessaging::{
-        EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, SW_RESTORE, SetForegroundWindow, ShowWindow,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        DispatchMessageW, EnumWindows, GWL_EXSTYLE, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
+        PeekMessageW, PostQuitMessage, PostThreadMessageW, SW_RESTORE, SetForegroundWindow,
+        SetTimer, ShowWindow, TranslateMessage, WM_APP, WM_QUIT, WM_TIMER, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
     },
 };
 
@@ -22,6 +28,90 @@ thread_local! {
     static FAILED: Cell<bool> = const { Cell::new(false) };
     static BROWSERS: Cell<usize> = const { Cell::new(0) };
     static SMOKE_PASSED: Cell<bool> = const { Cell::new(false) };
+}
+
+const WM_CEF_PUMP: u32 = WM_APP + 1;
+const PUMP_HEARTBEAT_MS: u32 = 33;
+
+static PUMP: OnceLock<ExternalMessagePump> = OnceLock::new();
+static PUMP_THREAD: OnceLock<u32> = OnceLock::new();
+static PUMP_TIMER: OnceLock<usize> = OnceLock::new();
+
+fn pump() -> &'static ExternalMessagePump {
+    PUMP.get_or_init(ExternalMessagePump::new)
+}
+
+fn initialize_pump_thread() {
+    let thread_id = unsafe { GetCurrentThreadId() };
+    let _ = PUMP_THREAD.set(thread_id);
+    let mut message = unsafe { std::mem::zeroed::<MSG>() };
+    unsafe { PeekMessageW(&mut message, ptr::null_mut(), 0, 0, 0) };
+    let timer = unsafe { SetTimer(ptr::null_mut(), 0, PUMP_HEARTBEAT_MS, None) };
+    let _ = PUMP_TIMER.set(timer);
+}
+
+fn apply_pump_action(action: PumpAction) {
+    let Some(thread_id) = PUMP_THREAD.get().copied() else {
+        return;
+    };
+    match action {
+        PumpAction::Noop => {}
+        PumpAction::CancelAll => {
+            if let Some(timer) = PUMP_TIMER.get().copied() {
+                unsafe {
+                    KillTimer(ptr::null_mut(), timer);
+                }
+            }
+        }
+        PumpAction::DispatchImmediate => unsafe {
+            PostThreadMessageW(thread_id, WM_CEF_PUMP, 0, 0);
+        },
+        PumpAction::ScheduleTimer(_) => {}
+    }
+}
+
+fn schedule_pump_work(delay_ms: i64) {
+    let action = pump().schedule(delay_ms);
+    apply_pump_action(action);
+}
+
+pub(crate) fn stop_message_loop() {
+    let _ = pump().stop();
+    apply_pump_action(PumpAction::CancelAll);
+    unsafe {
+        PostQuitMessage(0);
+    }
+}
+
+fn run_message_loop() {
+    let mut message = unsafe { std::mem::zeroed::<MSG>() };
+    loop {
+        let result = unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) };
+        if result <= 0 || message.message == WM_QUIT {
+            break;
+        }
+        if message.hwnd.is_null() && message.message == WM_CEF_PUMP {
+            if pump().begin_work(false) {
+                do_message_loop_work();
+                apply_pump_action(pump().end_work());
+            }
+            continue;
+        }
+        if message.hwnd.is_null()
+            && message.message == WM_TIMER
+            && Some(message.wParam) == PUMP_TIMER.get().copied()
+        {
+            if pump().begin_work(true) {
+                do_message_loop_work();
+                apply_pump_action(pump().end_work());
+            }
+            continue;
+        }
+        unsafe {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
 }
 
 pub fn run() -> Result<std::process::ExitCode, String> {
@@ -108,12 +198,18 @@ fn run_with_arguments(
     let locales = application_dir.join("locales");
     let settings = Settings {
         no_sandbox: i32::from(sandbox_info.is_null()),
+        external_message_pump: 1,
         resources_dir_path: CefString::from(resources.to_string_lossy().as_ref()),
         locales_dir_path: CefString::from(locales.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(options.data_dir.to_string_lossy().as_ref()),
         cache_path: CefString::from(cache_dir.to_string_lossy().as_ref()),
         ..Settings::default()
     };
+    let ole = unsafe { windows_sys::Win32::System::Ole::OleInitialize(ptr::null()) };
+    if ole < 0 {
+        return Err(format!("OleInitialize failed with HRESULT 0x{ole:08x}."));
+    }
+    initialize_pump_thread();
     let mut app = DesktopApp::new(Rc::clone(&options));
     if cef::initialize(
         Some(args.as_main_args()),
@@ -127,12 +223,16 @@ fn run_with_arguments(
         // its requested exit code to the process that launched this copy.
         let code = cef::get_exit_code();
         eprintln!("CEF initialization requested process exit {code}");
+        unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
         return Ok(code);
     }
 
-    cef::run_message_loop();
+    schedule_pump_work(0);
+    run_message_loop();
     shell::release();
+    do_message_loop_work();
     cef::shutdown();
+    unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
     if FAILED.get() || shell::failed() || (options.smoke && !SMOKE_PASSED.get()) {
         return Err("The browser window failed during startup.".into());
     }
@@ -360,10 +460,15 @@ wrap_browser_process_handler! {
     struct DesktopProcess { options: Rc<LaunchOptions> }
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            if !shell::create(Rc::clone(&self.options)) {
+            let created = shell::create(Rc::clone(&self.options));
+            if !created {
                 FAILED.set(true);
-                cef::quit_message_loop();
+                stop_message_loop();
             }
+        }
+
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            schedule_pump_work(delay_ms);
         }
     }
 }
@@ -381,36 +486,6 @@ wrap_client! {
     }
 }
 
-wrap_browser_view_delegate! {
-    struct HostBrowserViewDelegate {}
-    impl ViewDelegate {}
-    impl BrowserViewDelegate {
-        fn browser_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
-        fn delegate_for_popup_browser_view(
-            &self,
-            _view: Option<&mut BrowserView>,
-            _settings: Option<&BrowserSettings>,
-            _client: Option<&mut Client>,
-            _is_devtools: i32,
-        ) -> Option<BrowserViewDelegate> { Some(HostBrowserViewDelegate::new()) }
-        fn on_popup_browser_view_created(
-            &self,
-            parent: Option<&mut BrowserView>,
-            popup: Option<&mut BrowserView>,
-            is_devtools: i32,
-        ) -> i32 {
-            if is_devtools == 0
-                && let (Some(shell), Some(view)) = (shell::current(), popup)
-                && let Some(opener) = parent.and_then(|view| view.browser())
-                && let Some(tab) = shell.tab(opener.identifier())
-            {
-                return i32::from(shell.attach(view, "", tab.session, tab.surface).is_some());
-            }
-            0
-        }
-    }
-}
-
 wrap_life_span_handler! {
     struct WindowLifetime;
     impl LifeSpanHandler {
@@ -418,18 +493,32 @@ wrap_life_span_handler! {
             &self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _popup_id: i32,
             target: Option<&CefString>, _name: Option<&CefString>,
             _disposition: WindowOpenDisposition, gesture: i32,
-            _features: Option<&PopupFeatures>, _window: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
+            _features: Option<&PopupFeatures>, window: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
             _extra: Option<&mut Option<DictionaryValue>>, _access: Option<&mut i32>,
         ) -> i32 {
             let (Some(shell), Some(browser)) = (shell::current(), browser) else { return 0 };
             let url = target.map(ToString::to_string).unwrap_or_default();
-            i32::from(shell.intercept_app(
+            if shell.intercept_app(
                 browser.identifier(), &url, gesture != 0 && frame.is_some_and(|f| f.is_main() != 0),
-            ))
+            ) { return 1; }
+            if let (Some(tab),Some(info))=(shell.tab(browser.identifier()),window) {
+                let viewport=tab.surface.controls.viewport_bounds(&tab.surface);
+                *info=WindowInfo::default().set_as_child(tab.surface.container_handle(),&Rect{x:0,y:0,width:viewport.width.max(1),height:viewport.height.max(1)});
+                info.runtime_style=RuntimeStyle::ALLOY;
+                if let Some(client)=client { *client=Some(DesktopClient::new(std::sync::Arc::clone(&tab.session.library))); }
+                shell.pending_popups.borrow_mut().push_back(shell::PendingPopup{surface_key:tab.surface.key.clone(),session:std::rc::Rc::clone(&tab.session),address:url});
+            }
+            0
         }
-        fn on_after_created(&self, _browser: Option<&mut Browser>) {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
             BROWSERS.set(BROWSERS.get().saturating_add(1));
+            if let (Some(shell),Some(browser))=(shell::current(),browser)
+                && !shell.creating_sync.get()
+                && shell.tab(browser.identifier()).is_none()
+                && let Some(popup)=shell.pending_popups.borrow_mut().pop_front() {
+                shell::Action::AttachPopup{browser:browser.clone(),surface_key:popup.surface_key,session:popup.session,address:popup.address}.later();
+            }
         }
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             if let (Some(shell), Some(browser)) = (shell::current(), browser) {
@@ -449,7 +538,7 @@ wrap_life_span_handler! {
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             let count = BROWSERS.get().saturating_sub(1);
             BROWSERS.set(count);
-            if count == 0 { quit_message_loop(); }
+            if count == 0 { stop_message_loop(); }
         }
     }
 }
@@ -488,56 +577,5 @@ wrap_display_handler! {
                 shell::Action::Quit.later();
             }
         }
-    }
-}
-
-wrap_window_delegate! {
-    struct DesktopWindow { key: String, options: Option<Rc<LaunchOptions>> }
-
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 1100, height: 740 }
-        }
-        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 430, height: 300 }
-        }
-    }
-
-    impl PanelDelegate {}
-
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            let mut window = window;
-            if let Some(options) = &self.options
-                && window.as_deref_mut().and_then(|window| shell::Shell::setup(window, Rc::clone(options))).is_none()
-            {
-                FAILED.set(true);
-                quit_message_loop();
-            } else if let Some(window) = window
-                && let Some(shell) = shell::current()
-                && let Some(surface) = shell::Surface::new(&self.key, window)
-            {
-                surface.previous.set(shell.tabs.borrow().active());
-                shell.windows.borrow_mut().insert(self.key.clone(), surface);
-            }
-        }
-
-        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            shell::current().map_or(1, |shell| shell.can_close_in(&self.key))
-        }
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            if let Some(shell) = shell::current() { shell.window_gone(&self.key); }
-        }
-        fn on_accelerator(&self, _window: Option<&mut Window>, command_id: i32) -> i32 {
-            if let Some(shell) = shell::current() {
-                shell.accelerator(command_id);
-                1
-            } else { 0 }
-        }
-        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
     }
 }

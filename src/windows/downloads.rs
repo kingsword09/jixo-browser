@@ -1,6 +1,6 @@
 //! CEF owns the transfer. Only the per-session ID and a control callback live
 //! on the UI thread. No DownloadItem reference survives its callback.
-use super::{Action, Command, Page, Shell, current};
+use super::{Action, Page, Shell, current};
 use cef::*;
 use fde2e_browser::library::Library;
 use fde2e_browser::library::downloads::{Control, Status};
@@ -53,7 +53,7 @@ impl Transfers {
         if !self.refresh_pending.replace(true) {
             post_delayed_task(
                 ThreadId::UI,
-                Some(&mut Command::new(Action::RefreshDownloads)),
+                Some(&mut super::command_task(Action::RefreshDownloads)),
                 120,
             );
         }

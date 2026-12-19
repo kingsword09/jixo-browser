@@ -53,7 +53,7 @@ impl AddressField {
     }
 }
 
-pub(super) struct Controls {
+pub(crate) struct Controls {
     surface_key: String,
     channel: HostChannel,
     model: Rc<RefCell<ChromeStripModel>>,
@@ -126,7 +126,7 @@ impl Controls {
         expected
     }
 
-    pub(super) fn viewport_bounds(&self, surface: &Surface) -> Rect {
+    pub(crate) fn viewport_bounds(&self, surface: &Surface) -> Rect {
         let r: RectSnapshot = self.resolved_layout(surface).viewport;
         Rect {
             x: r.x,

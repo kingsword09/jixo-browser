@@ -1,5 +1,5 @@
 //! Drives the real Windows CEF windows for the isolated desktop acceptance.
-use super::{Action, Command, HOME, Shell, current};
+use super::{Action, HOME, Shell, current};
 use crate::windows::SMOKE_PASSED;
 use cef::*;
 use fde2e_browser::{
@@ -176,21 +176,21 @@ impl Driver {
                     tab.surface.window.bounds_in_screen(),
                     tab.view.bounds(),
                 ));
+                let native_clicked = native_click(screen_x, screen_y);
                 if let Some(host) = tab.view.browser().and_then(|browser| browser.host()) {
                     let event = MouseEvent { x, y, modifiers: 0 };
                     host.send_mouse_move_event(Some(&event), 0);
                     host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, 1);
                     host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, 1);
                 }
-                if native_click(screen_x, screen_y) {
+                if native_clicked {
                     self.report(&format!(
                         "Windows acceptance clicked the Desk app tile at {screen_x},{screen_y}"
                     ));
-                    true
                 } else {
                     self.report("Windows acceptance could not inject a Desk pointer click");
-                    false
                 }
+                native_clicked
             }
             Err(error) => {
                 self.report(&format!(
@@ -556,10 +556,30 @@ impl Driver {
                     "Windows acceptance stage {stage} timed out, active {active:?}, windows {:?}",
                     shell.windows.borrow().keys().collect::<Vec<_>>()
                 ));
+                self.report(&format!(
+                    "Windows tabs {:?}",
+                    shell
+                        .tabs
+                        .borrow()
+                        .entries()
+                        .iter()
+                        .map(|(id, tab)| (
+                            *id,
+                            tab.surface.key.clone(),
+                            tab.address.clone(),
+                            tab.title.clone(),
+                            tab.view.is_visible()
+                        ))
+                        .collect::<Vec<_>>()
+                ));
                 return;
             }
         }
-        post_delayed_task(ThreadId::UI, Some(&mut Command::new(Action::Test)), 75);
+        post_delayed_task(
+            ThreadId::UI,
+            Some(&mut super::command_task(Action::Test)),
+            75,
+        );
     }
 
     fn fail(&self, message: &str) {
