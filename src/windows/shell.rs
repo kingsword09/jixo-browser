@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 #[path = "acceptance.rs"]
 mod acceptance;
 #[allow(dead_code)]
@@ -182,6 +184,7 @@ pub(super) enum Action {
     SyncChrome(String),
     Ui(String, UiCommand),
     UiLayout(String, LayoutReport),
+    Taskbar(fde2e_browser::ui::model::TaskbarCommand),
     AttachPopup {
         browser: Browser,
         surface_key: String,
@@ -920,6 +923,7 @@ impl Shell {
                     surface.sync_app_view();
                 }
             }
+            Action::Taskbar(command) => taskbar::command(self, command),
             Action::ResizeBrowser => {
                 if let Some(surface) = self.surface_for(modules::BROWSER) {
                     let width = surface.window.size().width;

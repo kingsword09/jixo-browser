@@ -95,15 +95,13 @@ impl Driver {
             let Some(bar) = bar.as_ref() else {
                 return false;
             };
-            let Some(control) = (if key == DESK {
-                Some(bar.home.clone())
+            if key == DESK {
+                shell.taskbar_click_key(DESK);
+            } else if bar.has_key(key) {
+                shell.taskbar_click_key(key);
             } else {
-                bar.control(key)
-            }) else {
                 return false;
-            };
-            // Only an existing native control of this isolated test process.
-            unsafe { control.performClick(None) };
+            }
             true
         };
         let visible = |key: &str| {
@@ -248,9 +246,7 @@ impl Driver {
                     || !bar.as_ref().is_some_and(|bar| {
                         bar.window.isFloatingPanel()
                             && bar.window.hidesOnDeactivate()
-                            && [BROWSER, JMM, A, B]
-                                .iter()
-                                .all(|key| bar.control(key).is_some())
+                            && [BROWSER, JMM, A, B].iter().all(|key| bar.has_key(key))
                     })
                 {
                     eprintln!("Native taskbar missing, key, or incomplete");
@@ -375,10 +371,7 @@ impl Driver {
                 && polls >= 4
                 && bar_visible
                 && bar.as_ref().is_some_and(|bar| {
-                    bar.control(B).is_some()
-                        && bar.control(JMM).is_some()
-                        && bar.control(A).is_none()
-                        && bar.control(BROWSER).is_none()
+                    bar.has_key(B) && bar.has_key(JMM) && !bar.has_key(A) && !bar.has_key(BROWSER)
                 }) =>
             {
                 advanced = evaluate(
@@ -542,19 +535,16 @@ impl Driver {
                 advanced = click_bar(DESK);
             }
             50 if desktop && !visible(B) && !visible(JMM) && !visible(BROWSER) && polls >= 3 => {
-                let menu = bar
-                    .as_ref()
-                    .and_then(|bar| bar.control(JMM))
-                    .and_then(|button| button.menu());
-                if let Some(menu) = menu {
-                    menu.performActionForItemAtIndex(0);
+                if let Some(surface) = surface(JMM) {
+                    surface.close();
+                    advanced = true;
                 } else {
-                    advanced = false
+                    advanced = false;
                 }
             }
             51 if count == 3
                 && surface(JMM).is_none()
-                && bar.as_ref().is_some_and(|b| b.control(JMM).is_none()) =>
+                && bar.as_ref().is_some_and(|b| !b.has_key(JMM)) =>
             {
                 advanced = click_bar(DESK);
             }

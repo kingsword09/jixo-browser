@@ -1,4 +1,5 @@
 //! Application-owned Win32 windows hosting NSH chrome and CEF child browsers.
+#![allow(dead_code)]
 
 use super::{Action, Controls, Shell, current};
 use cef::*;
@@ -61,7 +62,7 @@ struct CefViewComponent {
 impl NativeComponent for CefViewComponent {
     fn window(&self) -> Option<nsh_platform_windows::windows::Win32::Foundation::HWND> {
         Some(nsh_platform_windows::windows::Win32::Foundation::HWND(
-            self.container as *mut c_void,
+            self.container,
         ))
     }
 
@@ -437,11 +438,14 @@ impl HostDisplay {
         unsafe {
             windows_sys::Win32::Graphics::Gdi::GetMonitorInfoW(monitor, &mut info);
         }
+        let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(self.0) };
+        let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        let logical = |value: i32| (value as f32 / scale).round() as i32;
         Rect {
-            x: info.rcWork.left,
-            y: info.rcWork.top,
-            width: info.rcWork.right - info.rcWork.left,
-            height: info.rcWork.bottom - info.rcWork.top,
+            x: logical(info.rcWork.left),
+            y: logical(info.rcWork.top),
+            width: logical(info.rcWork.right - info.rcWork.left),
+            height: logical(info.rcWork.bottom - info.rcWork.top),
         }
     }
     pub fn device_scale_factor(&self) -> f32 {
@@ -761,15 +765,14 @@ impl Shell {
                 t.scripts.close();
             }
         }
-        if active {
-            if let Some(id) = s
+        if active
+            && let Some(id) = s
                 .previous
                 .get()
                 .filter(|id| self.tabs.borrow().get(*id).is_some())
                 .or_else(|| self.active().and_then(|t| t.surface.selected.get()))
-            {
-                self.tabs.borrow_mut().select(id);
-            }
+        {
+            self.tabs.borrow_mut().select(id);
         }
         Action::SyncBar.later();
     }

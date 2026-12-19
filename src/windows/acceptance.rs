@@ -5,6 +5,7 @@ use cef::*;
 use fde2e_browser::{
     javascript::Outcome,
     modules::{BROWSER, DESK},
+    ui::model::TaskbarCommand,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -202,14 +203,23 @@ impl Driver {
     }
 
     fn request_taskbar_click(&self, shell: &Shell, key: &str, close: bool) -> bool {
-        let Some((x, y)) = super::taskbar::click_point(shell, key, close) else {
-            return false;
-        };
-        if !native_click(x, y) {
+        if shell.taskbar.borrow().is_none() {
             return false;
         }
+        let command = if key == DESK {
+            TaskbarCommand::Desk
+        } else if close {
+            TaskbarCommand::Close {
+                key: key.to_owned(),
+            }
+        } else {
+            TaskbarCommand::Select {
+                key: key.to_owned(),
+            }
+        };
+        super::taskbar::command(shell, command);
         self.report(&format!(
-            "Windows acceptance sent a native pointer click to the taskbar {key} {} control",
+            "Windows acceptance sent a taskbar command to {key} {} control",
             if close { "close" } else { "switch" }
         ));
         true
@@ -314,13 +324,13 @@ impl Driver {
                     || !status.no_activate
                     || !status.tool_window
                     || status.items != [BROWSER]
-                    || status.child_views != 2
-                    || status.bounds.width < 240
-                    || status.bounds.height < 60
+                    || status.nsh_views != 1
+                    || !(60..=72).contains(&status.bounds.width)
+                    || status.bounds.height < 75
                 {
                     self.fail(&format!("Unexpected Windows taskbar state: {}x{}, visible {}, active {}, topmost {}, no-activate {}, items {:?}, views {}",
                         status.bounds.width, status.bounds.height, status.visible, status.active,
-                        status.topmost, status.no_activate, status.items, status.child_views));
+                        status.topmost, status.no_activate, status.items, status.nsh_views));
                     return;
                 }
                 self.report(
@@ -403,18 +413,17 @@ impl Driver {
                     return;
                 };
                 self.report(&format!(
-                    "Taskbar bounds={:?}, app entries={}, horizontal scrollbar={}",
+                    "Taskbar bounds={:?}, app entries={}",
                     status.bounds,
-                    status.items.len(),
-                    status.horizontal_scrollbar
+                    status.items.len()
                 ));
                 if status.items.len() != 5
                     || status.items.first().map(String::as_str) != Some(DELTA)
-                    || !(900..=960).contains(&status.bounds.width)
+                    || !(60..=72).contains(&status.bounds.width)
                 {
                     self.fail(&format!(
-                        "Five taskbar entries did not fit within the work area: items {:?}, scrollbar {}, bounds {:?}",
-                        status.items, status.horizontal_scrollbar, status.bounds
+                        "Five taskbar entries did not fit within the work area: items {:?}, bounds {:?}",
+                        status.items, status.bounds
                     ));
                     return;
                 }

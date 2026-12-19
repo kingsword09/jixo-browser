@@ -49,12 +49,12 @@
   - Host creates `NSWindow` with `NSWindowStyleMask::Titled | Closable | Miniaturizable | Resizable | FullSizeContentView`, `titlebarAppearsTransparent = true`, `titleVisibility = Hidden`, custom `NSWindowDelegate` (handling close, resize, move, key/main activation, minimize/deminiaturize, fullscreen enter/exit, and Reduce Motion `animationBehavior`), and `NSTitlebarAccessoryViewController` for per-app settings button (Browser/JMM/Apps).
   - `window.setContentView(Some(&app_view.view()))`.
   - `"dweb.cef_view"` `NativeComponent` returns a host-registered container `NSView` (with `postsFrameChangedNotifications = true` or frame observer / custom `NSView` subclass overriding `setFrameSize:` / `layout` so CEF child views immediately match the container bounds on every layout pass!).
-  - Floating taskbar stays a non-activating `NSPanel` (`isFloatingPanel`, `hidesOnDeactivate = false`) so existing floating taskbar and acceptance checks stay 100% compatible.
+  - Floating taskbar uses a non-activating `NSPanel` (`isFloatingPanel`, `hidesOnDeactivate = false`) hosting the shared `nsh_platform_macos::AppView` and `taskbar_root`, with AppKit retaining only panel placement, dragging and lifecycle ownership.
 - **Windows (`src/windows/`)**:
   - Main thread calls `OleInitialize(None)` before creating windows and `OleUninitialize()` after `cef::shutdown()`.
   - Host creates top-level Win32 `HWND` (`WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN`) with a custom `WndProc` handling `WM_SIZE` (resizing embedded `AppView::hwnd()`), `WM_ACTIVATE`, `WM_CLOSE`, `WM_DESTROY`, `WM_HOTKEY` / keyboard accelerators, and single-instance wake messages.
   - `"dweb.cef_view"` `NativeComponent` creates a child container `HWND` (`WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS`), returns it from `NativeComponent::window()`, and resizes the active CEF child `HWND` inside `NativeComponent::window_placed(&mut self, at: Option<WindowPlacement>)`.
-  - `src/windows/taskbar.rs` replaces its CEF Views `BarWindow` with a topmost `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` Win32 window embedding an NSH `AppView` (pure-Rust taskbar strip) while maintaining bounded width (`900..=960` for 5 items), non-activating focus behavior, and programmatic click hooks for acceptance tests.
+  - `src/windows/taskbar.rs` replaces its CEF Views `BarWindow` with a topmost `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` Win32 window embedding an NSH `AppView` (pure-Rust taskbar strip) while matching the macOS vertical dock geometry (`64pt` width with `23pt` grip, `51pt` rows and `52pt` footer), non-activating focus behavior, and programmatic click hooks for acceptance tests.
 
 ## Thread Safety & Re-entrancy Rules
 - `HostChannel::handle` callbacks run on NSH's engine thread. Every handler immediately posts an `Action` to the main/CEF UI thread (`post_task(ThreadId::UI, ...)`), never touching `Shell`, `NSWindow`, `HWND`, or CEF APIs directly from the engine thread.

@@ -158,6 +158,7 @@ pub struct TaskbarItem {
 pub struct TaskbarSnapshot {
     pub visible: bool,
     pub desk_active: bool,
+    pub workspace_hidden: bool,
     pub items: Vec<TaskbarItem>,
 }
 

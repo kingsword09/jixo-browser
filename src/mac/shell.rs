@@ -20,7 +20,7 @@ use fde2e_browser::{
     library::{Change, Library, PROVIDERS, Page},
     modules,
     navigation::{self, HOME, TabSet},
-    ui::model::{LayoutReport, MenuKind, UiCommand},
+    ui::model::{LayoutReport, MenuKind, TaskbarCommand, UiCommand},
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 use profiles::Session;
@@ -119,6 +119,7 @@ enum Action {
     Desk,
     SyncBar,
     Task(isize, bool),
+    Taskbar(TaskbarCommand),
     Manager,
     Bookmark,
     Library(Page),
@@ -794,6 +795,17 @@ impl Shell {
             }
             Action::SyncBar => self.sync_bar(),
             Action::Task(number, close) => self.task(number, close),
+            Action::Taskbar(command) => match command {
+                TaskbarCommand::Desk => self.toggle_workspace(),
+                TaskbarCommand::Select { key } => {
+                    self.focus_surface(&key);
+                }
+                TaskbarCommand::Close { key } => {
+                    if let Some(surface) = self.surface_for(&key) {
+                        surface.close();
+                    }
+                }
+            },
             Action::Home => self.navigate(HOME),
             Action::Modules => self.navigate(modules::DIRECTORY),
             Action::Manager => {

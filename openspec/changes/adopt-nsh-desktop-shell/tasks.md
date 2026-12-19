@@ -11,8 +11,8 @@
   - Wire `external_message_pump: 1`, `on_schedule_message_pump_work`, and `NSRunLoopCommonModes` timer / main-queue driver + clean `NSApplication` exit into `cef::shutdown()`.
   - Implement host-owned `NSWindow` + `NSWindowDelegate` (transparent titlebar, settings accessory, minimize/restore/fullscreen, Reduce Motion, frame move/resize isolation) hosting `AppView`.
   - Implement `"dweb.cef_view"` `NativeComponent` with container `NSView` frame sync and CEF child browser (`set_as_child` / `browser_host_create_browser_sync`, popups, tab switching, `do_close`).
-  - Wire `HostChannel` commands/state and keep all macOS acceptance suites green.
-- [ ] 6. Migrate Windows host (`src/windows/`) from CEF Views to host-owned Win32 `HWND` + embedded `nsh_platform_windows::AppView` + `"dweb.cef_view"` `NativeComponent` + CEF child browsers + external message pump:
+  - Wire `HostChannel` commands/state, migrate the floating taskbar to the shared `taskbar_root`, and keep all macOS acceptance suites green.
+- [x] 6. Migrate Windows host (`src/windows/`) from CEF Views to host-owned Win32 `HWND` + embedded `nsh_platform_windows::AppView` + `"dweb.cef_view"` `NativeComponent` + CEF child browsers + external message pump:
   - Wire `OleInitialize`, `external_message_pump: 1`, message-only pump `HWND` (`WM_CEF_PUMP` / `SetTimer`), main-thread `GetMessageW` loop, and clean `cef::shutdown()` + `OleUninitialize()`.
   - Implement host-owned Win32 top-level `HWND` hosting `AppView` + `"dweb.cef_view"` `NativeComponent` (`window()` + `window_placed`) + CEF child browsers (including popups, shortcuts, single-instance, minimize/restore/fullscreen).
   - Replace CEF Views in `src/windows/taskbar.rs` with a topmost `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` Win32 window hosting NSH taskbar UI.
