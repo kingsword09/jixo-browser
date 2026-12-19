@@ -4,10 +4,11 @@ use super::{Action, Shell, Surface, current};
 use crate::mac::DesktopApplication;
 use fde2e_browser::{
     modules::{BROWSER, DESK, JMM},
-    taskbar::{FOOT, Frame, GRIP, ROW, WIDTH},
+    taskbar::{Frame, GRIP, WIDTH, stack_height},
     ui::{
         model::{
-            CMD_TASKBAR_ACTION, EVENT_TASKBAR_STATE, TaskbarCommand, TaskbarItem, TaskbarSnapshot,
+            CMD_TASKBAR_ACTION, CMD_TASKBAR_LAYOUT, EVENT_TASKBAR_STATE, RectSnapshot,
+            TaskbarCommand, TaskbarItem, TaskbarLayout, TaskbarSnapshot,
         },
         taskbar::taskbar_root,
     },
@@ -15,8 +16,8 @@ use fde2e_browser::{
 use nsh_platform_macos::{AppOptions, AppView};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSEvent, NSEventType, NSFloatingWindowLevel, NSPanel, NSScreen,
-    NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSAnimatablePropertyContainer, NSColor, NSEvent, NSEventType, NSFloatingWindowLevel, NSPanel,
+    NSScreen, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
@@ -34,9 +35,10 @@ pub(super) struct State {
 pub(super) struct Bar {
     pub window: Retained<NSPanel>,
     app_view: Rc<AppView>,
-    view: Retained<NSView>,
     items: RefCell<Vec<TaskbarItem>>,
     last_sent: RefCell<Option<TaskbarSnapshot>>,
+    /// The controls the shared root last reported, in its own points.
+    reported: RefCell<Option<TaskbarLayout>>,
     drag: Cell<Option<NSPoint>>,
     folded: Cell<bool>,
     laid_out: Cell<bool>,
@@ -50,7 +52,7 @@ impl Bar {
     fn new(mtm: MainThreadMarker, initial: TaskbarSnapshot) -> Option<Rc<Self>> {
         let window = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(mtm),
-            rect(0., 0., WIDTH, GRIP + FOOT + ROW),
+            rect(0., 0., WIDTH, stack_height(1)),
             NSWindowStyleMask::Titled
                 | NSWindowStyleMask::FullSizeContentView
                 | NSWindowStyleMask::NonactivatingPanel,
@@ -75,13 +77,17 @@ impl Bar {
         window.setTitlebarAppearsTransparent(true);
         window.setMovable(false);
         window.setHasShadow(true);
+        // The shared root draws a behind-window material: it only shows what
+        // is behind the panel through a window that is not opaque.
+        window.setOpaque(false);
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
 
         let app_view = AppView::new(
             mtm,
             AppOptions {
                 app_id: "ai.jixo.browser.taskbar".to_owned(),
                 title: "Dweb 任务栏".to_owned(),
-                size: (WIDTH as i32, (GRIP + FOOT + ROW) as i32),
+                size: (WIDTH as i32, stack_height(1) as i32),
                 ..AppOptions::default()
             },
         );
@@ -92,16 +98,22 @@ impl Bar {
             }
             call.resolve(serde_json::json!(true));
         });
-        app_view.load(taskbar_root(initial.clone()));
+        channel.handle(CMD_TASKBAR_LAYOUT, |call| {
+            if let Ok(layout) = serde_json::from_value::<TaskbarLayout>(call.data().clone()) {
+                Action::TaskbarLayout(layout).later();
+            }
+            call.resolve(serde_json::json!(true));
+        });
+        app_view.load(taskbar_root(initial.clone(), true));
         let view = app_view.view();
         window.setContentView(Some(&view));
 
         Some(Rc::new(Self {
             window,
             app_view,
-            view,
             items: RefCell::new(initial.items.clone()),
             last_sent: RefCell::new(Some(initial)),
+            reported: RefCell::new(None),
             drag: Cell::default(),
             folded: Cell::default(),
             laid_out: Cell::default(),
@@ -139,14 +151,10 @@ impl Bar {
         });
         let target = work_frame.dock(previous_frame, rows);
         let destination = rect(target.x, target.y, target.width, target.height);
-        let content = self.window.contentView().map(|view| view.bounds());
         if animate && self.window.isVisible() {
             self.window.animator().setFrame_display(destination, true);
         } else {
             self.window.setFrame_display(destination, true);
-        }
-        if let Some(content) = content {
-            self.view.setFrame(content);
         }
         self.laid_out.set(true);
     }
@@ -170,15 +178,34 @@ impl Bar {
         self.items.borrow().iter().any(|item| item.key == key)
     }
 
-    fn click_key(&self, key: &str) {
-        Action::Taskbar(if key == DESK {
-            TaskbarCommand::Desk
-        } else {
-            TaskbarCommand::Select {
-                key: key.to_owned(),
-            }
-        })
-        .later();
+    fn apply_layout(&self, layout: TaskbarLayout) {
+        self.reported.replace(Some(layout));
+    }
+
+    /// The centre of a control the root reported, in the panel's coordinates.
+    fn centre(&self, rect: RectSnapshot) -> NSPoint {
+        let height = self.window.frame().size.height;
+        NSPoint::new(
+            f64::from(rect.x) + f64::from(rect.width) / 2.,
+            height - f64::from(rect.y) - f64::from(rect.height) / 2.,
+        )
+    }
+
+    /// Where a press selects `key`, once the root has reported its row.
+    pub(super) fn row_point(&self, key: &str) -> Option<NSPoint> {
+        let reported = self.reported.borrow();
+        reported
+            .as_ref()?
+            .rows
+            .iter()
+            .find(|row| row.key == key)
+            .map(|row| self.centre(row.rect))
+    }
+
+    /// Where a press shows the desktop or restores the workspace.
+    pub(super) fn desk_point(&self) -> Option<NSPoint> {
+        let reported = self.reported.borrow();
+        reported.as_ref().map(|layout| self.centre(layout.desk))
     }
 
     fn pointer(&self, event: &NSEvent) -> bool {
@@ -248,24 +275,30 @@ impl Shell {
             return;
         };
         let active = self.active().map(|tab| tab.surface.key.clone());
-        let mut items = windows
+        // Applications keep the order of their windows, oldest first.
+        let mut items: Vec<(isize, TaskbarItem)> = windows
             .iter()
             .filter(|surface| surface.key != DESK)
             .filter_map(|surface| {
+                let number = surface.native()?.windowNumber();
                 let label = match surface.key.as_str() {
                     BROWSER => "浏览器".to_owned(),
                     JMM => "安装管理".to_owned(),
                     key => self.apps.borrow().get(key)?.app().short_name.clone(),
                 };
-                Some(TaskbarItem {
-                    key: surface.key.clone(),
-                    label,
-                    active: active.as_deref() == Some(surface.key.as_str()),
-                    minimized: surface.minimized(),
-                })
+                Some((
+                    number,
+                    TaskbarItem {
+                        key: surface.key.clone(),
+                        label,
+                        active: active.as_deref() == Some(surface.key.as_str()),
+                        minimized: surface.minimized(),
+                    },
+                ))
             })
-            .collect::<Vec<_>>();
-        items.sort_by(|left, right| left.key.cmp(&right.key));
+            .collect();
+        items.sort_by_key(|(number, _)| *number);
+        let items = items.into_iter().map(|(_, item)| item).collect();
         let snapshot = TaskbarSnapshot {
             visible: true,
             desk_active: active.as_deref() == Some(DESK),
@@ -297,29 +330,9 @@ impl Shell {
         panel.update(snapshot);
     }
 
-    pub(super) fn taskbar_click_key(&self, key: &str) {
+    pub(super) fn apply_taskbar_layout(&self, layout: TaskbarLayout) {
         if let Some(bar) = self.taskbar.panel.borrow().as_ref() {
-            bar.click_key(key);
-        }
-    }
-
-    pub(super) fn task(&self, number: isize, close: bool) {
-        if number == 0 {
-            self.toggle_workspace();
-            return;
-        }
-        let windows: Vec<_> = self.windows.borrow().values().cloned().collect();
-        if let Some(surface) = windows.into_iter().find(|surface| {
-            surface.key != DESK
-                && surface
-                    .native()
-                    .is_some_and(|window| window.windowNumber() == number)
-        }) {
-            if close {
-                surface.close();
-            } else {
-                self.focus_surface(&surface.key);
-            }
+            bar.apply_layout(layout);
         }
     }
 

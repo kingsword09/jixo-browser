@@ -20,7 +20,7 @@ use fde2e_browser::{
     library::{Change, Library, PROVIDERS, Page},
     modules,
     navigation::{self, HOME, TabSet},
-    ui::model::{LayoutReport, MenuKind, TaskbarCommand, UiCommand},
+    ui::model::{LayoutReport, MenuKind, TaskbarCommand, TaskbarLayout, UiCommand},
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 use profiles::Session;
@@ -77,10 +77,6 @@ pub(super) fn minimize_window(number: isize) {
     }
 }
 
-pub(super) fn taskbar_button(number: isize, close: bool) {
-    Action::Task(number, close).later();
-}
-
 pub(super) fn app_settings(number: isize) {
     if let Some(shell) = current() {
         shell.app_settings(number);
@@ -118,8 +114,8 @@ enum Action {
     Modules,
     Desk,
     SyncBar,
-    Task(isize, bool),
     Taskbar(TaskbarCommand),
+    TaskbarLayout(TaskbarLayout),
     Manager,
     Bookmark,
     Library(Page),
@@ -794,7 +790,7 @@ impl Shell {
                 self.show_desk();
             }
             Action::SyncBar => self.sync_bar(),
-            Action::Task(number, close) => self.task(number, close),
+            Action::TaskbarLayout(layout) => self.apply_taskbar_layout(layout),
             Action::Taskbar(command) => match command {
                 TaskbarCommand::Desk => self.toggle_workspace(),
                 TaskbarCommand::Select { key } => {

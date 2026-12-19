@@ -6,18 +6,29 @@ use fde2e_browser::{
     engine::cef::pump::{ExternalMessagePump, PumpAction},
     modules,
 };
-use std::{cell::Cell, ffi::OsStr, os::windows::ffi::OsStrExt, ptr, rc::Rc, sync::OnceLock};
+use std::{
+    cell::Cell,
+    ffi::OsStr,
+    os::windows::ffi::OsStrExt,
+    ptr,
+    rc::Rc,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0},
+    System::LibraryLoader::GetModuleHandleW,
     System::Threading::{
         CreateMutexW, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW, ReleaseMutex, WaitForSingleObject,
     },
     UI::WindowsAndMessaging::{
-        DispatchMessageW, EnumWindows, GWL_EXSTYLE, GetMessageW, GetWindowLongPtrW, KillTimer, MSG,
-        PeekMessageW, PostQuitMessage, PostThreadMessageW, SW_RESTORE, SetForegroundWindow,
-        SetTimer, ShowWindow, TranslateMessage, WM_APP, WM_QUIT, WM_TIMER, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
+        GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, KillTimer, MSG, PostMessageW,
+        PostQuitMessage, RegisterClassW, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow,
+        TranslateMessage, WM_APP, WM_QUIT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -30,43 +41,137 @@ thread_local! {
     static SMOKE_PASSED: Cell<bool> = const { Cell::new(false) };
 }
 
+const PUMP_CLASS: &str = "Fde2eCefPumpWindow";
 const WM_CEF_PUMP: u32 = WM_APP + 1;
-const PUMP_HEARTBEAT_MS: u32 = 33;
+const WM_CEF_SCHEDULE: u32 = WM_APP + 2;
+const WM_CEF_CANCEL: u32 = WM_APP + 3;
+const PUMP_TIMER_ID: usize = 1;
 
 static PUMP: OnceLock<ExternalMessagePump> = OnceLock::new();
 static PUMP_THREAD: OnceLock<u32> = OnceLock::new();
-static PUMP_TIMER: OnceLock<usize> = OnceLock::new();
+static PUMP_HWND: AtomicUsize = AtomicUsize::new(0);
 
 fn pump() -> &'static ExternalMessagePump {
     PUMP.get_or_init(ExternalMessagePump::new)
 }
 
-fn initialize_pump_thread() {
+fn run_pump_work(from_timer: bool) {
+    if pump().begin_work(from_timer) {
+        do_message_loop_work();
+        apply_pump_action(pump().end_work());
+    }
+}
+
+unsafe extern "system" fn pump_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    match message {
+        WM_CEF_PUMP => {
+            unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            run_pump_work(false);
+            0
+        }
+        WM_TIMER if wparam == PUMP_TIMER_ID => {
+            unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            run_pump_work(true);
+            0
+        }
+        WM_CEF_SCHEDULE => {
+            if pump().is_active() {
+                let delay_ms = (wparam.clamp(1, u32::MAX as usize)) as u32;
+                unsafe { SetTimer(hwnd, PUMP_TIMER_ID, delay_ms, None) };
+            }
+            0
+        }
+        WM_CEF_CANCEL => {
+            unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn initialize_pump_window() -> Result<(), String> {
     let thread_id = unsafe { GetCurrentThreadId() };
     let _ = PUMP_THREAD.set(thread_id);
-    let mut message = unsafe { std::mem::zeroed::<MSG>() };
-    unsafe { PeekMessageW(&mut message, ptr::null_mut(), 0, 0, 0) };
-    let timer = unsafe { SetTimer(ptr::null_mut(), 0, PUMP_HEARTBEAT_MS, None) };
-    let _ = PUMP_TIMER.set(timer);
+    let class_name = wide_null(PUMP_CLASS);
+    let instance = unsafe { GetModuleHandleW(ptr::null()) };
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(pump_window_proc),
+        hInstance: instance,
+        lpszClassName: class_name.as_ptr(),
+        ..unsafe { std::mem::zeroed() }
+    };
+    unsafe { RegisterClassW(&class) };
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            ptr::null_mut(),
+            instance,
+            ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err(format!(
+            "Cannot create the Windows CEF message-pump window, error {}.",
+            unsafe { GetLastError() }
+        ));
+    }
+    PUMP_HWND.store(hwnd as usize, Ordering::Release);
+    Ok(())
+}
+
+fn shutdown_pump_window() {
+    let raw = PUMP_HWND.swap(0, Ordering::AcqRel);
+    if raw != 0 {
+        let hwnd = raw as HWND;
+        unsafe {
+            KillTimer(hwnd, PUMP_TIMER_ID);
+            DestroyWindow(hwnd);
+        }
+    }
 }
 
 fn apply_pump_action(action: PumpAction) {
-    let Some(thread_id) = PUMP_THREAD.get().copied() else {
+    let raw = PUMP_HWND.load(Ordering::Acquire);
+    if raw == 0 {
         return;
-    };
+    }
+    let hwnd = raw as HWND;
+    let on_main_thread = PUMP_THREAD
+        .get()
+        .is_some_and(|&tid| tid == unsafe { GetCurrentThreadId() });
     match action {
         PumpAction::Noop => {}
         PumpAction::CancelAll => {
-            if let Some(timer) = PUMP_TIMER.get().copied() {
-                unsafe {
-                    KillTimer(ptr::null_mut(), timer);
-                }
+            if on_main_thread {
+                unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            } else {
+                unsafe { PostMessageW(hwnd, WM_CEF_CANCEL, 0, 0) };
             }
         }
         PumpAction::DispatchImmediate => unsafe {
-            PostThreadMessageW(thread_id, WM_CEF_PUMP, 0, 0);
+            PostMessageW(hwnd, WM_CEF_PUMP, 0, 0);
         },
-        PumpAction::ScheduleTimer(_) => {}
+        PumpAction::ScheduleTimer(delay) => {
+            let delay_ms = delay.as_millis().clamp(1, u32::MAX as u128) as u32;
+            if on_main_thread {
+                unsafe { SetTimer(hwnd, PUMP_TIMER_ID, delay_ms, None) };
+            } else {
+                unsafe { PostMessageW(hwnd, WM_CEF_SCHEDULE, delay_ms as usize, 0) };
+            }
+        }
     }
 }
 
@@ -90,21 +195,7 @@ fn run_message_loop() {
         if result <= 0 || message.message == WM_QUIT {
             break;
         }
-        if message.hwnd.is_null() && message.message == WM_CEF_PUMP {
-            if pump().begin_work(false) {
-                do_message_loop_work();
-                apply_pump_action(pump().end_work());
-            }
-            continue;
-        }
-        if message.hwnd.is_null()
-            && message.message == WM_TIMER
-            && Some(message.wParam) == PUMP_TIMER.get().copied()
-        {
-            if pump().begin_work(true) {
-                do_message_loop_work();
-                apply_pump_action(pump().end_work());
-            }
+        if shell::translate_accelerator(&message) {
             continue;
         }
         unsafe {
@@ -209,7 +300,10 @@ fn run_with_arguments(
     if ole < 0 {
         return Err(format!("OleInitialize failed with HRESULT 0x{ole:08x}."));
     }
-    initialize_pump_thread();
+    if let Err(error) = initialize_pump_window() {
+        unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
+        return Err(error);
+    }
     let mut app = DesktopApp::new(Rc::clone(&options));
     if cef::initialize(
         Some(args.as_main_args()),
@@ -223,6 +317,7 @@ fn run_with_arguments(
         // its requested exit code to the process that launched this copy.
         let code = cef::get_exit_code();
         eprintln!("CEF initialization requested process exit {code}");
+        shutdown_pump_window();
         unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
         return Ok(code);
     }
@@ -232,6 +327,7 @@ fn run_with_arguments(
     shell::release();
     do_message_loop_work();
     cef::shutdown();
+    shutdown_pump_window();
     unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
     if FAILED.get() || shell::failed() || (options.smoke && !SMOKE_PASSED.get()) {
         return Err("The browser window failed during startup.".into());

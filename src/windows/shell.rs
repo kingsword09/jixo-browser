@@ -1,8 +1,5 @@
-#![allow(dead_code)]
-
 #[path = "acceptance.rs"]
 mod acceptance;
-#[allow(dead_code)]
 #[path = "../mac/shell/controls.rs"]
 mod controls;
 #[path = "desk.rs"]
@@ -142,11 +139,18 @@ pub(super) fn acceptance_shutdown_complete(options: &LaunchOptions) {
 }
 
 pub(super) fn release() {
+    windows::release_accelerators();
     if let Some(shell) = SHELL.take() {
         for (_, tab) in shell.tabs.borrow().entries() {
             tab.scripts.close();
         }
     }
+}
+
+pub(super) fn translate_accelerator(
+    message: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+) -> bool {
+    windows::translate_accelerator(message)
 }
 
 #[derive(Clone)]
@@ -185,6 +189,7 @@ pub(super) enum Action {
     Ui(String, UiCommand),
     UiLayout(String, LayoutReport),
     Taskbar(fde2e_browser::ui::model::TaskbarCommand),
+    TaskbarLayout(fde2e_browser::ui::model::TaskbarLayout),
     AttachPopup {
         browser: Browser,
         surface_key: String,
@@ -194,24 +199,24 @@ pub(super) enum Action {
     ResizeBrowser,
 }
 
-const ACCELERATOR_NEW: i32 = 25_000;
-const ACCELERATOR_NEW_PRIVATE: i32 = 25_001;
-const ACCELERATOR_NEW_NORMAL: i32 = 25_002;
-const ACCELERATOR_CLOSE: i32 = 25_003;
-const ACCELERATOR_CLOSE_WINDOW: i32 = 25_004;
-const ACCELERATOR_MINIMIZE: i32 = 25_005;
-const ACCELERATOR_QUIT: i32 = 25_006;
-const ACCELERATOR_BOOKMARK: i32 = 25_007;
-const ACCELERATOR_HISTORY: i32 = 25_008;
-const ACCELERATOR_DOWNLOADS: i32 = 25_009;
-const ACCELERATOR_BOOKMARKS: i32 = 25_010;
-const ACCELERATOR_EDIT: i32 = 25_011;
-const ACCELERATOR_RELOAD: i32 = 25_012;
-const ACCELERATOR_BACK: i32 = 25_013;
-const ACCELERATOR_FORWARD: i32 = 25_014;
-const ACCELERATOR_DESK: i32 = 25_015;
-const ACCELERATOR_FULLSCREEN: i32 = 25_016;
-const ACCELERATOR_TAB_BASE: i32 = 25_020;
+pub(super) const ACCELERATOR_NEW: i32 = 25_000;
+pub(super) const ACCELERATOR_NEW_PRIVATE: i32 = 25_001;
+pub(super) const ACCELERATOR_NEW_NORMAL: i32 = 25_002;
+pub(super) const ACCELERATOR_CLOSE: i32 = 25_003;
+pub(super) const ACCELERATOR_CLOSE_WINDOW: i32 = 25_004;
+pub(super) const ACCELERATOR_MINIMIZE: i32 = 25_005;
+pub(super) const ACCELERATOR_QUIT: i32 = 25_006;
+pub(super) const ACCELERATOR_BOOKMARK: i32 = 25_007;
+pub(super) const ACCELERATOR_HISTORY: i32 = 25_008;
+pub(super) const ACCELERATOR_DOWNLOADS: i32 = 25_009;
+pub(super) const ACCELERATOR_BOOKMARKS: i32 = 25_010;
+pub(super) const ACCELERATOR_EDIT: i32 = 25_011;
+pub(super) const ACCELERATOR_RELOAD: i32 = 25_012;
+pub(super) const ACCELERATOR_BACK: i32 = 25_013;
+pub(super) const ACCELERATOR_FORWARD: i32 = 25_014;
+pub(super) const ACCELERATOR_DESK: i32 = 25_015;
+pub(super) const ACCELERATOR_FULLSCREEN: i32 = 25_016;
+pub(super) const ACCELERATOR_TAB_BASE: i32 = 25_020;
 
 impl Action {
     pub(super) fn later(self) {
@@ -236,104 +241,6 @@ wrap_task! {
             }
         }
     }
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn handle_shortcut(event: &objc2_app_kit::NSEvent) -> bool {
-    if matches!(
-        event.r#type(),
-        NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown
-    ) {
-        FOCUS_INTENT.set(FOCUS_INTENT.get().wrapping_add(1));
-    }
-    if taskbar::pointer(event) {
-        return true;
-    }
-    if event.r#type() != NSEventType::KeyDown {
-        return false;
-    }
-    let flags = event.modifierFlags();
-    if !flags.contains(Flags::Command) || flags.contains(Flags::Option) {
-        return false;
-    }
-    let Some(shell) = current() else { return false };
-    let mut key = event
-        .charactersIgnoringModifiers()
-        .map(|s| s.to_string().to_ascii_lowercase())
-        .unwrap_or_default();
-    if key.is_empty() {
-        key = match event.keyCode() {
-            17 => "t",
-            45 => "n",
-            13 => "w",
-            12 => "q",
-            37 => "l",
-            15 => "r",
-            33 => "[",
-            30 => "]",
-            _ => return false,
-        }
-        .into();
-    }
-    if flags.contains(Flags::Control) {
-        if key == "f" && !flags.contains(Flags::Shift) {
-            Action::Fullscreen.later();
-            return true;
-        }
-        return false;
-    }
-    if shell
-        .active()
-        .is_some_and(|tab| tab.surface.key == modules::DESK)
-        && !matches!(key.as_str(), "t" | "n" | "m" | "w" | "q" | "r" | "d" | "l")
-    {
-        return false;
-    }
-    let action = match key.as_str() {
-        "t" => Action::New,
-        "n" if flags.contains(Flags::Shift) => Action::NewPrivate,
-        "n" => Action::NewNormal,
-        "w" if flags.contains(Flags::Shift) => Action::CloseWindow,
-        "m" => Action::Minimize,
-        "w" => match shell.tabs.borrow().active() {
-            Some(id) => Action::Close(id),
-            None => return false,
-        },
-        "q" => Action::Quit,
-        "d" if flags.contains(Flags::Shift) => Action::Desk,
-        "d" => Action::Bookmark,
-        "y" => Action::Library(Page::History),
-        "j" => Action::Library(Page::Downloads),
-        "b" if flags.contains(Flags::Shift) => Action::Library(Page::Bookmarks),
-        "l" => Action::Edit,
-        "r" => Action::Reload,
-        "[" => Action::Back,
-        "]" => Action::Forward,
-        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
-            let index = usize::from(key.as_bytes()[0] - b'1');
-            let tabs = shell.tabs.borrow();
-            let Some(active) = tabs.active().and_then(|id| tabs.get(id)) else {
-                return false;
-            };
-            let mut local = tabs
-                .entries()
-                .iter()
-                .filter(|(_, tab)| Rc::ptr_eq(&tab.surface, &active.surface));
-            let entry = if index == 8 {
-                local.next_back()
-            } else {
-                local.nth(index)
-            };
-            let Some((id, _)) = entry else { return false };
-            if tabs.active() == Some(*id) {
-                return true;
-            }
-            Action::Select(*id)
-        }
-        _ => return false,
-    };
-    action.later();
-    true
 }
 
 #[derive(Clone)]
@@ -385,7 +292,7 @@ pub(super) struct Shell {
     opening: RefCell<profiles::Opening>,
     loading_apps: RefCell<std::collections::HashSet<String>>,
     transfers: downloads::Transfers,
-    taskbar: RefCell<Option<taskbar::Taskbar>>,
+    taskbar: RefCell<Option<Rc<taskbar::Taskbar>>>,
     quitting: std::cell::Cell<bool>,
     test: acceptance::Driver,
 }
@@ -924,9 +831,10 @@ impl Shell {
                 }
             }
             Action::Taskbar(command) => taskbar::command(self, command),
+            Action::TaskbarLayout(layout) => taskbar::apply_layout(self, layout),
             Action::ResizeBrowser => {
                 if let Some(surface) = self.surface_for(modules::BROWSER) {
-                    let width = surface.window.size().width;
+                    let width = surface.content_size().0;
                     surface.controls.resize(self, &surface, width);
                 }
             }

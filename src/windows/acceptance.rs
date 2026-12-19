@@ -5,21 +5,26 @@ use cef::*;
 use fde2e_browser::{
     javascript::Outcome,
     modules::{BROWSER, DESK},
-    ui::model::TaskbarCommand,
 };
 use std::{
     cell::{Cell, RefCell},
     fs::OpenOptions,
     io::Write,
     path::PathBuf,
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::UI::{
-    Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-        SendInput,
-    },
-    WindowsAndMessaging::{
-        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetWindowPos,
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, RECT},
+    System::Threading::GetCurrentThreadId,
+    UI::{
+        Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput,
+        },
+        WindowsAndMessaging::{
+            EnumThreadWindows, GetClassNameW, GetWindowRect, HWND_TOPMOST, IsWindowVisible,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetWindowPos,
+        },
     },
 };
 
@@ -50,6 +55,109 @@ fn native_click(x: i32, y: i32) -> bool {
         let size = std::mem::size_of::<INPUT>() as i32;
         SendInput(click.len() as u32, click.as_ptr(), size) == click.len() as u32
     }
+}
+
+fn native_double_click(x: i32, y: i32) -> bool {
+    unsafe {
+        if SetCursorPos(x, y) == 0 {
+            return false;
+        }
+        let event = |flags| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        let click = [
+            event(MOUSEEVENTF_LEFTUP),
+            event(MOUSEEVENTF_LEFTDOWN),
+            event(MOUSEEVENTF_LEFTUP),
+            event(MOUSEEVENTF_LEFTDOWN),
+            event(MOUSEEVENTF_LEFTUP),
+        ];
+        let size = std::mem::size_of::<INPUT>() as i32;
+        SendInput(click.len() as u32, click.as_ptr(), size) == click.len() as u32
+    }
+}
+
+fn native_right_click(x: i32, y: i32) -> bool {
+    unsafe {
+        if SetCursorPos(x, y) == 0 {
+            return false;
+        }
+        let event = |flags| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        let click = [
+            event(MOUSEEVENTF_RIGHTUP),
+            event(MOUSEEVENTF_RIGHTDOWN),
+            event(MOUSEEVENTF_RIGHTUP),
+        ];
+        let size = std::mem::size_of::<INPUT>() as i32;
+        SendInput(click.len() as u32, click.as_ptr(), size) == click.len() as u32
+    }
+}
+
+unsafe extern "system" fn find_popup_menu(hwnd: HWND, lparam: LPARAM) -> i32 {
+    if unsafe { IsWindowVisible(hwnd) } == 0 {
+        return 1;
+    }
+    let mut class = [0u16; 32];
+    let len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
+    if len <= 0 {
+        return 1;
+    }
+    let name = String::from_utf16_lossy(&class[..len as usize]);
+    if name != "#32768" {
+        return 1;
+    }
+    let mut rect: RECT = unsafe { std::mem::zeroed() };
+    if unsafe { GetWindowRect(hwnd, &mut rect) } != 0
+        && rect.right > rect.left
+        && rect.bottom > rect.top
+    {
+        unsafe {
+            *(lparam as *mut Option<RECT>) = Some(rect);
+        }
+        return 0;
+    }
+    1
+}
+
+// `TrackPopupMenuEx` runs a modal loop on the UI thread, so a short-lived
+// worker thread finds the `#32768` menu window owned by that thread and clicks
+// its single close item with real pointer input.
+fn click_open_popup_menu(ui_thread: u32) {
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let mut found: Option<RECT> = None;
+            unsafe {
+                EnumThreadWindows(
+                    ui_thread,
+                    Some(find_popup_menu),
+                    std::ptr::from_mut(&mut found) as LPARAM,
+                );
+            }
+            if let Some(rect) = found {
+                std::thread::sleep(Duration::from_millis(30));
+                let x = (rect.left + rect.right) / 2;
+                let y = (rect.top + rect.bottom) / 2;
+                let _ = native_click(x, y);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    });
 }
 
 fn raise_test_window(shell: &Shell, key: &str) -> bool {
@@ -202,27 +310,26 @@ impl Driver {
         }
     }
 
-    fn request_taskbar_click(&self, shell: &Shell, key: &str, close: bool) -> bool {
-        if shell.taskbar.borrow().is_none() {
-            return false;
-        }
-        let command = if key == DESK {
-            TaskbarCommand::Desk
-        } else if close {
-            TaskbarCommand::Close {
-                key: key.to_owned(),
+    fn press_taskbar(&self, shell: &Shell, key: &str, close: bool) -> Option<bool> {
+        let (x, y) = super::taskbar::press_point(shell, key)?;
+        let ok = if close {
+            let ui_thread = unsafe { GetCurrentThreadId() };
+            if !native_right_click(x, y) {
+                false
+            } else {
+                click_open_popup_menu(ui_thread);
+                true
             }
         } else {
-            TaskbarCommand::Select {
-                key: key.to_owned(),
-            }
+            native_click(x, y)
         };
-        super::taskbar::command(shell, command);
-        self.report(&format!(
-            "Windows acceptance sent a taskbar command to {key} {} control",
-            if close { "close" } else { "switch" }
-        ));
-        true
+        if ok {
+            self.report(&format!(
+                "Windows acceptance sent a native pointer click to the taskbar {key} {} control at ({x}, {y})",
+                if close { "close" } else { "switch" }
+            ));
+        }
+        Some(ok)
     }
 
     fn ready(shell: &Shell, key: &str, title: &str) -> bool {
@@ -320,6 +427,7 @@ impl Driver {
                 };
                 if !status.visible
                     || status.active
+                    || status.keyboard
                     || !status.topmost
                     || !status.no_activate
                     || !status.tool_window
@@ -328,9 +436,9 @@ impl Driver {
                     || !(60..=72).contains(&status.bounds.width)
                     || status.bounds.height < 75
                 {
-                    self.fail(&format!("Unexpected Windows taskbar state: {}x{}, visible {}, active {}, topmost {}, no-activate {}, items {:?}, views {}",
-                        status.bounds.width, status.bounds.height, status.visible, status.active,
-                        status.topmost, status.no_activate, status.items, status.nsh_views));
+                    self.fail(&format!("Unexpected Windows taskbar state: {}x{} (scale {:.2}), visible {}, active {}, keyboard {}, topmost {}, no-activate {}, items {:?}, views {}",
+                        status.bounds.width, status.bounds.height, status.scale, status.visible, status.active,
+                        status.keyboard, status.topmost, status.no_activate, status.items, status.nsh_views));
                     return;
                 }
                 self.report(
@@ -408,34 +516,51 @@ impl Driver {
                 && Self::front(shell, DELTA)
                 && shell.windows.borrow().len() == 6 =>
             {
-                let Some(status) = super::taskbar::status(shell) else {
-                    self.fail("The taskbar disappeared while opening app windows");
-                    return;
-                };
-                self.report(&format!(
-                    "Taskbar bounds={:?}, app entries={}",
-                    status.bounds,
-                    status.items.len()
-                ));
-                if status.items.len() != 5
-                    || status.items.first().map(String::as_str) != Some(DELTA)
-                    || !(60..=72).contains(&status.bounds.width)
-                {
-                    self.fail(&format!(
-                        "Five taskbar entries did not fit within the work area: items {:?}, bounds {:?}",
-                        status.items, status.bounds
+                if let Some(point) = super::taskbar::press_point(shell, BROWSER) {
+                    let Some(status) = super::taskbar::status(shell) else {
+                        self.fail("The taskbar disappeared while opening app windows");
+                        return;
+                    };
+                    let work = super::taskbar::work_area_of(shell);
+                    self.report(&format!(
+                        "Taskbar bounds={:?}, work_area={:?}, scale={:.2}, app entries={}",
+                        status.bounds,
+                        work,
+                        status.scale,
+                        status.items.len()
                     ));
-                    return;
+                    let inside_work = work.is_some_and(|area| {
+                        status.bounds.x >= area.x
+                            && status.bounds.y >= area.y
+                            && status.bounds.x + status.bounds.width <= area.x + area.width
+                            && status.bounds.y + status.bounds.height <= area.y + area.height
+                    });
+                    if status.items != [BROWSER, ALPHA, BETA, GAMMA, DELTA]
+                        || !(60..=72).contains(&status.bounds.width)
+                        || !inside_work
+                        || status.active
+                        || status.keyboard
+                    {
+                        self.fail(&format!(
+                            "Five taskbar entries did not fit within the work area: items {:?}, bounds {:?}, work {:?}",
+                            status.items, status.bounds, work
+                        ));
+                        return;
+                    }
+                    self.report(
+                        "Taskbar showed five independent app windows within a bounded native switcher",
+                    );
+                    self.report("WINDOW_TEST_SINGLE_INSTANCE");
+                    if !native_click(point.0, point.1) {
+                        self.fail("Could not send a native click to the browser taskbar entry");
+                        return;
+                    }
+                    self.report(&format!(
+                        "Windows acceptance sent a native pointer click to the taskbar {BROWSER} switch control at ({}, {})",
+                        point.0, point.1
+                    ));
+                    advanced = true;
                 }
-                self.report(
-                    "Taskbar showed five independent app windows within a bounded native switcher",
-                );
-                self.report("WINDOW_TEST_SINGLE_INSTANCE");
-                if !shell.focus_surface(BROWSER) {
-                    self.fail("Could not focus the browser window after bounded taskbar layout");
-                    return;
-                }
-                advanced = true;
             }
             8 if Self::ready(shell, BROWSER, "Window fixture")
                 && Self::front(shell, BROWSER)
@@ -443,11 +568,14 @@ impl Driver {
                     .surface_for(ALPHA)
                     .is_some_and(|surface| surface.window.is_visible() != 0) =>
             {
-                if !self.request_taskbar_click(shell, DESK, false) {
-                    self.fail("Could not resolve the Desk taskbar control");
-                    return;
+                match self.press_taskbar(shell, DESK, false) {
+                    Some(true) => advanced = true,
+                    Some(false) => {
+                        self.fail("Could not send a native click to the Desk taskbar control");
+                        return;
+                    }
+                    None => {}
                 }
-                advanced = true;
             }
             9 if Self::front(shell, DESK)
                 && shell
@@ -471,11 +599,14 @@ impl Driver {
                     return;
                 }
                 self.report("Taskbar Desk control hid all five app windows without closing them");
-                if !self.request_taskbar_click(shell, DESK, false) {
-                    self.fail("Could not resolve the Desk restore control");
-                    return;
+                match self.press_taskbar(shell, DESK, false) {
+                    Some(true) => advanced = true,
+                    Some(false) => {
+                        self.fail("Could not send a native click to the Desk restore control");
+                        return;
+                    }
+                    None => {}
                 }
-                advanced = true;
             }
             10 if Self::front(shell, BROWSER)
                 && [BROWSER, ALPHA, BETA, GAMMA, DELTA].iter().all(|key| {
@@ -498,37 +629,76 @@ impl Driver {
                 .surface_for(ALPHA)
                 .is_some_and(|surface| surface.window.is_minimized() != 0) =>
             {
-                if !shell.focus_surface(ALPHA) {
-                    self.fail("Could not restore the minimized app window");
-                    return;
+                match self.press_taskbar(shell, ALPHA, false) {
+                    Some(true) => advanced = true,
+                    Some(false) => {
+                        self.fail("Could not click the taskbar entry to restore the minimized app");
+                        return;
+                    }
+                    None => {}
                 }
-                advanced = true;
             }
             12 if Self::front(shell, ALPHA)
                 && shell.surface_for(ALPHA).is_some_and(|surface| {
                     surface.window.is_visible() != 0 && surface.window.is_minimized() == 0
                 }) =>
             {
-                self.report("Taskbar restored a minimized application window");
-                if let Some(surface) = shell.surface_for(ALPHA) {
-                    surface.window.close();
+                match self.press_taskbar(shell, ALPHA, true) {
+                    Some(true) => {
+                        self.report("Taskbar restored a minimized application window");
+                        advanced = true;
+                    }
+                    Some(false) => {
+                        self.fail("Could not open the taskbar close menu for the app window");
+                        return;
+                    }
+                    None => {}
                 }
-                advanced = true;
             }
             13 if shell.surface_for(ALPHA).is_none()
                 && super::taskbar::status(shell)
                     .is_some_and(|status| !status.items.iter().any(|key| key == ALPHA)) =>
             {
-                self.report(
-                    "Closing the app retired its taskbar entry and preserved the other windows",
-                );
-                if !self.request_taskbar_click(shell, DESK, false) {
-                    self.fail("Could not resolve the Desk workspace control");
-                    return;
+                if let Some((x, y)) = super::taskbar::grip_point(shell) {
+                    self.report(
+                        "Closing the app retired its taskbar entry and preserved the other windows",
+                    );
+                    if !native_double_click(x, y) {
+                        self.fail("Could not double-click the taskbar grip to fold it");
+                        return;
+                    }
+                    advanced = true;
                 }
-                advanced = true;
             }
-            14 if Self::front(shell, DESK)
+            14 if super::taskbar::status(shell).is_some_and(|status| {
+                status.visible && !status.active && !status.keyboard && status.bounds.height <= 76
+            }) =>
+            {
+                if let Some((x, y)) = super::taskbar::grip_point(shell) {
+                    if !native_double_click(x, y) {
+                        self.fail("Could not double-click the taskbar grip to expand it");
+                        return;
+                    }
+                    advanced = true;
+                }
+            }
+            15 if super::taskbar::status(shell).is_some_and(|status| {
+                status.visible && !status.active && !status.keyboard && status.bounds.height >= 250
+            }) =>
+            {
+                match self.press_taskbar(shell, DESK, false) {
+                    Some(true) => {
+                        self.report("Taskbar folded and expanded without taking keyboard focus");
+                        advanced = true;
+                    }
+                    Some(false) => {
+                        self.fail("Could not send a native click to the Desk workspace control");
+                        return;
+                    }
+                    None => {}
+                }
+            }
+            16 if Self::front(shell, DESK)
                 && shell
                     .surface_for(BROWSER)
                     .is_some_and(|surface| surface.window.is_visible() == 0) =>
@@ -536,7 +706,7 @@ impl Driver {
                 shell.perform(Action::CloseWindow);
                 advanced = true;
             }
-            15 if shell.surface_for(DESK).is_none()
+            17 if shell.surface_for(DESK).is_none()
                 && super::taskbar::status(shell).is_none()
                 && Self::ready(shell, BROWSER, "Window fixture")
                 && Self::front(shell, BROWSER) =>

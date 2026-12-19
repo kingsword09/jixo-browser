@@ -22,6 +22,7 @@ pub const EVENT_TASKBAR_STATE: &str = "dweb.taskbar.state";
 pub const CMD_CHROME_ACTION: &str = "dweb.chrome.action";
 pub const CMD_CHROME_LAYOUT: &str = "dweb.chrome.layout";
 pub const CMD_TASKBAR_ACTION: &str = "dweb.taskbar.action";
+pub const CMD_TASKBAR_LAYOUT: &str = "dweb.taskbar.layout";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabItem {
@@ -168,6 +169,26 @@ pub enum TaskbarCommand {
     Desk,
     Select { key: String },
     Close { key: String },
+}
+
+/// Where the taskbar root laid out one application row, in points from the
+/// root's top-left corner.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskbarRow {
+    pub key: String,
+    pub rect: RectSnapshot,
+}
+
+/// The controls the taskbar root drew, in points from its top-left corner.
+/// The host hit-tests its grip against `grip`, and acceptance suites press
+/// `desk` and `rows` with native pointer events.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskbarLayout {
+    pub width: i32,
+    pub height: i32,
+    pub grip: RectSnapshot,
+    pub desk: RectSnapshot,
+    pub rows: Vec<TaskbarRow>,
 }
 
 /// Deterministic tab-strip windowing and structural-rebuild tracker.

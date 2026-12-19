@@ -1,5 +1,4 @@
 //! Application-owned Win32 windows hosting NSH chrome and CEF child browsers.
-#![allow(dead_code)]
 
 use super::{Action, Controls, Shell, current};
 use cef::*;
@@ -21,35 +20,97 @@ use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     System::LibraryLoader::GetModuleHandleW,
-    UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow,
-        GetParent, GetWindowRect, HWND_TOP, IsIconic, IsWindow, IsWindowVisible, KillTimer,
-        MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetParent,
-        SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WM_ACTIVATE,
-        WM_CLOSE, WM_DESTROY, WM_NCCREATE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
-        WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    UI::{
+        HiDpi::GetDpiForWindow,
+        WindowsAndMessaging::{
+            ACCEL, CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW,
+            DestroyAcceleratorTable, DestroyWindow, FCONTROL, FSHIFT, FVIRTKEY, GA_ROOT,
+            GetAncestor, GetClientRect, GetParent, GetWindowRect, HACCEL, HWND_TOP, IsIconic,
+            IsWindow, IsWindowVisible, KillTimer, MSG, MoveWindow, PostMessageW, RegisterClassW,
+            SIZE_MINIMIZED, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetParent, SetTimer,
+            SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateAcceleratorW,
+            WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_NCCREATE, WM_SIZE,
+            WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
+            WS_VISIBLE,
+        },
     },
 };
 
 thread_local! {
     static HOSTS: RefCell<std::collections::HashMap<isize, Weak<Surface>>> = RefCell::default();
+    static ACCELERATORS: Cell<HACCEL> = const { Cell::new(std::ptr::null_mut()) };
 }
 
 const HOST_CLASS: &str = "Fde2eNshHostWindow";
 const ACTIVATE_TIMER: usize = 1;
+const WM_NSH_ACTIVATE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 41;
 
-fn activation_debug(message: &str) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("jixo-win-act.log"))
-    {
-        let _ = writeln!(f, "{message}");
+fn accelerator_table() -> HACCEL {
+    let existing = ACCELERATORS.get();
+    if !existing.is_null() {
+        return existing;
+    }
+    let mut entries = Vec::with_capacity(26);
+    for (command, key_code, shift) in [
+        (super::ACCELERATOR_NEW, u16::from(b'T'), false),
+        (super::ACCELERATOR_NEW_PRIVATE, u16::from(b'N'), true),
+        (super::ACCELERATOR_NEW_NORMAL, u16::from(b'N'), false),
+        (super::ACCELERATOR_CLOSE, u16::from(b'W'), false),
+        (super::ACCELERATOR_CLOSE_WINDOW, u16::from(b'W'), true),
+        (super::ACCELERATOR_MINIMIZE, u16::from(b'M'), false),
+        (super::ACCELERATOR_QUIT, u16::from(b'Q'), false),
+        (super::ACCELERATOR_BOOKMARK, u16::from(b'D'), false),
+        (super::ACCELERATOR_HISTORY, u16::from(b'Y'), false),
+        (super::ACCELERATOR_DOWNLOADS, u16::from(b'J'), false),
+        (super::ACCELERATOR_BOOKMARKS, u16::from(b'B'), true),
+        (super::ACCELERATOR_EDIT, u16::from(b'L'), false),
+        (super::ACCELERATOR_RELOAD, u16::from(b'R'), false),
+        (super::ACCELERATOR_BACK, 0xDB, false),
+        (super::ACCELERATOR_FORWARD, 0xDD, false),
+        (super::ACCELERATOR_DESK, u16::from(b'D'), true),
+        (super::ACCELERATOR_FULLSCREEN, 0x0D, true),
+    ] {
+        entries.push(ACCEL {
+            fVirt: FVIRTKEY | FCONTROL | if shift { FSHIFT } else { 0 },
+            key: key_code,
+            cmd: command as u16,
+        });
+    }
+    for index in 0..9 {
+        entries.push(ACCEL {
+            fVirt: FVIRTKEY | FCONTROL,
+            key: u16::from(b'1') + index as u16,
+            cmd: (super::ACCELERATOR_TAB_BASE + index) as u16,
+        });
+    }
+    let table = unsafe { CreateAcceleratorTableW(entries.as_ptr(), entries.len() as i32) };
+    ACCELERATORS.set(table);
+    table
+}
+
+pub(super) fn translate_accelerator(message: &MSG) -> bool {
+    if message.hwnd.is_null() {
+        return false;
+    }
+    let root = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
+    if root.is_null() {
+        return false;
+    }
+    let is_host = HOSTS.with_borrow(|hosts| hosts.contains_key(&(root as isize)));
+    if !is_host {
+        return false;
+    }
+    let table = accelerator_table();
+    !table.is_null() && unsafe { TranslateAcceleratorW(root, table, message) != 0 }
+}
+
+pub(super) fn release_accelerators() {
+    let table = ACCELERATORS.replace(std::ptr::null_mut());
+    if !table.is_null() {
+        unsafe { DestroyAcceleratorTable(table) };
     }
 }
-const WM_NSH_ACTIVATE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 41;
 
 #[derive(Clone, Copy)]
 pub struct NativeWindowHandle(pub *mut c_void);
@@ -147,16 +208,48 @@ unsafe extern "system" fn host_window_proc(
                     MoveWindow(surface.app_view.hwnd().0, 0, 0, size.width, size.height, 1);
                 }
                 surface.sync_browser_views();
+                if wparam as u32 != SIZE_MINIMIZED
+                    && size.width > 0
+                    && surface.key == modules::BROWSER
+                {
+                    surface.controls.queue_resize(surface.content_size().0);
+                }
             }
             0
         }
+        WM_DPICHANGED => {
+            if lparam != 0 {
+                let suggested = unsafe { &*(lparam as *const RECT) };
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        suggested.left,
+                        suggested.top,
+                        suggested.right - suggested.left,
+                        suggested.bottom - suggested.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            if let Some(surface) = surface {
+                surface.sync_app_view();
+                if surface.key == modules::BROWSER {
+                    surface.controls.queue_resize(surface.content_size().0);
+                }
+            }
+            0
+        }
+        WM_COMMAND => {
+            if (wparam >> 16) == 1
+                && let Some(shell) = current()
+            {
+                shell.accelerator((wparam & 0xffff) as i32);
+                return 0;
+            }
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         WM_ACTIVATE => {
-            activation_debug(&format!(
-                "activate msg key={:?} code={} selected={:?}",
-                surface.as_ref().map(|s| s.key.as_str()),
-                wparam & 0xffff,
-                surface.as_ref().and_then(|s| s.selected.get())
-            ));
             if wparam & 0xffff != 0
                 && let Some(surface) = surface
                 && let Some(shell) = current()
@@ -168,11 +261,6 @@ unsafe extern "system" fn host_window_proc(
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_NSH_ACTIVATE => {
-            activation_debug(&format!(
-                "deferred activate key={:?} selected={:?}",
-                surface.as_ref().map(|s| s.key.as_str()),
-                surface.as_ref().and_then(|s| s.selected.get())
-            ));
             if let Some(surface) = surface
                 && let Some(shell) = current()
             {
@@ -199,9 +287,13 @@ unsafe extern "system" fn host_window_proc(
             0
         }
         WM_DESTROY => {
+            HOSTS.with_borrow_mut(|hosts| {
+                hosts.remove(&(hwnd as isize));
+            });
             if let Some(surface) = surface
                 && let Some(shell) = current()
             {
+                surface.window.closed.set(true);
                 shell.window_gone(&surface.key);
             }
             0
@@ -236,6 +328,10 @@ impl HostWindow {
     pub fn window_handle(&self) -> NativeWindowHandle {
         NativeWindowHandle(self.hwnd)
     }
+    pub fn scale(&self) -> f32 {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+    }
     pub fn size(&self) -> Size {
         self.client_size()
     }
@@ -260,37 +356,6 @@ impl HostWindow {
     pub fn bounds_in_screen(&self) -> Rect {
         self.bounds()
     }
-    pub fn set_bounds(&self, bounds: Option<&Rect>) {
-        if let Some(r) = bounds {
-            unsafe {
-                SetWindowPos(
-                    self.hwnd,
-                    std::ptr::null_mut(),
-                    r.x,
-                    r.y,
-                    r.width,
-                    r.height,
-                    SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
-    pub fn set_position(&self, p: Option<&Point>) {
-        if let Some(p) = p {
-            let b = self.bounds();
-            unsafe {
-                SetWindowPos(
-                    self.hwnd,
-                    std::ptr::null_mut(),
-                    p.x,
-                    p.y,
-                    b.width,
-                    b.height,
-                    SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
     pub fn is_closed(&self) -> i32 {
         i32::from(self.closed.get() || unsafe { IsWindow(self.hwnd) } == 0)
     }
@@ -302,9 +367,6 @@ impl HostWindow {
     }
     pub fn is_fullscreen(&self) -> i32 {
         i32::from(self.fullscreen.get())
-    }
-    pub fn is_active(&self) -> i32 {
-        i32::from(unsafe { GetForegroundWindow() } == self.hwnd)
     }
     pub fn show(&self) {
         unsafe {
@@ -328,28 +390,8 @@ impl HostWindow {
         }
     }
     pub fn activate(&self) {
-        activation_debug(&format!(
-            "post activate key={}",
-            HOSTS.with_borrow(|h| h
-                .get(&(self.hwnd as isize))
-                .and_then(Weak::upgrade)
-                .map_or("?".to_owned(), |s| s.key.clone()))
-        ));
         unsafe {
             SetTimer(self.hwnd, ACTIVATE_TIMER, 80, None);
-        }
-    }
-    pub fn bring_to_top(&self) {
-        unsafe {
-            SetWindowPos(
-                self.hwnd,
-                HWND_TOP,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-            );
         }
     }
     pub fn close(&self) {
@@ -423,33 +465,6 @@ impl HostWindow {
             }
             self.fullscreen.set(false);
         }
-    }
-    pub fn display(&self) -> Option<HostDisplay> {
-        Some(HostDisplay(self.hwnd))
-    }
-}
-
-pub struct HostDisplay(HWND);
-impl HostDisplay {
-    pub fn work_area(&self) -> Rect {
-        let mut info = unsafe { std::mem::zeroed::<MONITORINFO>() };
-        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        let monitor = unsafe { MonitorFromWindow(self.0, MONITOR_DEFAULTTONEAREST) };
-        unsafe {
-            windows_sys::Win32::Graphics::Gdi::GetMonitorInfoW(monitor, &mut info);
-        }
-        let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(self.0) };
-        let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-        let logical = |value: i32| (value as f32 / scale).round() as i32;
-        Rect {
-            x: logical(info.rcWork.left),
-            y: logical(info.rcWork.top),
-            width: logical(info.rcWork.right - info.rcWork.left),
-            height: logical(info.rcWork.bottom - info.rcWork.top),
-        }
-    }
-    pub fn device_scale_factor(&self) -> f32 {
-        1.0
     }
 }
 
@@ -620,43 +635,16 @@ impl Surface {
                 && !GetParent(h.window_handle().0 as *mut c_void).is_null()
         })
     }
-    pub fn browser_is_drawn(&self, b: &Browser) -> bool {
-        self.window.is_visible() != 0 && Self::browser_is_visible(b)
-    }
     pub fn content_size(&self) -> (i32, i32) {
         let s = self.window.size();
-        (s.width, s.height)
-    }
-    pub fn size(&self) -> Size {
-        self.window.size()
-    }
-    pub fn bounds(&self) -> Rect {
-        self.window.bounds()
-    }
-    pub fn is_closed(&self) -> bool {
-        self.window.is_closed() != 0
+        let scale = self.window.scale();
+        (
+            (s.width as f32 / scale).round() as i32,
+            (s.height as f32 / scale).round() as i32,
+        )
     }
     pub fn fullscreen(&self) -> bool {
         self.window.is_fullscreen() != 0
-    }
-    pub fn minimized(&self) -> bool {
-        self.window.is_minimized() != 0
-    }
-    pub fn set_size(&self, w: i32, h: i32) {
-        let b = self.bounds();
-        self.window.set_bounds(Some(&Rect {
-            x: b.x,
-            y: b.y,
-            width: w,
-            height: h,
-        }));
-    }
-    pub fn set_bounds(&self, r: Rect) {
-        self.window.set_bounds(Some(&r));
-        self.sync_app_view();
-    }
-    pub fn set_position(&self, x: i32, y: i32) {
-        self.window.set_position(Some(&Point { x, y }));
     }
     pub fn set_title(&self, t: String) {
         if *self.title.borrow() != t {

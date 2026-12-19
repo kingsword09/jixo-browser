@@ -1,9 +1,27 @@
-//! Taskbar geometry in AppKit points. Work areas can have negative origins.
+//! Taskbar geometry in logical points (AppKit points, Windows DIPs). Work
+//! areas can have negative origins.
 pub const WIDTH: f64 = 64.0;
 pub const ROW: f64 = 51.0;
 pub const GRIP: f64 = 23.0;
 pub const FOOT: f64 = 52.0;
 const MARGIN: f64 = 12.0;
+
+/// The height a bar needs to list `rows` applications, grip and Desk
+/// button included.
+pub fn stack_height(rows: usize) -> f64 {
+    GRIP + FOOT + ROW * rows as f64
+}
+
+/// Which of the five tile tints an installed application gets. It depends
+/// only on the application's key, so the tile keeps its colour across
+/// launches and on every platform.
+pub fn tint(key: &str) -> usize {
+    usize::from(
+        key.bytes()
+            .fold(0u8, |n, b| n.wrapping_mul(31).wrapping_add(b))
+            % 5,
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -17,7 +35,7 @@ impl Frame {
     pub fn dock(self, previous: Option<Frame>, rows: usize) -> Frame {
         let width = WIDTH.min(self.width);
         let gap = MARGIN.min((self.width - width) / 2.);
-        let height = (GRIP + FOOT + ROW * rows as f64).min((self.height - 2. * MARGIN).max(0.));
+        let height = stack_height(rows).min((self.height - 2. * MARGIN).max(0.));
         let right = previous.is_none_or(|old| old.x + old.width / 2. >= self.x + self.width / 2.);
         let x = if right {
             self.x + self.width - gap - width
@@ -76,5 +94,20 @@ mod tests {
         let folded = SCREEN.dock(Some(full), 0);
         assert_eq!(folded.height, GRIP + FOOT);
         assert_eq!(SCREEN.dock(Some(folded), 400), full);
+    }
+
+    #[test]
+    fn stack_height_covers_grip_footer_and_every_row() {
+        assert_eq!(stack_height(0), GRIP + FOOT);
+        assert_eq!(stack_height(3), GRIP + FOOT + 3. * ROW);
+    }
+
+    #[test]
+    fn tint_is_stable_and_spans_the_five_tile_colours() {
+        assert_eq!(tint("web.browser.dweb"), tint("web.browser.dweb"));
+        let seen: std::collections::BTreeSet<usize> =
+            (0..12).map(|n| tint(&format!("app-{n}"))).collect();
+        assert_eq!(seen.len(), 5);
+        assert!(["", "a", "夹"].iter().all(|key| tint(key) < 5));
     }
 }

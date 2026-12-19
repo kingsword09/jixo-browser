@@ -12,6 +12,7 @@ use super::model::{
 };
 use crate::library::Page;
 use nsh_core::{
+    access::Capabilities,
     element::{
         desktop::{MenuItem, popup_menu, popup_menu_at},
         input,
@@ -567,9 +568,31 @@ impl Component for BrowserShellRoot {
 
 pub fn shell_root(initial: ChromeSnapshot) -> nsh_engine::App {
     let initial_json = serde_json::to_string(&initial).unwrap_or_default();
-    nsh_engine::App::Rust(nsh_engine::Root::new::<BrowserShellRoot>(move || {
-        ShellRootProps {
+    let mut capabilities = Capabilities::all();
+    capabilities.host = vec!["dweb.chrome.*".to_owned()];
+    nsh_engine::App::Rust(
+        nsh_engine::Root::new::<BrowserShellRoot>(move || ShellRootProps {
             initial_json: initial_json.clone(),
-        }
-    }))
+        })
+        .capabilities(capabilities),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_declares_chrome_host_grants() {
+        let nsh_engine::App::Rust(root) = shell_root(ChromeSnapshot::default()) else {
+            panic!("expected Rust shell root");
+        };
+        let access = nsh_core::access::Access {
+            declared: root.capabilities_ref().cloned().expect("capabilities"),
+            granted: None,
+        };
+        assert!(access.allows_host(CMD_CHROME_ACTION));
+        assert!(access.allows_host(CMD_CHROME_LAYOUT));
+        assert!(!access.allows_host("dweb.taskbar.action"));
+    }
 }
