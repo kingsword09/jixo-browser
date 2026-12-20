@@ -3,6 +3,7 @@ mod shell;
 use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use cef::*;
 use dispatch2::DispatchQueue;
+use fde2e_browser::engine::cef::diagnostics;
 use fde2e_browser::{
     LaunchOptions, MAC_CEF_API_HASH,
     engine::cef::pump::{ExternalMessagePump, PumpAction},
@@ -300,6 +301,11 @@ pub fn run() -> Result<(), String> {
         .ok_or("A persistent launch profile is required.")?;
     std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
+    diagnostics::initialize(&options.data_dir);
+    diagnostics::record(
+        "cef.initialize.begin",
+        serde_json::json!({"external_pump": true}),
+    );
     let api = unsafe { sys::cef_api_hash(sys::CEF_API_VERSION_LAST, 0) };
     if api.is_null() || unsafe { CStr::from_ptr(api) }.to_bytes() != MAC_CEF_API_HASH {
         return Err("The bundled CEF framework has an incompatible macOS ABI.".into());
@@ -328,6 +334,7 @@ pub fn run() -> Result<(), String> {
     }
 
     if !LOOP_STOPPED.get() {
+        diagnostics::record("cef.initialize.end", serde_json::json!({}));
         start_pump_heartbeat();
         schedule_pump_work(0);
         application.run();

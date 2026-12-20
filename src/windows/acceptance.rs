@@ -14,7 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, RECT},
+    Foundation::{HWND, LPARAM, POINT, RECT},
+    Graphics::Gdi::ClientToScreen,
     System::Threading::GetCurrentThreadId,
     UI::{
         Input::KeyboardAndMouse::{
@@ -22,8 +23,10 @@ use windows_sys::Win32::{
             MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput,
         },
         WindowsAndMessaging::{
-            EnumThreadWindows, GetClassNameW, GetWindowRect, HWND_TOPMOST, IsWindowVisible,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetWindowPos,
+            EnumThreadWindows, GA_ROOT, GetAncestor, GetClassNameW, GetClientRect,
+            GetForegroundWindow, GetPhysicalCursorPos, GetWindowRect, HWND_TOPMOST, IsChild,
+            IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetWindowPos,
+            WindowFromPoint,
         },
     },
 };
@@ -234,7 +237,6 @@ impl Driver {
                         "Windows acceptance script result for {key}: {result:?}"
                     ));
                     shell.test.reply.replace(Some(result));
-                    Action::Test.later();
                 }
             });
         None
@@ -249,7 +251,7 @@ impl Driver {
                     const item=document.querySelector('.grid a[data-app="{id}"]');
                     if(!item || item.hidden || !item.getClientRects().length) throw Error("Missing app");
                     const r=item.querySelector(".tile").getBoundingClientRect();
-                    return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)];
+                    return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2),innerWidth,innerHeight];
                 }})()"##
             ),
         ) else {
@@ -257,7 +259,8 @@ impl Driver {
         };
         match result {
             Ok(coords) => {
-                let Some([x, y]) = serde_json::from_str::<[i32; 2]>(&coords).ok() else {
+                let Some([x, y, width, height]) = serde_json::from_str::<[i32; 4]>(&coords).ok()
+                else {
                     self.report(&format!(
                         "Windows acceptance could not resolve Desk app coordinates: {coords}"
                     ));
@@ -271,27 +274,47 @@ impl Driver {
                     self.report("Windows acceptance could not resolve the Desk browser view");
                     return false;
                 };
-                let bounds = tab.view.bounds_in_screen();
-                let scale = tab
-                    .view
-                    .window()
-                    .and_then(|window| window.display())
-                    .map_or(1.0, |display| display.device_scale_factor());
-                let screen_x = ((bounds.x + x) as f32 * scale).round() as i32;
-                let screen_y = ((bounds.y + y) as f32 * scale).round() as i32;
-                self.report(&format!(
-                    "Windows Desk click geometry window={:?} window_screen={:?} view={:?} view_screen={bounds:?} scale={scale}",
-                    tab.surface.window.bounds(),
-                    tab.surface.window.bounds_in_screen(),
-                    tab.view.bounds(),
-                ));
-                let native_clicked = native_click(screen_x, screen_y);
-                if let Some(host) = tab.view.browser().and_then(|browser| browser.host()) {
-                    let event = MouseEvent { x, y, modifiers: 0 };
-                    host.send_mouse_move_event(Some(&event), 0);
-                    host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, 1);
-                    host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, 1);
+                let Some(host) = tab.browser.host() else {
+                    return false;
+                };
+                let hwnd = host.window_handle().0.cast();
+                let mut client: RECT = unsafe { std::mem::zeroed() };
+                if width <= 0 || height <= 0 || unsafe { GetClientRect(hwnd, &mut client) } == 0 {
+                    return false;
                 }
+                let mut point = POINT {
+                    x: (f64::from(x) * f64::from(client.right - client.left) / f64::from(width))
+                        .round() as i32,
+                    y: (f64::from(y) * f64::from(client.bottom - client.top) / f64::from(height))
+                        .round() as i32,
+                };
+                if unsafe { ClientToScreen(hwnd, &mut point) } == 0 {
+                    return false;
+                }
+                let (screen_x, screen_y) = (point.x, point.y);
+                let hit = unsafe { WindowFromPoint(point) };
+                let hit_root = unsafe { GetAncestor(hit, GA_ROOT) };
+                let mut hit_class = [0u16; 128];
+                let hit_length =
+                    unsafe { GetClassNameW(hit, hit_class.as_mut_ptr(), hit_class.len() as i32) };
+                self.report(&format!(
+                    "Windows Desk click geometry css={width}x{height} client={}x{} point={screen_x},{screen_y} window={:?} view={:?} expected={:?} hit_root={hit_root:?} hit={} foreground={:?}",
+                    client.right - client.left, client.bottom - client.top,
+                    tab.surface.window.bounds_in_screen(), tab.view.bounds_in_screen(),
+                    tab.surface.window.window_handle().0, String::from_utf16_lossy(&hit_class[..hit_length.max(0) as usize]), unsafe { GetForegroundWindow() },
+                ));
+                if hit_root != tab.surface.window.window_handle().0
+                    || (hit != hwnd && unsafe { IsChild(hwnd, hit) } == 0)
+                {
+                    return false;
+                }
+                let native_clicked = native_click(screen_x, screen_y);
+                let mut physical = POINT { x: 0, y: 0 };
+                unsafe { GetPhysicalCursorPos(&mut physical) };
+                self.report(&format!(
+                    "Windows Desk physical cursor={},{}",
+                    physical.x, physical.y
+                ));
                 if native_clicked {
                     self.report(&format!(
                         "Windows acceptance clicked the Desk app tile at {screen_x},{screen_y}"
@@ -529,7 +552,7 @@ impl Driver {
                         status.scale,
                         status.items.len()
                     ));
-                    let inside_work = work.is_some_and(|area| {
+                    let inside_work = work.as_ref().is_some_and(|area| {
                         status.bounds.x >= area.x
                             && status.bounds.y >= area.y
                             && status.bounds.x + status.bounds.width <= area.x + area.width

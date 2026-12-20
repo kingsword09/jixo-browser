@@ -23,9 +23,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub(super) struct AddressField {
     model: Rc<RefCell<ChromeStripModel>>,
-    channel: HostChannel,
     surface_key: String,
-    dirty: Rc<Cell<bool>>,
 }
 
 impl AddressField {
@@ -33,14 +31,13 @@ impl AddressField {
         self.model.borrow().address_text().to_owned()
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn set_text(&self, text: &str) {
         self.model.borrow_mut().set_address_text(text);
-        self.dirty.set(true);
-        let _ = &self.channel;
-        let _ = &self.surface_key;
         Action::SyncChrome(self.surface_key.clone()).later();
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn has_focus(&self) -> bool {
         let m = self.model.borrow();
         m.editing() && m.address_focused()
@@ -69,12 +66,9 @@ pub(crate) struct Controls {
 impl Controls {
     pub(super) fn new(surface_key: &str, channel: HostChannel, initial_width: i32) -> Self {
         let model = Rc::new(RefCell::new(ChromeStripModel::new(initial_width)));
-        let dirty = Rc::new(Cell::new(false));
         let address = AddressField {
             model: Rc::clone(&model),
-            channel: channel.clone(),
             surface_key: surface_key.to_owned(),
-            dirty,
         };
         Self::bind_channel(surface_key.to_owned(), &channel);
         Self {
@@ -171,6 +165,7 @@ impl Controls {
         self.model.borrow_mut().set_settings_open(open);
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn settings_open(&self) -> bool {
         self.model.borrow().settings_open()
     }
@@ -282,6 +277,7 @@ impl Controls {
         self.push_snapshot(shell, surface);
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn visible_tab_count(&self) -> usize {
         self.model.borrow().visible_tab_count()
     }

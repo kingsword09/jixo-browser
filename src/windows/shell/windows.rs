@@ -1,6 +1,7 @@
 //! Application-owned Win32 windows hosting NSH chrome and CEF child browsers.
 
 use super::{Action, Controls, Shell, current};
+use crate::engine::cef::diagnostics;
 use cef::*;
 use fde2e_browser::{
     modules,
@@ -11,10 +12,12 @@ use fde2e_browser::{
 };
 use nsh_platform_windows::{AppOptions, AppView, NativeComponent, WindowPlacement};
 use serde_json::Value as JsonValue;
+use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
     rc::{Rc, Weak},
+    sync::atomic::AtomicU64,
 };
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
@@ -44,6 +47,7 @@ thread_local! {
 
 const HOST_CLASS: &str = "Fde2eNshHostWindow";
 const ACTIVATE_TIMER: usize = 1;
+static VIEW_SYNC_COUNT: AtomicU64 = AtomicU64::new(0);
 const WM_NSH_ACTIVATE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 41;
 
 fn accelerator_table() -> HACCEL {
@@ -141,6 +145,10 @@ impl NativeComponent for CefViewComponent {
     }
 
     fn window_placed(&mut self, at: Option<WindowPlacement>) {
+        diagnostics::record(
+            "nsh.viewport.placed",
+            json!({"surface": self.surface_key, "placement": format!("{at:?}"), "container": self.container as usize}),
+        );
         let Some(surface) = current().and_then(|shell| shell.surface_for(&self.surface_key)) else {
             return;
         };
@@ -524,6 +532,10 @@ impl Surface {
         if container.is_null() {
             return None;
         }
+        diagnostics::record(
+            "native.surface.created",
+            json!({"surface": key, "hwnd": hwnd as usize, "container": container as usize}),
+        );
         let app_view = AppView::new(
             Some(nsh_platform_windows::windows::Win32::Foundation::HWND(hwnd)),
             AppOptions {
@@ -535,6 +547,10 @@ impl Surface {
         )
         .ok()?;
         let component_key = key.to_owned();
+        diagnostics::record(
+            "nsh.app.created",
+            json!({"surface": key, "hwnd": app_view.hwnd().0 as usize}),
+        );
         app_view.register_component(
             CEF_NATIVE_COMPONENT,
             Rc::new(move |_| {
@@ -551,6 +567,7 @@ impl Surface {
             ..Default::default()
         }));
         let controls = Controls::new(key, app_view.host(), width);
+        diagnostics::record("nsh.app.loaded", json!({"surface": key}));
         let surface = Rc::new(Self {
             key: key.to_owned(),
             window: HostWindow {
@@ -588,14 +605,21 @@ impl Surface {
         self.sync_browser_views();
     }
     pub fn sync_browser_view(&self, browser: &Browser, visible: bool) {
+        let traced = diagnostics::sample(&VIEW_SYNC_COUNT);
         if let Some(host) = browser.host() {
             let h = host.window_handle().0 as *mut c_void;
             unsafe {
                 SetParent(h, self.container);
                 let mut r = std::mem::zeroed::<RECT>();
                 windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(self.container, &mut r);
-                MoveWindow(h, 0, 0, r.right - r.left, r.bottom - r.top, 1);
+                let moved = MoveWindow(h, 0, 0, r.right - r.left, r.bottom - r.top, 1);
                 ShowWindow(h, if visible { SW_SHOW } else { SW_HIDE });
+                if traced {
+                    diagnostics::record(
+                        "native.browser.placed",
+                        json!({"browser": browser.identifier(), "surface": self.key, "hwnd": h as usize, "container": self.container as usize, "width": r.right - r.left, "height": r.bottom - r.top, "visible": visible, "moved": moved != 0}),
+                    );
+                }
             }
             host.was_hidden(i32::from(!visible));
         }

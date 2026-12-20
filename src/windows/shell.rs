@@ -28,6 +28,7 @@ use profiles::Session;
 pub(super) use windows::Surface;
 
 use super::{BROWSERS, FAILED, SMOKE_PASSED};
+use crate::engine::cef::diagnostics;
 use cef::*;
 use controls::Controls;
 use fde2e_browser::library::Library;
@@ -38,6 +39,7 @@ use fde2e_browser::{
     navigation::{self, HOME, TabSet},
     ui::model::{LayoutReport, MenuKind, UiCommand},
 };
+use serde_json::json;
 use std::sync::Arc;
 use std::{cell::RefCell, rc::Rc};
 
@@ -220,7 +222,12 @@ pub(super) const ACCELERATOR_TAB_BASE: i32 = 25_020;
 
 impl Action {
     pub(super) fn later(self) {
+        let name = std::mem::discriminant(&self);
         let result = post_task(ThreadId::UI, Some(&mut command_task(self)));
+        diagnostics::record(
+            "task.posted",
+            json!({"action": format!("{name:?}"), "accepted": result != 0}),
+        );
         if result != 0 {
             super::schedule_pump_work(0);
         }
@@ -236,6 +243,7 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             let Some(action) = self.action.borrow_mut().take() else { return };
+            diagnostics::record("task.execute", json!({"action": format!("{:?}", std::mem::discriminant(&action))}));
             if let Some(shell) = current() {
                 shell.perform(action);
             }
@@ -352,6 +360,7 @@ impl Shell {
     }
 
     pub(super) fn setup(options: Rc<LaunchOptions>) -> Option<Rc<Self>> {
+        diagnostics::record("shell.setup.begin", json!({}));
         let first = desk::surface_key(options.start_url());
         let surface = Surface::new(first)?;
         let normal = Session::bind(
@@ -382,6 +391,7 @@ impl Shell {
             loading_apps: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
+        diagnostics::record("shell.published", json!({}));
         if shell.options.windows_test {
             shell.open(shell.options.start_url())?;
             Action::Test.later();
@@ -400,6 +410,7 @@ impl Shell {
         } else {
             shell.open(shell.options.start_url())?;
         }
+        diagnostics::record("shell.setup.end", json!({}));
         Some(shell)
     }
 
@@ -429,6 +440,10 @@ impl Shell {
         let mut info = WindowInfo::default().set_as_child(surface.container_handle(), &bounds);
         info.runtime_style = RuntimeStyle::ALLOY;
         self.creating_sync.set(true);
+        diagnostics::record(
+            "browser.create.begin",
+            json!({"surface": key, "url": diagnostics::safe_url(address), "width": bounds.width, "height": bounds.height}),
+        );
         let browser = browser_host_create_browser_sync(
             Some(&info),
             Some(&mut DesktopClient::new(Arc::clone(&session.library))),
@@ -438,6 +453,10 @@ impl Shell {
             Some(&mut session.context.clone()),
         );
         self.creating_sync.set(false);
+        diagnostics::record(
+            "browser.create.end",
+            json!({"id": browser.as_ref().map(|browser| browser.identifier())}),
+        );
         self.attach(&BrowserView::new(browser?), address, session, surface)
     }
 
@@ -484,6 +503,7 @@ impl Shell {
         surface.sync_browser_views();
         self.activate();
         Action::SyncBar.later();
+        diagnostics::record("browser.attached", json!({"id": browser_id}));
         Some(())
     }
 
@@ -967,6 +987,7 @@ wrap_life_span_handler! {
             0
         }
         fn on_after_created(&self, browser: Option<&mut Browser>) {
+            diagnostics::load("browser.created", browser.as_deref(), None, json!({}));
             BROWSERS.set(BROWSERS.get()+1);
             if let (Some(shell),Some(browser))=(current(),browser)
                 && !shell.creating_sync.get()
@@ -994,6 +1015,7 @@ wrap_life_span_handler! {
             0
         }
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            diagnostics::load("browser.before_close", _browser.as_deref(), None, json!({}));
             BROWSERS.set(BROWSERS.get().saturating_sub(1));
             if BROWSERS.get()==0 { super::stop_message_loop(); }
         }
@@ -1003,6 +1025,10 @@ wrap_life_span_handler! {
 wrap_display_handler! {
     struct PageDisplay;
     impl DisplayHandler {
+        fn on_console_message(&self, browser: Option<&mut Browser>, level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, line: i32) -> i32 {
+            diagnostics::load("page.console", browser.as_deref(), None, json!({"level": format!("{level:?}"), "source": source.map(|source| diagnostics::safe_url(&source.to_string())), "line": line, "message_chars": message.map(|message| message.to_string().chars().count())}));
+            0
+        }
         fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
             if frame.is_none_or(|frame| frame.is_main() == 0) { return; }
             if let (Some(shell),Some(browser),Some(url))=(current(),browser,url)
@@ -1018,6 +1044,7 @@ wrap_display_handler! {
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            diagnostics::load("page.title", browser.as_deref(), None, json!({"has_title": title.is_some()}));
             let (Some(shell),Some(browser),Some(title))=(current(),browser,title) else { return };
             let title=title.to_string();
             if let Some(tab) = shell.tabs.borrow_mut().get_mut(browser.identifier()) {

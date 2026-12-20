@@ -191,6 +191,21 @@ pub struct TaskbarLayout {
     pub rows: Vec<TaskbarRow>,
 }
 
+impl TaskbarLayout {
+    pub fn matches_viewport(&self, width: i32, height: i32) -> bool {
+        self.width == width
+            && self.height == height
+            && self.grip.x == 0
+            && self.grip.y == 0
+            && self.grip.width == width
+            && self.grip.height == crate::taskbar::GRIP as i32
+            && self.desk.x == 0
+            && self.desk.width == width
+            && self.desk.height == crate::taskbar::FOOT as i32
+            && self.desk.y == height - self.desk.height
+    }
+}
+
 /// Deterministic tab-strip windowing and structural-rebuild tracker.
 ///
 /// Matches the `desktop-windows` requirement: resizing width without changing
@@ -491,5 +506,37 @@ mod tests {
             UiCommand::parse_library_page("downloads"),
             Some(Page::Downloads)
         );
+    }
+
+    #[test]
+    fn taskbar_hit_testing_waits_for_resized_footer_geometry() {
+        let mut layout = TaskbarLayout {
+            width: 64,
+            height: 330,
+            grip: RectSnapshot {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 23,
+            },
+            desk: RectSnapshot {
+                x: 0,
+                y: 278,
+                width: 64,
+                height: 52,
+            },
+            rows: Vec::new(),
+        };
+        assert!(layout.matches_viewport(64, 330));
+        assert!(!layout.matches_viewport(64, 279));
+        layout.height = 279;
+        assert!(!layout.matches_viewport(64, 279));
+        layout.desk.y = 227;
+        assert!(layout.matches_viewport(64, 279));
+        layout.height = 75;
+        assert!(!layout.matches_viewport(64, 75));
+        layout.desk.y = 23;
+        assert!(layout.matches_viewport(64, 75));
+        assert!(!layout.matches_viewport(65, 75));
     }
 }

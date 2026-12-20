@@ -128,6 +128,10 @@ impl ExternalMessagePump {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).active
     }
 
+    pub fn schedule_heartbeat(&self) -> PumpAction {
+        self.schedule(MAX_DELAY_MS as i64)
+    }
+
     fn plan_locked(state: &mut PumpState, delay_ms: i64, now: Instant) -> PumpAction {
         if delay_ms <= 0 {
             if state.immediate_queued {
@@ -215,5 +219,43 @@ mod tests {
         assert!(!pump.is_active());
         assert_eq!(pump.schedule_at(0, t0), PumpAction::Noop);
         assert!(!pump.begin_work(false));
+    }
+
+    #[test]
+    fn idle_work_can_schedule_a_heartbeat() {
+        let pump = ExternalMessagePump::new();
+        let t0 = Instant::now();
+
+        assert_eq!(pump.schedule_at(0, t0), PumpAction::DispatchImmediate);
+        assert!(pump.begin_work(false));
+        assert_eq!(pump.end_work_at(t0), PumpAction::Noop);
+        assert_eq!(
+            pump.schedule_heartbeat(),
+            PumpAction::ScheduleTimer(Duration::from_millis(MAX_DELAY_MS))
+        );
+        assert!(pump.begin_work(true));
+        assert_eq!(pump.end_work_at(t0), PumpAction::Noop);
+        assert_eq!(
+            pump.schedule_heartbeat(),
+            PumpAction::ScheduleTimer(Duration::from_millis(MAX_DELAY_MS))
+        );
+    }
+
+    #[test]
+    fn heartbeat_preserves_earlier_work_and_stays_stopped() {
+        let pump = ExternalMessagePump::new();
+        let now = Instant::now();
+
+        assert_eq!(
+            pump.schedule_at(4, now),
+            PumpAction::ScheduleTimer(Duration::from_millis(4))
+        );
+        assert_eq!(pump.schedule_heartbeat(), PumpAction::Noop);
+        assert_eq!(pump.schedule_at(0, now), PumpAction::DispatchImmediate);
+        assert_eq!(pump.schedule_heartbeat(), PumpAction::Noop);
+        assert!(pump.begin_work(false));
+        assert_eq!(pump.stop(), PumpAction::CancelAll);
+        assert_eq!(pump.end_work_at(now), PumpAction::CancelAll);
+        assert_eq!(pump.schedule_heartbeat(), PumpAction::Noop);
     }
 }

@@ -1,11 +1,13 @@
 //! Initial Windows host. CEF owns the top-level HWND and view hierarchy while
 //! Windows-specific shell integrations are added behind this module.
+use crate::engine::cef::diagnostics;
 use cef::*;
 use fde2e_browser::{
     LaunchOptions, SMOKE_TITLE,
     engine::cef::pump::{ExternalMessagePump, PumpAction},
     modules,
 };
+use serde_json::json;
 use std::{
     cell::Cell,
     ffi::OsStr,
@@ -14,7 +16,7 @@ use std::{
     rc::Rc,
     sync::{
         OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
 use windows_sys::Win32::{
@@ -50,15 +52,38 @@ const PUMP_TIMER_ID: usize = 1;
 static PUMP: OnceLock<ExternalMessagePump> = OnceLock::new();
 static PUMP_THREAD: OnceLock<u32> = OnceLock::new();
 static PUMP_HWND: AtomicUsize = AtomicUsize::new(0);
+static PUMP_WORK_COUNT: AtomicU64 = AtomicU64::new(0);
+static PUMP_SCHEDULE_COUNT: AtomicU64 = AtomicU64::new(0);
+static PAINT_COUNT: AtomicU64 = AtomicU64::new(0);
 
 fn pump() -> &'static ExternalMessagePump {
     PUMP.get_or_init(ExternalMessagePump::new)
 }
 
 fn run_pump_work(from_timer: bool) {
+    let traced = diagnostics::sample(&PUMP_WORK_COUNT);
     if pump().begin_work(from_timer) {
+        if traced {
+            diagnostics::record("pump.work.begin", json!({"timer": from_timer}));
+        }
         do_message_loop_work();
-        apply_pump_action(pump().end_work());
+        let action = pump().end_work();
+        if traced {
+            diagnostics::record("pump.work.end", json!({"next": format!("{action:?}")}));
+        }
+        apply_pump_action(action);
+        if action == PumpAction::Noop {
+            let heartbeat = pump().schedule_heartbeat();
+            if traced {
+                diagnostics::record(
+                    "pump.heartbeat",
+                    json!({"action": format!("{heartbeat:?}")}),
+                );
+            }
+            apply_pump_action(heartbeat);
+        }
+    } else if traced {
+        diagnostics::record("pump.work.skipped", json!({"timer": from_timer}));
     }
 }
 
@@ -177,6 +202,12 @@ fn apply_pump_action(action: PumpAction) {
 
 fn schedule_pump_work(delay_ms: i64) {
     let action = pump().schedule(delay_ms);
+    if diagnostics::sample(&PUMP_SCHEDULE_COUNT) {
+        diagnostics::record(
+            "pump.schedule",
+            json!({"delay_ms": delay_ms, "action": format!("{action:?}"), "hwnd": PUMP_HWND.load(Ordering::Acquire)}),
+        );
+    }
     apply_pump_action(action);
 }
 
@@ -189,6 +220,7 @@ pub(crate) fn stop_message_loop() {
 }
 
 fn run_message_loop() {
+    diagnostics::record("native.loop.begin", json!({}));
     let mut message = unsafe { std::mem::zeroed::<MSG>() };
     loop {
         let result = unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) };
@@ -200,9 +232,24 @@ fn run_message_loop() {
         }
         unsafe {
             TranslateMessage(&message);
+            let traced =
+                matches!(message.message, 0x000F | 0x800B) && diagnostics::sample(&PAINT_COUNT);
+            if traced {
+                diagnostics::record(
+                    "native.paint.dispatch.begin",
+                    json!({"hwnd": message.hwnd as usize, "message": message.message}),
+                );
+            }
             DispatchMessageW(&message);
+            if traced {
+                diagnostics::record(
+                    "native.paint.dispatch.end",
+                    json!({"hwnd": message.hwnd as usize, "message": message.message}),
+                );
+            }
         }
     }
+    diagnostics::record("native.loop.end", json!({}));
 }
 
 pub fn run() -> Result<std::process::ExitCode, String> {
@@ -272,6 +319,11 @@ fn run_with_arguments(
         .ok_or("A persistent launch profile is required.")?;
     std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
+    diagnostics::initialize(&options.data_dir);
+    diagnostics::record(
+        "startup.options",
+        json!({"url": diagnostics::safe_url(options.start_url()), "smoke": options.smoke, "windows_test": options.windows_test, "auto_deelevated": auto_deelevated}),
+    );
 
     let api_hash = unsafe { cef::sys::cef_api_hash(cef::sys::CEF_API_VERSION_LAST, 0) };
     if api_hash.is_null() {
@@ -305,6 +357,10 @@ fn run_with_arguments(
         return Err(error);
     }
     let mut app = DesktopApp::new(Rc::clone(&options));
+    diagnostics::record(
+        "cef.initialize.begin",
+        json!({"external_pump": settings.external_message_pump, "sandbox": !sandbox_info.is_null()}),
+    );
     if cef::initialize(
         Some(args.as_main_args()),
         Some(&settings),
@@ -316,12 +372,14 @@ fn run_with_arguments(
         // profile lock. Match the native CEF entry-point contract and return
         // its requested exit code to the process that launched this copy.
         let code = cef::get_exit_code();
+        diagnostics::record("cef.initialize.exit", json!({"code": code}));
         eprintln!("CEF initialization requested process exit {code}");
         shutdown_pump_window();
         unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
         return Ok(code);
     }
 
+    diagnostics::record("cef.initialize.end", json!({}));
     schedule_pump_work(0);
     run_message_loop();
     shell::release();
@@ -556,7 +614,9 @@ wrap_browser_process_handler! {
     struct DesktopProcess { options: Rc<LaunchOptions> }
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            diagnostics::record("cef.context.initialized", json!({}));
             let created = shell::create(Rc::clone(&self.options));
+            diagnostics::record("shell.create.result", json!({"created": created}));
             if !created {
                 FAILED.set(true);
                 stop_message_loop();
@@ -608,6 +668,7 @@ wrap_life_span_handler! {
             0
         }
         fn on_after_created(&self, browser: Option<&mut Browser>) {
+            diagnostics::load("browser.created", browser.as_deref(), None, json!({}));
             BROWSERS.set(BROWSERS.get().saturating_add(1));
             if let (Some(shell),Some(browser))=(shell::current(),browser)
                 && !shell.creating_sync.get()
@@ -632,6 +693,7 @@ wrap_life_span_handler! {
             0
         }
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            diagnostics::load("browser.before_close", _browser.as_deref(), None, json!({}));
             let count = BROWSERS.get().saturating_sub(1);
             BROWSERS.set(count);
             if count == 0 { stop_message_loop(); }
@@ -642,6 +704,10 @@ wrap_life_span_handler! {
 wrap_display_handler! {
     struct PageDisplay;
     impl DisplayHandler {
+        fn on_console_message(&self, browser: Option<&mut Browser>, level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, line: i32) -> i32 {
+            diagnostics::load("page.console", browser.as_deref(), None, json!({"level": format!("{level:?}"), "source": source.map(|source| diagnostics::safe_url(&source.to_string())), "line": line, "message_chars": message.map(|message| message.to_string().chars().count())}));
+            0
+        }
         fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
             if frame.is_none_or(|f| f.is_main() == 0) { return; }
             if let (Some(shell), Some(browser), Some(url)) = (shell::current(), browser, url)
@@ -658,6 +724,7 @@ wrap_display_handler! {
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            diagnostics::load("page.title", browser.as_deref(), None, json!({"has_title": title.is_some()}));
             let (Some(shell), Some(browser), Some(title)) = (shell::current(), browser, title) else { return };
             let title = title.to_string();
             if let Some(tab) = shell.tabs.borrow_mut().get_mut(browser.identifier()) {

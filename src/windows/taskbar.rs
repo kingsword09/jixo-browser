@@ -322,12 +322,26 @@ impl Taskbar {
         unsafe { ShowWindow(self.hwnd, SW_HIDE) };
     }
 
+    fn current_layout(&self) -> Option<TaskbarLayout> {
+        let mut client: RECT = unsafe { std::mem::zeroed() };
+        if unsafe { GetClientRect(self.app_view.hwnd().0, &mut client) } == 0 {
+            return None;
+        }
+        let scale = self.scale();
+        let width = (f64::from(client.right - client.left) / scale).round() as i32;
+        let height = (f64::from(client.bottom - client.top) / scale).round() as i32;
+        self.reported
+            .borrow()
+            .as_ref()
+            .filter(|layout| layout.matches_viewport(width, height))
+            .cloned()
+    }
+
     /// Where a native press selects `key`, or the Desk button, on screen: the
     /// centre of a laid-out control the root reported.
     fn press_point(&self, key: &str) -> Option<(i32, i32)> {
         let (x, y) = {
-            let reported = self.reported.borrow();
-            let layout = reported.as_ref()?;
+            let layout = self.current_layout()?;
             let control = if key == DESK {
                 Some(layout.desk)
             } else {
@@ -337,7 +351,16 @@ impl Taskbar {
                     .find(|row| row.key == key)
                     .map(|row| row.rect)
             };
-            control.filter(|rect| rect.height > 0).map(centre)?
+            control
+                .filter(|rect| {
+                    rect.width > 0
+                        && rect.height > 0
+                        && rect.x >= 0
+                        && rect.y >= 0
+                        && rect.x + rect.width <= layout.width
+                        && rect.y + rect.height <= layout.height
+                })
+                .map(centre)?
         };
         self.to_screen(x, y)
     }
@@ -345,8 +368,7 @@ impl Taskbar {
     /// The grip, for a native drag or fold.
     fn grip_point(&self) -> Option<(i32, i32)> {
         let (x, y) = {
-            let reported = self.reported.borrow();
-            let layout = reported.as_ref()?;
+            let layout = self.current_layout()?;
             (layout.grip.height > 0).then(|| centre(layout.grip))?
         };
         self.to_screen(x, y)
