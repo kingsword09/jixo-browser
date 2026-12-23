@@ -10,7 +10,7 @@ The CEF GUI bootstrap executable has no DPI declaration in its embedded manifest
 
 ### 1. Set Per-Monitor V2 awareness in the packaged executable manifest
 
-The Windows packager extracts the official CEF bootstrap manifest, adds `dpiAware=true/pm` and `dpiAwareness=PerMonitorV2,PerMonitor`, then applies the merged manifest to the renamed bootstrap executable. Windows establishes Per-Monitor V2 before bootstrap or CEF code runs. The Rust entry point also requests the same context before either CEF `execute_process` dispatch. The API request can return `ERROR_ACCESS_DENIED` when the manifest has already established the desired context, so the trace records both the request result and effective process context.
+The Windows packager extracts the official CEF bootstrap manifest, adds `dpiAware=true/pm` and `dpiAwareness=PerMonitorV2,PerMonitor`, then applies the merged manifest to the renamed bootstrap executable. Windows establishes the context from that declaration before bootstrap or CEF code runs. The Rust entry point also requests the process context before either CEF `execute_process` dispatch, then sets the current UI thread to Per-Monitor V2. On Windows IoT Enterprise LTSC 2024, live testing shows the process context remains Per-Monitor V1 despite a valid embedded V2 manifest. `SetThreadDpiAwarenessContext` succeeds on that host and makes the current thread Per-Monitor V2. NSH and CEF top-level/native windows are created on this UI thread.
 
 ### 2. Use one physical-to-logical conversion boundary
 
@@ -18,7 +18,7 @@ The Windows packager extracts the official CEF bootstrap manifest, adds `dpiAwar
 
 ### 3. Make the trace identify unit mismatches
 
-The opt-in trace records whether the process-level DPI request succeeded, the effective process awareness context, and each sampled viewport placement with the NSH scale, top-level client size, container client size, and CEF child size. The Windows acceptance script enables tracing for its isolated run and preserves the profile and logs on failure. It does not record page content or additional URL data.
+The opt-in trace records the process and UI-thread DPI requests, both effective awareness contexts, and each sampled viewport placement with the NSH scale, top-level client size, container client size, and CEF child size. The Windows acceptance script enables tracing for its isolated run and preserves the profile and logs on failure. It does not record page content or additional URL data.
 
 ### 4. Keep tests platform-independent
 

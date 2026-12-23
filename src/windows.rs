@@ -30,7 +30,7 @@ use windows_sys::Win32::{
     UI::HiDpi::{
         AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         GetAwarenessFromDpiAwarenessContext, GetDpiAwarenessContextForProcess,
-        SetProcessDpiAwarenessContext,
+        GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
     },
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
@@ -337,15 +337,45 @@ fn run_with_arguments(
     sandbox_info: *mut std::ffi::c_void,
     arguments: Vec<String>,
 ) -> Result<i32, String> {
-    let (dpi_request_succeeded, dpi_last_error, dpi_level, is_per_monitor_v2) = unsafe {
-        let enabled =
+    let (
+        process_dpi_request_succeeded,
+        process_dpi_last_error,
+        process_dpi_level,
+        process_is_per_monitor_v2,
+        thread_dpi_request_succeeded,
+        thread_dpi_last_error,
+        thread_dpi_level,
+        thread_is_per_monitor_v2,
+    ) = unsafe {
+        let process_enabled =
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0;
-        let last_error = if enabled { 0 } else { GetLastError() };
-        let context = GetDpiAwarenessContextForProcess(GetCurrentProcess());
-        let awareness = GetAwarenessFromDpiAwarenessContext(context);
-        let per_monitor_v2 =
-            AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0;
-        (enabled, last_error, awareness, per_monitor_v2)
+        let process_last_error = if process_enabled { 0 } else { GetLastError() };
+        let process_context = GetDpiAwarenessContextForProcess(GetCurrentProcess());
+        let process_awareness = GetAwarenessFromDpiAwarenessContext(process_context);
+        let process_per_monitor_v2 = AreDpiAwarenessContextsEqual(
+            process_context,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        ) != 0;
+        let previous_thread_context =
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let thread_enabled = !previous_thread_context.is_null();
+        let thread_last_error = if thread_enabled { 0 } else { GetLastError() };
+        let thread_context = GetThreadDpiAwarenessContext();
+        let thread_awareness = GetAwarenessFromDpiAwarenessContext(thread_context);
+        let thread_per_monitor_v2 = AreDpiAwarenessContextsEqual(
+            thread_context,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        ) != 0;
+        (
+            process_enabled,
+            process_last_error,
+            process_awareness,
+            process_per_monitor_v2,
+            thread_enabled,
+            thread_last_error,
+            thread_awareness,
+            thread_per_monitor_v2,
+        )
     };
     // CEF re-launches this executable for renderer and utility processes.
     // Establish DPI awareness before dispatch because CEF may set its own
@@ -408,10 +438,14 @@ fn run_with_arguments(
     diagnostics::record(
         "windows.dpi.awareness",
         json!({
-            "request_succeeded": dpi_request_succeeded,
-            "effective_awareness": dpi_level,
-            "effective_per_monitor_v2": is_per_monitor_v2,
-            "last_error": dpi_last_error,
+            "process_request_succeeded": process_dpi_request_succeeded,
+            "process_effective_awareness": process_dpi_level,
+            "process_effective_per_monitor_v2": process_is_per_monitor_v2,
+            "process_last_error": process_dpi_last_error,
+            "thread_request_succeeded": thread_dpi_request_succeeded,
+            "thread_effective_awareness": thread_dpi_level,
+            "thread_effective_per_monitor_v2": thread_is_per_monitor_v2,
+            "thread_last_error": thread_dpi_last_error,
         }),
     );
     diagnostics::record(

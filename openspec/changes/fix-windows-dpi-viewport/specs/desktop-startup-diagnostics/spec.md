@@ -2,7 +2,7 @@
 
 ### Requirement: Keep Windows native viewport units consistent
 
-The Windows host SHALL establish per-monitor DPI awareness before creating any host or CEF window. It SHALL convert physical client rectangles to logical shell points exactly once using the active NSH placement scale, and SHALL size the CEF child HWND in physical pixels.
+The Windows host SHALL establish an effective Per-Monitor V2 DPI context on the UI thread before creating any NSH or CEF HWND. It SHALL convert physical client rectangles to logical shell points exactly once using the active NSH placement scale, and SHALL size the CEF child HWND in physical pixels.
 
 #### Scenario: Start on a 125-DPI display
 
@@ -16,9 +16,9 @@ The Windows host SHALL establish per-monitor DPI awareness before creating any h
 
 ### Requirement: Declare Windows Per-Monitor V2 awareness in the packaged bootstrap
 
-The Windows package SHALL embed a Per-Monitor V2 DPI-awareness declaration in its bootstrap executable manifest so Windows establishes the context before CEF or host code runs.
+The Windows package SHALL embed a Per-Monitor V2 DPI-awareness declaration in its bootstrap executable manifest so Windows establishes the context before CEF or host code runs. The Rust host SHALL also set and inspect the UI thread context before creating HWNDs.
 
 #### Scenario: Start the packaged browser on a 125% display
 
 - **WHEN** the renamed Windows bootstrap starts on a 125% display
-- **THEN** Windows SHALL create the NSH host and CEF browser windows in a Per-Monitor V2-aware process
+- **THEN** the NSH host and CEF browser windows SHALL be created on a Per-Monitor V2-aware UI thread

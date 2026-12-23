@@ -7,6 +7,7 @@ The renamed Windows package uses NSH logical points for shell layout and Win32 p
 ## What Changes
 
 - Set Per-Monitor V2 DPI awareness in the packaged Windows bootstrap manifest and request it before CEF process dispatch.
+- Set the Windows UI thread to Per-Monitor V2 before CEF/NSH create any HWNDs when the process default remains at Per-Monitor V1.
 - Keep the NSH placement scale as the single conversion factor from physical client pixels to logical shell points.
 - Record the Windows DPI awareness, placement scale, native container size, and CEF child size in the opt-in startup trace.
 - Add deterministic coverage for the physical-to-logical viewport conversion at 100%, 125%, 150%, invalid, and fractional scales.
