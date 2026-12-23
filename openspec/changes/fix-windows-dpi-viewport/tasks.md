@@ -13,7 +13,7 @@
 - [x] 2.4 Keep native screen geometry comparisons in physical pixels across host and CEF HWNDs.
 - [x] 2.5 Set process DPI awareness before either CEF process-dispatch call.
 - [x] 2.6 Record the effective process DPI awareness.
-- [ ] 2.7 Add Per-Monitor V2 awareness to the packaged bootstrap manifest.
+- [ ] 2.7 Add and validate Per-Monitor V2 awareness in the packaged bootstrap manifest.
 - [ ] 2.8 Make the Windows acceptance script enable and retain its diagnostic trace.
 
 ## 3. Validate

@@ -132,6 +132,24 @@ try {
     $namespaces = [System.Xml.XmlNamespaceManager]::new($applicationManifest.NameTable)
     $namespaces.AddNamespace('asm', 'urn:schemas-microsoft-com:asm.v1')
     $namespaces.AddNamespace('asmv3', 'urn:schemas-microsoft-com:asm.v3')
+    $identity = $applicationManifest.SelectSingleNode(
+        '/asm:assembly/asm:assemblyIdentity',
+        $namespaces
+    )
+    if (-not $identity) {
+        $identity = $applicationManifest.CreateElement(
+            'assemblyIdentity',
+            'urn:schemas-microsoft-com:asm.v1'
+        )
+        $identity.SetAttribute('type', 'win32')
+        $identity.SetAttribute('name', 'com.jixoai.browser')
+        $identity.SetAttribute('version', '0.1.0.0')
+        $identity.SetAttribute('processorArchitecture', 'amd64')
+        [void]$applicationManifest.DocumentElement.InsertBefore(
+            $identity,
+            $applicationManifest.DocumentElement.FirstChild
+        )
+    }
     $application = $applicationManifest.SelectSingleNode(
         '/asm:assembly/asmv3:application',
         $namespaces
@@ -157,6 +175,11 @@ try {
         $element.InnerText = $setting.Value
     }
     $applicationManifest.Save($manifest)
+    $validationArguments = @('-manifest', $manifest, '-validate_manifest')
+    & $manifestTool.Source @validationArguments
+    if ($LASTEXITCODE -ne 0) {
+        throw 'The Windows bootstrap manifest did not pass manifest validation.'
+    }
     $manifestArguments = @(
         '-manifest',
         $manifest,
