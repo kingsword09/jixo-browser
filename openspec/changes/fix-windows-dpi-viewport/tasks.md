@@ -11,6 +11,7 @@
 - [x] 2.2 Record DPI initialization and native viewport geometry in the opt-in trace.
 - [x] 2.3 Preserve one physical-to-logical conversion boundary for shell sizing and CEF placement.
 - [x] 2.4 Keep native screen geometry comparisons in physical pixels across host and CEF HWNDs.
+- [x] 2.5 Set process DPI awareness before either CEF process-dispatch call.
 
 ## 3. Validate
 

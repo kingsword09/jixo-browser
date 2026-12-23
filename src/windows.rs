@@ -332,8 +332,16 @@ fn run_with_arguments(
     sandbox_info: *mut std::ffi::c_void,
     arguments: Vec<String>,
 ) -> Result<i32, String> {
+    let (dpi_awareness, dpi_last_error) = unsafe {
+        let enabled =
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0;
+        let last_error = if enabled { 0 } else { GetLastError() };
+        (enabled, last_error)
+    };
     // CEF re-launches this executable for renderer and utility processes.
-    // They must be dispatched before taking the browser's single-instance lock.
+    // Establish DPI awareness before dispatch because CEF may set its own
+    // awareness context while initializing a browser or subprocess process.
+    // Subprocesses must still be dispatched before taking the instance lock.
     let subprocess = arguments
         .iter()
         .any(|argument| argument.starts_with("--type="));
@@ -388,13 +396,11 @@ fn run_with_arguments(
     std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
     diagnostics::initialize(&options.data_dir);
-    let dpi_awareness =
-        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 };
     diagnostics::record(
         "windows.dpi.awareness",
         json!({
             "per_monitor_v2": dpi_awareness,
-            "last_error": if dpi_awareness { 0 } else { unsafe { GetLastError() } },
+            "last_error": dpi_last_error,
         }),
     );
     diagnostics::record(

@@ -10,7 +10,7 @@ The host did not explicitly set process DPI awareness before creating its first 
 
 ### 1. Set per-monitor V2 awareness at the Windows entry point
 
-Call `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` before `initialize_pump_window`, CEF initialization, or any `Surface::new` call. The call is process setup and does not change the existing NSH ownership model. The host continues to use its packaged CEF bootstrap on Windows.
+Call `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` at the start of the Windows entry point, before either CEF `execute_process` dispatch. CEF may establish a process DPI context during dispatch, after which Windows rejects a host attempt to change it with `ERROR_ACCESS_DENIED`. The call remains process setup and does not change the existing NSH ownership model. The host continues to use its packaged CEF bootstrap on Windows.
 
 ### 2. Use one physical-to-logical conversion boundary
 
@@ -26,4 +26,4 @@ The conversion helper remains in the shared UI model and receives deterministic 
 
 ## Failure handling
 
-If Windows rejects the explicit DPI-awareness call, startup continues and the existing API fallback remains available. The trace records the return value so a packaged-host failure can be diagnosed without claiming a live DPI result.
+If Windows rejects the explicit DPI-awareness call, startup continues and the trace records its return value and error code. The host reports the active NSH placement scale separately so a packaged-host failure can be diagnosed without claiming a live DPI result.
