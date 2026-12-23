@@ -2,7 +2,7 @@
 
 ### Requirement: Use the repository-pinned Rust toolchain for Windows packaging
 
-The Windows package script SHALL invoke every Cargo command through the Rust toolchain declared in `rust-toolchain.toml`, with dependency resolution locked.
+The Windows package script SHALL invoke every Cargo command through the Rust toolchain declared in `rust-toolchain.toml`, set `RUSTC` to that toolchain's compiler, and keep dependency resolution locked.
 
 #### Scenario: A different Rust installation precedes rustup in PATH
 

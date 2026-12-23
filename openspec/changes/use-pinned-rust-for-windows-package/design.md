@@ -10,6 +10,8 @@ The Windows packager loads the Visual Studio x64 environment before invoking Car
 
 Read the `channel` value from `rust-toolchain.toml` rather than duplicating the nightly version in the packaging script. Resolve `rustup.exe` after Visual Studio environment setup, then call `rustup run <channel> cargo` for both `cargo build --locked` and `cargo metadata --locked`.
 
+Set `RUSTC` to the compiler path returned by `rustup which rustc --toolchain <channel>`. Cargo may inherit a PATH where a standalone stable `rustc.exe` appears before rustup's proxy, even when Cargo itself is launched through `rustup run`.
+
 This keeps the package script aligned with future toolchain updates and gives both Cargo commands the same compiler independent of PATH ordering.
 
 ### 2. Keep build inputs locked

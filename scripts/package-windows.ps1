@@ -92,6 +92,11 @@ if ([string]::IsNullOrWhiteSpace($toolchain)) {
     throw "Could not read the Rust toolchain channel from $toolchainFile"
 }
 $rustup = Get-Command rustup.exe -ErrorAction Stop
+$rustc = & $rustup.Source which rustc --toolchain $toolchain
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rustc)) {
+    throw "Could not resolve rustc for the pinned toolchain $toolchain"
+}
+$env:RUSTC = $rustc.Trim()
 
 $env:CEF_PATH = $official
 $env:JIXO_CEF_WINDOWS_LIB_DIR = $release

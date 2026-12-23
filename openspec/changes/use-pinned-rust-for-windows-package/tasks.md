@@ -8,7 +8,7 @@
 ## 2. Update the Windows packager
 
 - [x] 2.1 Read the toolchain channel from `rust-toolchain.toml`.
-- [x] 2.2 Invoke the release build and Cargo metadata through `rustup run` with the pinned channel.
+- [x] 2.2 Invoke the release build and Cargo metadata through `rustup run` with the pinned channel and compiler.
 
 ## 3. Validate
 
