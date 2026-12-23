@@ -13,3 +13,12 @@ The Windows host SHALL establish per-monitor DPI awareness before creating any h
 
 - **WHEN** `JIXO_STARTUP_TRACE=1` is enabled
 - **THEN** the trace SHALL record the DPI initialization result, active placement scale, native container size, and native CEF child size for viewport placement
+
+### Requirement: Declare Windows Per-Monitor V2 awareness in the packaged bootstrap
+
+The Windows package SHALL embed a Per-Monitor V2 DPI-awareness declaration in its bootstrap executable manifest so Windows establishes the context before CEF or host code runs.
+
+#### Scenario: Start the packaged browser on a 125% display
+
+- **WHEN** the renamed Windows bootstrap starts on a 125% display
+- **THEN** Windows SHALL create the NSH host and CEF browser windows in a Per-Monitor V2-aware process

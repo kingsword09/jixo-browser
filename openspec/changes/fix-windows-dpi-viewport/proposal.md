@@ -6,7 +6,7 @@ The renamed Windows package uses NSH logical points for shell layout and Win32 p
 
 ## What Changes
 
-- Establish per-monitor DPI awareness before creating the Windows message-pump window, NSH surfaces, or CEF browser windows.
+- Set Per-Monitor V2 DPI awareness in the packaged Windows bootstrap manifest and request it before CEF process dispatch.
 - Keep the NSH placement scale as the single conversion factor from physical client pixels to logical shell points.
 - Record the Windows DPI awareness, placement scale, native container size, and CEF child size in the opt-in startup trace.
 - Add deterministic coverage for the physical-to-logical viewport conversion at 100%, 125%, 150%, invalid, and fractional scales.
@@ -19,6 +19,6 @@ The renamed Windows package uses NSH logical points for shell layout and Win32 p
 
 ## Impact
 
-- `src/windows.rs` and `src/windows/shell/windows.rs` gain Windows DPI initialization and placement diagnostics.
+- `scripts/package-windows.ps1` updates the renamed bootstrap executable's manifest. `src/windows.rs` and `src/windows/shell/windows.rs` record the effective awareness and viewport placement.
 - `src/ui/model.rs` gains deterministic conversion coverage.
-- The Windows package and rename behavior remain unchanged. This change fixes the host coordinate contract used by the renamed package.
+- The Windows package keeps the same output layout and CEF runtime. Its DPI manifest establishes the coordinate contract required by the renamed package.

@@ -324,6 +324,7 @@ try {
                         $_.event -in @(
                             'windows.dpi.awareness',
                             'nsh.viewport.scale',
+                            'nsh.viewport.placed',
                             'native.browser.placed',
                             'page.load.start',
                             'page.load.end',

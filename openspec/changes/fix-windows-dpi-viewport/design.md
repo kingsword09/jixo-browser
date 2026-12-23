@@ -4,13 +4,13 @@
 
 NSH reports native component placement in physical pixels and includes the owning window's physical pixels-per-point scale. The shared chrome model and CEF creation bounds use logical points. The Windows host reads the top-level client rectangle in native pixels, converts it to logical points for chrome sizing, and resizes the CEF child HWND with the container's native client rectangle.
 
-The host did not explicitly set process DPI awareness before creating its first Windows HWND. That leaves the result dependent on the bootstrap executable's manifest and allows Windows API virtualization to disagree with NSH's placement scale. The disagreement is invisible at 96 DPI and appears at 125% or 150% DPI.
+The CEF GUI bootstrap executable has no DPI declaration in its embedded manifest. The Rust host's first `SetProcessDpiAwarenessContext` call returns `ERROR_ACCESS_DENIED`, and the trace reports Per-Monitor V1 awareness while NSH and CEF placement dimensions diverge on the 125% session. The mismatch is invisible at 96 DPI.
 
 ## Decisions
 
-### 1. Set per-monitor V2 awareness at the Windows entry point
+### 1. Set Per-Monitor V2 awareness in the packaged executable manifest
 
-Call `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` at the start of the Windows entry point, before either CEF `execute_process` dispatch. CEF may establish a process DPI context during dispatch, after which Windows rejects a host attempt to change it with `ERROR_ACCESS_DENIED`. The call remains process setup and does not change the existing NSH ownership model. The host continues to use its packaged CEF bootstrap on Windows.
+The Windows packager extracts the official CEF bootstrap manifest, adds `dpiAware=true/pm` and `dpiAwareness=PerMonitorV2,PerMonitor`, then applies the merged manifest to the renamed bootstrap executable. Windows establishes Per-Monitor V2 before bootstrap or CEF code runs. The Rust entry point also requests the same context before either CEF `execute_process` dispatch. The API request can return `ERROR_ACCESS_DENIED` when the manifest has already established the desired context, so the trace records both the request result and effective process context.
 
 ### 2. Use one physical-to-logical conversion boundary
 

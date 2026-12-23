@@ -119,7 +119,50 @@ if ($LASTEXITCODE -ne 0 -or -not ($exports | Select-String -SimpleMatch 'RunWinM
 
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
-    Copy-Item -LiteralPath (Join-Path $release 'bootstrap.exe') -Destination (Join-Path $staging 'Jixo Browser.exe')
+    $bootstrap = Join-Path $staging 'Jixo Browser.exe'
+    $manifest = Join-Path $staging '.jixo-browser.manifest'
+    $manifestTool = Get-Command mt.exe -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $release 'bootstrap.exe') -Destination $bootstrap
+
+    & $manifestTool.Source "-inputresource:$bootstrap;#1" "-out:$manifest"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+        throw 'Could not extract the CEF bootstrap application manifest.'
+    }
+    [xml]$applicationManifest = Get-Content -LiteralPath $manifest -Raw
+    $namespaces = [System.Xml.XmlNamespaceManager]::new($applicationManifest.NameTable)
+    $namespaces.AddNamespace('asm', 'urn:schemas-microsoft-com:asm.v1')
+    $namespaces.AddNamespace('asmv3', 'urn:schemas-microsoft-com:asm.v3')
+    $application = $applicationManifest.SelectSingleNode(
+        '/asm:assembly/asmv3:application',
+        $namespaces
+    )
+    if (-not $application) {
+        $application = $applicationManifest.CreateElement('application', 'urn:schemas-microsoft-com:asm.v3')
+        [void]$applicationManifest.DocumentElement.AppendChild($application)
+    }
+    $windowsSettings = $application.SelectSingleNode('asmv3:windowsSettings', $namespaces)
+    if (-not $windowsSettings) {
+        $windowsSettings = $applicationManifest.CreateElement('windowsSettings', 'urn:schemas-microsoft-com:asm.v3')
+        [void]$application.AppendChild($windowsSettings)
+    }
+    foreach ($setting in @(
+        @{ Name = 'dpiAware'; Namespace = 'http://schemas.microsoft.com/SMI/2005/WindowsSettings'; Value = 'true/pm' },
+        @{ Name = 'dpiAwareness'; Namespace = 'http://schemas.microsoft.com/SMI/2016/WindowsSettings'; Value = 'PerMonitorV2,PerMonitor' }
+    )) {
+        $element = $windowsSettings.SelectSingleNode("*[local-name()='$($setting.Name)']")
+        if (-not $element) {
+            $element = $applicationManifest.CreateElement($setting.Name, $setting.Namespace)
+            [void]$windowsSettings.AppendChild($element)
+        }
+        $element.InnerText = $setting.Value
+    }
+    $applicationManifest.Save($manifest)
+    & $manifestTool.Source "-manifest:$manifest" "-outputresource:$bootstrap;#1"
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not apply the Per-Monitor V2 manifest to the Windows bootstrap.'
+    }
+    Remove-Item -LiteralPath $manifest -Force
+
     Copy-Item -LiteralPath $library -Destination (Join-Path $staging 'Jixo Browser.dll')
     Get-ChildItem -LiteralPath $release -File | Where-Object {
         $_.Extension -notin @('.lib', '.pdb', '.exp', '.obj', '.ilk')
