@@ -20,7 +20,9 @@ use fde2e_browser::{
     library::{Change, Library, PROVIDERS, Page},
     modules,
     navigation::{self, HOME, TabSet},
-    ui::model::{LayoutReport, MenuKind, TaskbarCommand, TaskbarLayout, UiCommand},
+    ui::model::{
+        LayoutReport, MenuKind, TaskbarCommand, TaskbarLayout, UiCommand, settings_surface_key,
+    },
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 use profiles::Session;
@@ -686,10 +688,22 @@ impl Shell {
                     self.perform(Action::Library(page));
                 }
             }
-            UiCommand::OpenSettings => {
-                surface.controls.toggle_settings(true);
-                surface.controls.push_snapshot(self, &surface);
+            UiCommand::OpenSettings {
+                surface_key: command_key,
+            } => {
+                let Some(target_key) = settings_surface_key(&command_key, surface_key) else {
+                    return;
+                };
+                let Some(target) = self.surface_for(target_key) else {
+                    return;
+                };
+                target.controls.toggle_settings(true);
+                target.controls.push_snapshot(self, &target);
             }
+            UiCommand::CloseSurface { .. } => {}
+            UiCommand::SurfaceClosed { .. } => {}
+            UiCommand::SurfaceFocused { .. } => {}
+            UiCommand::SurfaceState { .. } => {}
             UiCommand::CloseSettings => {
                 surface.controls.toggle_settings(false);
                 surface.controls.push_snapshot(self, &surface);

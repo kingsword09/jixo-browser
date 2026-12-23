@@ -21,7 +21,10 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
-        Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        Gdi::{
+            ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+            MonitorFromWindow,
+        },
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
@@ -35,7 +38,7 @@ use windows_sys::Win32::{
             GetMessageTime, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST,
             IsChild, IsWindow, IsWindowVisible, KillTimer, MA_NOACTIVATE, MoveWindow,
             RegisterClassW, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SW_HIDE, SW_SHOWNOACTIVATE,
-            SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer,
             SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_DPICHANGED, WM_LBUTTONDBLCLK,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
             WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW,
@@ -229,11 +232,17 @@ impl Taskbar {
     }
 
     fn scale(&self) -> f64 {
+        if self.hwnd.is_null() || unsafe { IsWindow(self.hwnd) == 0 } {
+            return 1.0;
+        }
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 }
     }
 
     fn rect(&self) -> RECT {
+        if self.hwnd.is_null() || unsafe { IsWindow(self.hwnd) == 0 } {
+            return RECT::default();
+        }
         let mut rect: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetWindowRect(self.hwnd, &mut rect) };
         rect
@@ -315,6 +324,20 @@ impl Taskbar {
                 MoveWindow(self.app_view.hwnd().0, 0, 0, width, height, 1);
             }
         }
+        // Browser windows may enter the topmost band during restore and
+        // native-window acceptance. Reassert the switcher's position even
+        // when its geometry did not change.
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
         self.laid_out.set(true);
     }
 
@@ -323,6 +346,9 @@ impl Taskbar {
     }
 
     fn current_layout(&self) -> Option<TaskbarLayout> {
+        if self.app_view.hwnd().0.is_null() || unsafe { IsWindow(self.app_view.hwnd().0) == 0 } {
+            return None;
+        }
         let mut client: RECT = unsafe { std::mem::zeroed() };
         if unsafe { GetClientRect(self.app_view.hwnd().0, &mut client) } == 0 {
             return None;
@@ -365,23 +391,18 @@ impl Taskbar {
         self.to_screen(x, y)
     }
 
-    /// The grip, for a native drag or fold.
-    fn grip_point(&self) -> Option<(i32, i32)> {
-        let (x, y) = {
-            let layout = self.current_layout()?;
-            (layout.grip.height > 0).then(|| centre(layout.grip))?
-        };
-        self.to_screen(x, y)
-    }
-
     /// The centre of a control of the root, in screen pixels.
     fn to_screen(&self, x: f64, y: f64) -> Option<(i32, i32)> {
-        let rect = self.rect();
+        let view = self.app_view.hwnd().0;
+        if view.is_null() || unsafe { IsWindow(view) } == 0 {
+            return None;
+        }
         let scale = self.scale();
-        Some((
-            (f64::from(rect.left) + x * scale).round() as i32,
-            (f64::from(rect.top) + y * scale).round() as i32,
-        ))
+        let mut point = POINT {
+            x: (x * scale).round() as i32,
+            y: (y * scale).round() as i32,
+        };
+        (unsafe { ClientToScreen(view, &mut point) } != 0).then_some((point.x, point.y))
     }
 
     /// The grip in points: what the root reported, or the top of the bar
@@ -413,11 +434,11 @@ impl Taskbar {
                 );
                 let (gx, gy, width, height) = self.grip_rect();
                 let scale = self.scale();
-                if x < gx * scale
+                let inside = !(x < gx * scale
                     || x >= (gx + width) * scale
                     || y < gy * scale
-                    || y >= (gy + height) * scale
-                {
+                    || y >= (gy + height) * scale);
+                if !inside {
                     return false;
                 }
                 self.down.set(true);
@@ -611,6 +632,9 @@ unsafe extern "system" fn host_window_proc(
         WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
         WM_SIZE => {
             if let Some(bar) = bar() {
+                if hwnd.is_null() || unsafe { IsWindow(hwnd) == 0 } {
+                    return 0;
+                }
                 let mut client: RECT = unsafe { std::mem::zeroed() };
                 unsafe {
                     GetClientRect(hwnd, &mut client);
@@ -664,11 +688,6 @@ pub(super) fn press_point(shell: &Shell, key: &str) -> Option<(i32, i32)> {
         .as_ref()
         .map(Rc::clone)?
         .press_point(key)
-}
-
-/// The screen point of the grip, for native drags and folds.
-pub(super) fn grip_point(shell: &Shell) -> Option<(i32, i32)> {
-    shell.taskbar.borrow().as_ref().map(Rc::clone)?.grip_point()
 }
 
 /// The work area of the bar's monitor, in points.
@@ -754,7 +773,9 @@ pub(super) fn sync(shell: &Shell) {
         })
         .collect::<Vec<_>>();
     let fullscreen = windows.values().any(|surface| surface.fullscreen());
-    let desk = windows.get(DESK).map(|surface| surface.window.hwnd);
+    let desk = windows
+        .get(DESK)
+        .map(|surface| surface.window.window_handle().0);
     drop(windows);
 
     if !desk_open || items.is_empty() {

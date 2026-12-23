@@ -1,5 +1,5 @@
-//! Initial Windows host. CEF owns the top-level HWND and view hierarchy while
-//! Windows-specific shell integrations are added behind this module.
+//! NSH owns the visible desktop windows. The Windows host pumps CEF on the
+//! same UI thread and presents each browser in its native viewport.
 use crate::engine::cef::diagnostics;
 use cef::*;
 use fde2e_browser::{
@@ -28,9 +28,10 @@ use windows_sys::Win32::{
     },
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
-        GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, KillTimer, MSG, PostMessageW,
-        PostQuitMessage, RegisterClassW, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow,
-        TranslateMessage, WM_APP, WM_QUIT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, IsWindowVisible, KillTimer, MSG,
+        PostMessageW, PostQuitMessage, RegisterClassW, SW_RESTORE, SetForegroundWindow, SetTimer,
+        ShowWindow, TranslateMessage, WM_APP, WM_QUIT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
     },
 };
 
@@ -41,12 +42,17 @@ thread_local! {
     static FAILED: Cell<bool> = const { Cell::new(false) };
     static BROWSERS: Cell<usize> = const { Cell::new(0) };
     static SMOKE_PASSED: Cell<bool> = const { Cell::new(false) };
+    static RETIRED_NSH_HOSTS: std::cell::RefCell<Vec<HWND>> = const { std::cell::RefCell::new(Vec::new()) };
+    static DEFERRED_NSH_HOSTS: std::cell::RefCell<Vec<HWND>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LOOP_STOP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
 const PUMP_CLASS: &str = "Fde2eCefPumpWindow";
 const WM_CEF_PUMP: u32 = WM_APP + 1;
 const WM_CEF_SCHEDULE: u32 = WM_APP + 2;
 const WM_CEF_CANCEL: u32 = WM_APP + 3;
+const WM_CEF_FINALIZE: u32 = WM_APP + 4;
+const WM_CEF_DISPOSE_NSH_HOST: u32 = WM_APP + 5;
 const PUMP_TIMER_ID: usize = 1;
 
 static PUMP: OnceLock<ExternalMessagePump> = OnceLock::new();
@@ -113,6 +119,19 @@ unsafe extern "system" fn pump_window_proc(
         }
         WM_CEF_CANCEL => {
             unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            0
+        }
+        WM_CEF_FINALIZE => {
+            finalize_message_loop_shutdown();
+            0
+        }
+        WM_CEF_DISPOSE_NSH_HOST => {
+            let hosts = RETIRED_NSH_HOSTS.with_borrow_mut(std::mem::take);
+            let disposed = destroy_nsh_hosts(hosts);
+            diagnostics::record(
+                "native.nsh_hidden_host.disposed_immediate",
+                json!({"count": disposed}),
+            );
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
@@ -212,11 +231,59 @@ fn schedule_pump_work(delay_ms: i64) {
 }
 
 pub(crate) fn stop_message_loop() {
+    if LOOP_STOP_SCHEDULED.replace(true) {
+        return;
+    }
+    shell::stop_nsh_for_exit();
     let _ = pump().stop();
     apply_pump_action(PumpAction::CancelAll);
-    unsafe {
-        PostQuitMessage(0);
+    let raw = PUMP_HWND.load(Ordering::Acquire);
+    if raw != 0 && unsafe { PostMessageW(raw as HWND, WM_CEF_FINALIZE, 0, 0) } != 0 {
+        return;
     }
+    finalize_message_loop_shutdown();
+}
+
+fn finalize_message_loop_shutdown() {
+    let retired = RETIRED_NSH_HOSTS.with_borrow_mut(std::mem::take);
+    let deferred = DEFERRED_NSH_HOSTS.with_borrow_mut(std::mem::take);
+    let destroyed_nsh_hosts = destroy_nsh_hosts(retired) + destroy_nsh_hosts(deferred);
+    diagnostics::record(
+        "native.nsh_hidden_hosts.disposed",
+        json!({"count": destroyed_nsh_hosts}),
+    );
+    unsafe { PostQuitMessage(0) };
+}
+
+pub(crate) fn schedule_nsh_host_destruction(hwnd: HWND) {
+    if !hwnd.is_null() {
+        RETIRED_NSH_HOSTS.with_borrow_mut(|hosts| hosts.push(hwnd));
+        let raw = PUMP_HWND.load(Ordering::Acquire);
+        if raw != 0 {
+            unsafe { PostMessageW(raw as HWND, WM_CEF_DISPOSE_NSH_HOST, 0, 0) };
+        }
+        diagnostics::record("native.nsh_hidden_host.retired", json!({}));
+    }
+}
+
+pub(crate) fn defer_nsh_host_destruction(hwnd: HWND) {
+    if !hwnd.is_null() {
+        DEFERRED_NSH_HOSTS.with_borrow_mut(|hosts| hosts.push(hwnd));
+        diagnostics::record("native.nsh_hidden_host.deferred", json!({}));
+    }
+}
+
+fn destroy_nsh_hosts(hosts: Vec<HWND>) -> usize {
+    let mut destroyed = 0;
+    for hwnd in hosts {
+        if !hwnd.is_null()
+            && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd) } != 0
+            && unsafe { DestroyWindow(hwnd) } != 0
+        {
+            destroyed += 1;
+        }
+    }
+    destroyed
 }
 
 fn run_message_loop() {
@@ -463,7 +530,9 @@ struct ExistingWindowSearch {
 
 unsafe extern "system" fn find_running_browser_window(hwnd: HWND, parameter: LPARAM) -> i32 {
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 };
-    if ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
+    if unsafe { IsWindowVisible(hwnd) } == 0
+        || ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0
+    {
         return 1;
     }
     let search = unsafe { &*(parameter as *const ExistingWindowSearch) };
@@ -668,8 +737,14 @@ wrap_life_span_handler! {
             0
         }
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            diagnostics::load("browser.created", browser.as_deref(), None, json!({}));
-            BROWSERS.set(BROWSERS.get().saturating_add(1));
+            let count = BROWSERS.get().saturating_add(1);
+            BROWSERS.set(count);
+            diagnostics::load(
+                "browser.created",
+                browser.as_deref(),
+                None,
+                json!({"open_browser_count": count}),
+            );
             if let (Some(shell),Some(browser))=(shell::current(),browser)
                 && !shell.creating_sync.get()
                 && shell.tab(browser.identifier()).is_none()
@@ -693,9 +768,14 @@ wrap_life_span_handler! {
             0
         }
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            diagnostics::load("browser.before_close", _browser.as_deref(), None, json!({}));
             let count = BROWSERS.get().saturating_sub(1);
             BROWSERS.set(count);
+            diagnostics::load(
+                "browser.before_close",
+                _browser.as_deref(),
+                None,
+                json!({"open_browser_count": count}),
+            );
             if count == 0 { stop_message_loop(); }
         }
     }

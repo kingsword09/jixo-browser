@@ -37,7 +37,7 @@ use fde2e_browser::{
     library::{Change, PROVIDERS, Page},
     modules,
     navigation::{self, HOME, TabSet},
-    ui::model::{LayoutReport, MenuKind, UiCommand},
+    ui::model::{LayoutReport, MenuKind, UiCommand, settings_surface_key},
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -82,13 +82,14 @@ impl BrowserView {
         let Some(host) = self.browser.host() else {
             return Rect::default();
         };
+        let hwnd = host.window_handle().0 as *mut std::ffi::c_void;
+        if hwnd.is_null()
+            || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd) == 0 }
+        {
+            return Rect::default();
+        }
         let mut bounds = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>() };
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(
-                host.window_handle().0 as *mut std::ffi::c_void,
-                &mut bounds,
-            )
-        };
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut bounds) };
         let scale = self
             .window()
             .and_then(|window| window.display())
@@ -119,6 +120,11 @@ impl BrowserViewWindow {
 pub(super) struct BrowserViewDisplay(*mut std::ffi::c_void);
 impl BrowserViewDisplay {
     pub(super) fn device_scale_factor(&self) -> f32 {
+        if self.0.is_null()
+            || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(self.0) == 0 }
+        {
+            return 1.0;
+        }
         let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(self.0) };
         if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
     }
@@ -141,11 +147,16 @@ pub(super) fn acceptance_shutdown_complete(options: &LaunchOptions) {
 }
 
 pub(super) fn release() {
-    windows::release_accelerators();
     if let Some(shell) = SHELL.take() {
         for (_, tab) in shell.tabs.borrow().entries() {
             tab.scripts.close();
         }
+    }
+}
+
+pub(super) fn stop_nsh_for_exit() {
+    if let Some(shell) = current() {
+        shell.stop_nsh_for_exit();
     }
 }
 
@@ -848,6 +859,9 @@ impl Shell {
                 if let Some(surface) = self.surface_for(&key) {
                     surface.controls.apply_layout_report(report);
                     surface.sync_app_view();
+                    if key == modules::BROWSER {
+                        surface.controls.queue_resize(surface.content_size().0);
+                    }
                 }
             }
             Action::Taskbar(command) => taskbar::command(self, command),
@@ -893,9 +907,75 @@ impl Shell {
                     self.perform(Action::Library(page));
                 }
             }
-            UiCommand::OpenSettings => {
-                surface.controls.toggle_settings(true);
-                surface.controls.push_snapshot(self, &surface);
+            UiCommand::OpenSettings { surface_key } => {
+                let Some(target_key) = settings_surface_key(&surface_key, key) else {
+                    return;
+                };
+                let Some(target) = self.surface_for(target_key) else {
+                    return;
+                };
+                target.controls.toggle_settings(true);
+                target.controls.push_snapshot(self, &target);
+            }
+            UiCommand::CloseSurface { surface_key } => {
+                if settings_surface_key(&surface_key, key).is_some()
+                    && let Some(target) = self.surface_for(key)
+                {
+                    if self.can_close_in(key) != 0 {
+                        target.window.approve_close();
+                    } else {
+                        // CEF may complete asynchronously and call
+                        // Surface::window.close() again from CloseDetached.
+                        // Re-open the request gate for that continuation.
+                        target.window.retry_close_after_deferred_cef_close();
+                    }
+                }
+            }
+            UiCommand::SurfaceClosed { surface_key } => {
+                if settings_surface_key(&surface_key, key).is_some()
+                    && self.surface_for(key).is_some()
+                {
+                    let Some(target) = self.surface_for(key) else {
+                        return;
+                    };
+                    target.window.mark_closed();
+                    self.window_gone(key);
+                }
+            }
+            UiCommand::SurfaceFocused {
+                surface_key,
+                focused,
+            } if focused => {
+                if settings_surface_key(&surface_key, key).is_some()
+                    && let Some(target) = self.surface_for(key)
+                    && let Some(id) = target.selected.get()
+                {
+                    self.tabs.borrow_mut().select(id);
+                    Action::SyncBar.later();
+                }
+            }
+            UiCommand::SurfaceFocused { .. } => {}
+            UiCommand::SurfaceState {
+                surface_key,
+                focused,
+                visible,
+                minimized,
+                fullscreen,
+            } => {
+                if settings_surface_key(&surface_key, key).is_some()
+                    && let Some(target) = self.surface_for(key)
+                {
+                    target
+                        .window
+                        .update_state(focused, visible, minimized, fullscreen);
+                    if focused {
+                        if let Some(id) = target.selected.get() {
+                            self.tabs.borrow_mut().select(id);
+                        }
+                        Action::SyncBar.later();
+                    }
+                    taskbar::sync(self);
+                }
             }
             UiCommand::CloseSettings => {
                 surface.controls.toggle_settings(false);

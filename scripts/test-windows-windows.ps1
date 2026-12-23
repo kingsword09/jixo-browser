@@ -239,6 +239,28 @@ try {
         'Windows Desk grid, bundled icons, search and one-window startup confirmed',
         'Windows floating taskbar is topmost, non-activating and linked to the browser',
         'Secondary app window registered with an independent live browser view',
+        'Windows acceptance BETA was the active shell surface before clicking the ALPHA titlebar icon',
+        'Windows acceptance sent a native pointer click to the alpha.demo.dweb titlebar icon',
+        'Windows acceptance titlebar icon opened settings only for its owning installed app surface',
+        'Windows acceptance sent a native Space key to the focused ALPHA titlebar icon',
+        'Windows acceptance keyboard-opened settings for the titlebar''s owning app',
+        'Windows acceptance sent native pointer drag through the NSH titlebar drag region',
+        'NSH titlebar drag moved the window and kept CEF below the titlebar',
+        'Windows acceptance sent native pointer drag to the NSH right resize border',
+        'NSH resize border changed the window and CEF viewport while preserving titlebar airspace',
+        'Windows acceptance sent the native Win+Left snap chord',
+        'Windows snap changed the native window and retained the CEF viewport below the titlebar',
+        'NSH entered fullscreen from snapped ALPHA and retained CEF viewport geometry',
+        'NSH entered fullscreen for the owning ALPHA window',
+        'NSH exited fullscreen and restored the titlebar and CEF viewport',
+        'Windows acceptance clicked the NSH maximize caption control',
+        'Windows NSH maximize caption control maximized the owning window',
+        'Windows acceptance clicked the NSH minimize caption control',
+        'Windows NSH minimize caption control minimized the owning window',
+        'Windows acceptance clicked the NSH close caption control for DELTA',
+        'Windows NSH close caption request completed CEF lifecycle approval',
+        'Windows acceptance clicked the NSH close caption control for GAMMA',
+        'Windows acceptance clicked the NSH close caption control for Desk',
         'Taskbar showed five independent app windows within a bounded native switcher',
         'Taskbar Desk control hid all five app windows without closing them',
         'Taskbar restored the original browser workspace and retained all five app windows',
@@ -251,7 +273,36 @@ try {
             throw "Missing Windows acceptance evidence '$event'"
         }
     }
+    $startupTracePath = Join-Path $root 'profile\startup-trace.jsonl'
+    if (-not (Test-Path -LiteralPath $startupTracePath -PathType Leaf)) {
+        $keepArtifacts = $true
+        Write-Output "Windows acceptance artifacts retained at $root"
+        throw 'Windows acceptance startup trace was not created.'
+    }
+    $traceEvents = Get-Content -LiteralPath $startupTracePath | ForEach-Object {
+        try { $_ | ConvertFrom-Json } catch { $null }
+    }
+    $deferredHostDisposal = $traceEvents | Where-Object {
+        $_.event -eq 'native.nsh_hidden_host.deferred'
+    } | Select-Object -First 1
+    $immediateHostDisposals = 0
+    $disposedHostCount = 0
+    foreach ($traceEvent in $traceEvents) {
+        if ($traceEvent.event -eq 'native.nsh_hidden_host.disposed_immediate') {
+            $immediateHostDisposals += [int]$traceEvent.details.count
+        }
+        if ($traceEvent.event -eq 'native.nsh_hidden_hosts.disposed') {
+            $disposedHostCount += [int]$traceEvent.details.count
+        }
+    }
+    if (-not $deferredHostDisposal -or $disposedHostCount -lt 1 -or $immediateHostDisposals -lt 1) {
+        $keepArtifacts = $true
+        Write-Output "Windows acceptance artifacts retained at $root"
+        throw "NSH hidden-host cleanup evidence incomplete (immediate $immediateHostDisposals, deferred $disposedHostCount)."
+    }
     Write-Output 'Windows x64 acceptance passed with one Desk window, five app entries, taskbar switching, workspace restore and single-instance startup.'
+    Write-Output "NSH immediate hidden-host cleanup confirmed ($immediateHostDisposals)."
+    Write-Output "NSH hidden host disposal after CEF close confirmed ($disposedHostCount)."
 } finally {
     if ($launcherProcess -and $launcherProcess.HasExited -and $launcherProcess.ExitCode -ne 0 -and -not $finished) {
         $keepArtifacts = $true

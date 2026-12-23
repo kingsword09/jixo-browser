@@ -8,6 +8,7 @@ $archiveStem = $archiveName.Substring(0, $archiveName.Length - '.tar.bz2'.Length
 $cache = Join-Path $PWD '.cache\cef'
 $official = Join-Path $cache $archiveStem
 $archive = Join-Path $cache $archiveName
+$archiveMetadata = Join-Path $official 'archive.json'
 $dist = Join-Path $PWD 'dist'
 $staging = Join-Path $dist ('.windows-package-' + [guid]::NewGuid().ToString('N'))
 $published = Join-Path $dist 'Fde2e Browser Windows x64'
@@ -15,7 +16,7 @@ $published = Join-Path $dist 'Fde2e Browser Windows x64'
 New-Item -ItemType Directory -Path $cache -Force | Out-Null
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
-if (-not (Test-Path -LiteralPath $official -PathType Container)) {
+if (-not (Test-Path -LiteralPath $archiveMetadata -PathType Leaf)) {
     if ($env:FDE2E_CEF_ARCHIVE) {
         $archive = [System.IO.Path]::GetFullPath($env:FDE2E_CEF_ARCHIVE)
     } elseif (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
@@ -33,6 +34,19 @@ if (-not (Test-Path -LiteralPath $official -PathType Container)) {
     }
     & tar.exe -xjf $archive -C $cache
     if ($LASTEXITCODE -ne 0) { throw "CEF extraction failed with exit code $LASTEXITCODE" }
+
+    # cef-dll-sys expects download-cef's layout and archive descriptor even
+    # when CEF_PATH points at an already verified, locally unpacked archive.
+    Get-ChildItem (Join-Path $official 'Release') -File -Filter '*.dll' |
+        Copy-Item -Destination $official -Force
+    Get-ChildItem (Join-Path $official 'Resources') -Force |
+        Copy-Item -Destination $official -Recurse -Force
+    $archiveSha1 = (Get-FileHash -LiteralPath $archive -Algorithm SHA1).Hash.ToLowerInvariant()
+    [ordered]@{
+        type = 'minimal'
+        name = $archiveStem
+        sha1 = $archiveSha1
+    } | ConvertTo-Json | Set-Content -LiteralPath $archiveMetadata -Encoding utf8NoBOM
 }
 
 $release = Join-Path $official 'Release'
@@ -44,7 +58,7 @@ if (-not (Test-Path -LiteralPath $importLibrary -PathType Leaf)) {
 if (-not (Test-Path -LiteralPath (Join-Path $resources 'locales') -PathType Container)) {
     throw 'The pinned CEF package is missing its locale resources.'
 }
-if (-not (Test-Path -LiteralPath (Join-Path $official 'bootstrap.exe') -PathType Leaf)) {
+if (-not (Test-Path -LiteralPath (Join-Path $release 'bootstrap.exe') -PathType Leaf)) {
     throw 'The pinned CEF package is missing its official Windows GUI bootstrap.'
 }
 
@@ -88,7 +102,7 @@ if ($LASTEXITCODE -ne 0 -or -not ($exports | Select-String -SimpleMatch 'RunWinM
 
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
-    Copy-Item -LiteralPath (Join-Path $official 'bootstrap.exe') -Destination (Join-Path $staging 'Fde2e Browser.exe')
+    Copy-Item -LiteralPath (Join-Path $release 'bootstrap.exe') -Destination (Join-Path $staging 'Fde2e Browser.exe')
     Copy-Item -LiteralPath $library -Destination (Join-Path $staging 'Fde2e Browser.dll')
     Get-ChildItem -LiteralPath $release -File | Where-Object {
         $_.Extension -notin @('.lib', '.pdb', '.exp', '.obj', '.ilk')

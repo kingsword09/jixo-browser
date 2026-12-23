@@ -11,7 +11,7 @@ use fde2e_browser::{
     ui::model::{
         AppSettingsInfo, CMD_CHROME_ACTION, CMD_CHROME_LAYOUT, ChromeSnapshot, ChromeStripModel,
         EVENT_CHROME_STATE, EVENT_OPEN_MENU, LayoutReport, MenuKind, MenuRequest, RectSnapshot,
-        TabItem, UiCommand, split_layout,
+        TabItem, UiCommand, split_layout_with_top_inset,
     },
 };
 use nsh_engine::HostChannel;
@@ -57,6 +57,7 @@ pub(crate) struct Controls {
     last_sent: RefCell<Option<ChromeSnapshot>>,
     reported_layout: Cell<Option<LayoutReport>>,
     requested_width: Cell<i32>,
+    top_inset: i32,
     pending: Cell<bool>,
     pub rebuilds: Cell<u32>,
     pub resize_rebuilds: Cell<u32>,
@@ -64,7 +65,12 @@ pub(crate) struct Controls {
 }
 
 impl Controls {
-    pub(super) fn new(surface_key: &str, channel: HostChannel, initial_width: i32) -> Self {
+    pub(super) fn new(
+        surface_key: &str,
+        channel: HostChannel,
+        initial_width: i32,
+        top_inset: i32,
+    ) -> Self {
         let model = Rc::new(RefCell::new(ChromeStripModel::new(initial_width)));
         let address = AddressField {
             model: Rc::clone(&model),
@@ -78,6 +84,7 @@ impl Controls {
             last_sent: RefCell::default(),
             reported_layout: Cell::default(),
             requested_width: Cell::new(initial_width),
+            top_inset,
             pending: Cell::new(false),
             rebuilds: Cell::default(),
             resize_rebuilds: Cell::default(),
@@ -110,10 +117,11 @@ impl Controls {
 
     fn resolved_layout(&self, surface: &Surface) -> LayoutReport {
         let (w, h) = surface.content_size();
-        let expected = split_layout(w, h, self.surface_key == modules::BROWSER);
+        let expected =
+            split_layout_with_top_inset(w, h, self.surface_key == modules::BROWSER, self.top_inset);
         if let Some(reported) = self.reported_layout.get()
-            && reported.viewport.width == expected.viewport.width
-            && reported.viewport.height == expected.viewport.height
+            && reported.viewport == expected.viewport
+            && reported.bar == expected.bar
         {
             return reported;
         }
@@ -165,7 +173,6 @@ impl Controls {
         self.model.borrow_mut().set_settings_open(open);
     }
 
-    #[cfg(target_os = "macos")]
     pub(super) fn settings_open(&self) -> bool {
         self.model.borrow().settings_open()
     }
