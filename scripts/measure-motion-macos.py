@@ -19,9 +19,9 @@ from uuid import uuid4
 
 METRICS = runpy.run_path(str(Path(__file__).with_name("measure-macos.py")))
 
-PAGE = b"""<!doctype html><meta charset=utf-8><title>Fde2e motion fixture</title>
+PAGE = b"""<!doctype html><meta charset=utf-8><title>Jixo motion fixture</title>
 <style>body{font:24px system-ui;color:#284a7b;background:#d9f1ff;margin:6%}
-progress{width:100%}</style><p>Fde2e Browser</p><progress max=240></progress>
+progress{width:100%}</style><p>Jixo Browser</p><progress max=240></progress>
 <script>
 if (new URL(location.href).searchParams.get("tab")==="10") {
   const frames=[], sizes=[], progress=document.querySelector("progress");
@@ -42,7 +42,7 @@ if (new URL(location.href).searchParams.get("tab")==="10") {
     const response=await fetch("result",{method:"POST",body:JSON.stringify({
       frames,sizes,final:innerWidth,visible:document.visibilityState
     })});
-    if(response.ok) document.title="fde2e-renderer-ready";
+    if(response.ok) document.title="jixo-renderer-ready";
   })();
 }
 </script>"""
@@ -106,7 +106,7 @@ def summarize(result):
 
 
 def run(executable, helper):
-    with tempfile.TemporaryDirectory(prefix="fde2e-motion-") as temp, (
+    with tempfile.TemporaryDirectory(prefix="jixo-motion-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     ) as server:
         server.path = "/motion/" + uuid4().hex + "/"
@@ -159,7 +159,7 @@ def run(executable, helper):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("--app", type=Path, default=Path("dist/Jixo Browser.app"))
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/motion.json"))
@@ -172,7 +172,7 @@ def main():
     binaries = {}
     for key, app in apps.items():
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-        binaries[key] = app / "Contents/MacOS/Fde2e Browser"
+        binaries[key] = app / "Contents/MacOS/Jixo Browser"
     source = Path(__file__).with_name("resize-window-macos.swift")
     data = {"macos": platform.mac_ver()[0], "arch": platform.machine(),
             "host_sha256": {k: hashlib.sha256(f.read_bytes()).hexdigest() for k, f in binaries.items()},

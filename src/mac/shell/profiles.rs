@@ -2,7 +2,7 @@
 //! `engine::cef::profiles`.
 use super::{Shell, current, local};
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     bundle::Bundle,
     engine::{
         cef::profiles::{CefSession, create_request_context},

@@ -1,7 +1,7 @@
 use super::{Action, Driver, SMOKE_PASSED, Shell, command_task};
 use crate::mac::shell::current;
 use cef::*;
-use fde2e_browser::javascript::Outcome;
+use jixo_browser::javascript::Outcome;
 
 pub(in crate::mac::shell) const INITIALIZER: &str =
     "window.initCount = (window.initCount || 0) + 1; window.hostSeed = 40;";

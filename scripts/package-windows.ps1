@@ -11,14 +11,14 @@ $archive = Join-Path $cache $archiveName
 $archiveMetadata = Join-Path $official 'archive.json'
 $dist = Join-Path $PWD 'dist'
 $staging = Join-Path $dist ('.windows-package-' + [guid]::NewGuid().ToString('N'))
-$published = Join-Path $dist 'Fde2e Browser Windows x64'
+$published = Join-Path $dist 'Jixo Browser Windows x64'
 
 New-Item -ItemType Directory -Path $cache -Force | Out-Null
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
 if (-not (Test-Path -LiteralPath $archiveMetadata -PathType Leaf)) {
-    if ($env:FDE2E_CEF_ARCHIVE) {
-        $archive = [System.IO.Path]::GetFullPath($env:FDE2E_CEF_ARCHIVE)
+    if ($env:JIXO_CEF_ARCHIVE) {
+        $archive = [System.IO.Path]::GetFullPath($env:JIXO_CEF_ARCHIVE)
     } elseif (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
         $url = "https://cef-builds.spotifycdn.com/$archiveName"
         & curl.exe --fail --show-error --silent --location --retry 3 --output $archive $url
@@ -83,15 +83,15 @@ foreach ($line in $environmentLines) {
 }
 
 $env:CEF_PATH = $official
-$env:FDE2E_CEF_WINDOWS_LIB_DIR = $release
-$env:FDE2E_CEF_WINDOWS_BOOTSTRAP = '1'
+$env:JIXO_CEF_WINDOWS_LIB_DIR = $release
+$env:JIXO_CEF_WINDOWS_BOOTSTRAP = '1'
 Write-Output "Building $target with the pinned CEF 156.0.31 bootstrap runtime."
 cargo build --locked --release --target $target --lib
 if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE" }
 
 $metadata = cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed.' }
-$library = Join-Path $metadata.target_directory "$target\release\fde2e_browser.dll"
+$library = Join-Path $metadata.target_directory "$target\release\jixo_browser.dll"
 if (-not (Test-Path -LiteralPath $library -PathType Leaf)) {
     throw "The release library was not produced at $library"
 }
@@ -102,8 +102,8 @@ if ($LASTEXITCODE -ne 0 -or -not ($exports | Select-String -SimpleMatch 'RunWinM
 
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
-    Copy-Item -LiteralPath (Join-Path $release 'bootstrap.exe') -Destination (Join-Path $staging 'Fde2e Browser.exe')
-    Copy-Item -LiteralPath $library -Destination (Join-Path $staging 'Fde2e Browser.dll')
+    Copy-Item -LiteralPath (Join-Path $release 'bootstrap.exe') -Destination (Join-Path $staging 'Jixo Browser.exe')
+    Copy-Item -LiteralPath $library -Destination (Join-Path $staging 'Jixo Browser.dll')
     Get-ChildItem -LiteralPath $release -File | Where-Object {
         $_.Extension -notin @('.lib', '.pdb', '.exp', '.obj', '.ilk')
     } | Copy-Item -Destination $staging
@@ -114,9 +114,9 @@ try {
         Copy-Item -LiteralPath $credits -Destination (Join-Path $staging 'CEF-CREDITS.html')
     }
     @'
-Fde2e Browser Windows x64
+Jixo Browser Windows x64
 
-Run Fde2e Browser.exe. Keep its matching DLL, CEF runtime files, resource packs and locales folder together.
+Run Jixo Browser.exe. Keep its matching DLL, CEF runtime files, resource packs and locales folder together.
 The official CEF GUI bootstrap supplies the sandbox information without opening a console window.
 '@ | Set-Content -LiteralPath (Join-Path $staging 'README.txt') -Encoding utf8
 

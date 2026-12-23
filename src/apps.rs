@@ -376,7 +376,7 @@ mod tests {
         use sha2::{Digest, Sha256};
         use std::io::Write;
         let nonce = getrandom::u64().unwrap();
-        let root = std::env::temp_dir().join(format!("fde2e-app-{nonce:016x}"));
+        let root = std::env::temp_dir().join(format!("jixo-app-{nonce:016x}"));
         std::fs::create_dir(&root).unwrap();
         let path = root.join("metadata.json");
         let id = "store.test.dweb";

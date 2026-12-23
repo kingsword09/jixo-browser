@@ -2,7 +2,7 @@
 
 use super::{Action, Shell, Surface, current};
 use crate::mac::DesktopApplication;
-use fde2e_browser::{
+use jixo_browser::{
     modules::{BROWSER, DESK, JMM},
     taskbar::{Frame, GRIP, WIDTH, stack_height},
     ui::{

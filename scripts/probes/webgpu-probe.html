@@ -15,7 +15,7 @@ async function report() {
   if (window.plaocProbe) return window.plaocProbe("gpu", { gpu: result });
   const response = await fetch(endpoint, { method: "POST", body: JSON.stringify({ gpu: result }) });
   if (!response.ok) throw new Error("Result upload rejected");
-  requestAnimationFrame(() => requestAnimationFrame(() => document.title = "fde2e-renderer-ready"));
+  requestAnimationFrame(() => requestAnimationFrame(() => document.title = "jixo-renderer-ready"));
   document.querySelector("#status").textContent = "Complete";
 }
 

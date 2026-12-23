@@ -1,7 +1,7 @@
 //! Desk renders the searchable catalogue. AppKit owns the running taskbar.
 use super::{HOME, Shell};
 use cef::*;
-use fde2e_browser::modules::{BROWSER, DESK, DESKTOP, JMM, MANAGER};
+use jixo_browser::modules::{BROWSER, DESK, DESKTOP, JMM, MANAGER};
 use std::rc::Rc;
 
 pub(super) fn surface_key(address: &str) -> &'static str {

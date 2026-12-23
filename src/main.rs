@@ -11,7 +11,7 @@ fn main() -> std::process::ExitCode {
     ))]
     let result = mac::run().map(|()| std::process::ExitCode::SUCCESS);
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    let result = fde2e_browser::windows::run();
+    let result = jixo_browser::windows::run();
     #[cfg(not(any(
         all(
             target_os = "macos",
@@ -25,7 +25,7 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("Fde2e Browser: {error}");
+            eprintln!("Jixo Browser: {error}");
             std::process::ExitCode::FAILURE
         }
     }

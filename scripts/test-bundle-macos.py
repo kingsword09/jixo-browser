@@ -188,7 +188,7 @@ class StartPage(http.server.BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Jixo Browser.app"))
     parser.add_argument("--plaoc", action="store_true", help="use the installed plaoc CLI for the valid package")
     parser.add_argument("--installed", action="store_true", help="exercise the persistent application store")
     parser.add_argument("--engine-out", type=Path, help="also run functional, offline HTML5test and WebGPU pages")
@@ -202,8 +202,8 @@ def main():
         evidence["installed"] = args.installed
         evidence["packager"] = "plaoc" if args.plaoc else "python"
     else:
-        app = args.app.resolve() / "Contents/MacOS/Fde2e Browser"
-    with tempfile.TemporaryDirectory(prefix="fde2e-package-") as temp, (
+        app = args.app.resolve() / "Contents/MacOS/Jixo Browser"
+    with tempfile.TemporaryDirectory(prefix="jixo-package-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), StartPage)
     ) as server:
         root = Path(temp)

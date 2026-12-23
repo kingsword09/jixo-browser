@@ -8,7 +8,7 @@
 use super::{Action, Controls, Shell, current};
 use crate::engine::cef::diagnostics;
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     modules,
     ui::{
         chrome::shell_root_with_mode,
@@ -573,7 +573,7 @@ impl Surface {
             key,
             app_view.host(),
             width,
-            fde2e_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT,
+            jixo_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT,
         );
         let surface = Rc::new(Self {
             key: key.to_owned(),

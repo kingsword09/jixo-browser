@@ -1,10 +1,10 @@
-# Fde2e Browser 开发交接
+# Jixo Browser 开发交接
 
-本文档是当前 Intel macOS x64 阶段的交接基线。后续工作先迁移到 macOS arm64 设备，再进行项目名称迁移。两个阶段保持独立提交和独立验收，避免架构变化、Bundle 标识变化和功能变化同时发生。
+本文档是 Intel macOS x64 阶段的交接基线。文中的历史验收数据沿用当时的应用名称；项目后续已迁移到 macOS arm64，并由 `rename-project-to-jixo-browser` 完成 `jixo-browser` 改名。
 
 ## 交接基线
 
-- 仓库目录：`/Users/ui06/code/fde2e-browser`
+- 仓库目录：`/Users/ui06/code/jixo-browser`
 - 当前实现：Rust nightly、官方 CEF、macOS AppKit 原生窗口和原生浮动任务栏
 - Rust 工具链：`nightly-2026-12-14`
 - Cargo 不稳定特性：`shared-object-storage = true`
@@ -59,10 +59,10 @@
 - 打包后检查主程序、CEF framework、所有 helper 的架构：
 
   ```sh
-  file "dist/Fde2e Browser.app/Contents/MacOS/Fde2e Browser"
-  file "dist/Fde2e Browser.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
-  lipo -info "dist/Fde2e Browser.app/Contents/MacOS/Fde2e Browser"
-  codesign --verify --deep --strict "dist/Fde2e Browser.app"
+  file "dist/Jixo Browser.app/Contents/MacOS/Jixo Browser"
+  file "dist/Jixo Browser.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+  lipo -info "dist/Jixo Browser.app/Contents/MacOS/Jixo Browser"
+  codesign --verify --deep --strict "dist/Jixo Browser.app"
   ```
 
 - 记录 arm64 包的下载地址、版本、SHA-256、应用包大小、CEF framework 大小和启动进程数量。
@@ -98,30 +98,29 @@
 
 使用独立 change，例如 `enable-macos-arm64-acceptance`。该 change 至少应覆盖 CEF arm64 包、Rust target、打包脚本、测试脚本、架构检查、arm64 验收报告和回归 Intel 验收。每个 change 完成后单独提交并归档。
 
-## 下一阶段二：改名为 jixo-browser
+## 已完成：改名为 jixo-browser
 
-名称迁移放在 arm64 功能验收之后，建议使用另一个 OpenSpec change，例如 `rename-project-to-jixo-browser`。改名时需要同时处理以下身份。
+改名由 OpenSpec change `rename-project-to-jixo-browser` 执行，通过校验后归档并单独提交。
 
-### 代码和构建身份
+### 最终身份
 
-- `Cargo.toml` 的 package 名称改为 `jixo-browser`。
-- 主二进制改为 `jixo-browser`，CEF helper 改为 `jixo-cef-helper`。
-- macOS 应用包改为 `Jixo Browser.app`。
-- 所有脚本、临时目录、日志前缀、Swift 辅助程序和 README 命令同步改名。
-- 重新生成锁文件中由 package 名称产生的元数据，并重新验证 shared object storage。
+- Cargo package 为 `jixo-browser`，主二进制为 `jixo-browser`，CEF helper 为 `jixo-cef-helper`，库 crate 为 `jixo_browser`。
+- macOS 应用包为 `Jixo Browser.app`，Bundle ID 为 `com.jixoai.browser`。
+- Windows 包为 `Jixo Browser Windows x64`。
+- 构建、诊断和打包环境变量统一为 `JIXO_*`。
+- 内部浏览器库 origin 为 `https://browser.jixo.invalid/`。
 
-### macOS 身份和数据迁移
+### 数据与兼容性
 
-- 先确定最终 Bundle ID。推荐使用 `org.jixo.browser`，但在正式改名 change 中必须明确是否需要兼容旧的 `org.fde2e.browser`。
-- 如果 Bundle ID 改变，必须设计旧 profile、CEF 数据目录、浏览器库 SQLite、Keychain 项和已安装应用目录的迁移策略。
-- 上游模块 ID，例如 `web.browser.dweb`、`jmm.browser.dweb` 和已安装 PLAOC 模块 ID，应保持不变。应用名称变化不应破坏 DWeb 路由。
-- 旧版应用包和新版应用包不要在同一验收目录中复用临时 profile。先验证全新 profile，再验证升级 profile。
+- 不迁移旧 Bundle ID、profile、CEF 数据目录、浏览器库 SQLite、Keychain 项或已安装应用目录；`Jixo Browser` 首次启动使用全新数据目录。
+- 旧应用名下的数据保留在原位置，不再自动读取。
+- 上游模块 ID，例如 `web.browser.dweb`、`jmm.browser.dweb` 和 `desk.browser.dweb`，保持不变。
+- `openspec/changes/archive/` 和 `docs/evidence/` 保留旧名，作为当时构建和测量的历史记录。
 
 ### 改名后的验收
 
-- 重新运行完整 arm64 验收，不仅检查显示名称，还要检查 `Info.plist`、helper bundle、进程名、日志前缀、CEF 数据目录、快捷键和退出清理。
-- 加入升级验收。旧 `Fde2e Browser` profile 在 `Jixo Browser` 首次启动后，书签、历史、下载记录、浏览器标签、已安装 PLAOC 目录和 CEF storage 应符合迁移设计。
-- 重新生成性能报告和包体积报告。改名 change 不应悄悄改变 CEF 版本或编译优化选项。
+- 已重新执行本机可用的 Rust 格式、单元测试、Clippy 和 OpenSpec 校验。
+- macOS 打包与 GUI 验收按 README 在对应机器上执行；Windows 打包与验收在 Windows 主机上执行。
 
 ## 已知限制和接手优先级
 

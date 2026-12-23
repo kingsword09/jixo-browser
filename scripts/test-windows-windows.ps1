@@ -1,5 +1,5 @@
 param(
-    [string]$App = 'dist\Fde2e Browser Windows x64\Fde2e Browser.exe'
+    [string]$App = 'dist\Jixo Browser Windows x64\Jixo Browser.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +17,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-public static class Fde2eAcceptanceWindows {
+public static class JixoAcceptanceWindows {
     public delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
 
     [DllImport("user32.dll")]
@@ -45,7 +45,7 @@ public static class Fde2eAcceptanceWindows {
 }
 '@
 
-if ([Fde2eAcceptanceWindows]::CountVisibleTitle('Dweb 桌面') -ne 0) {
+if ([JixoAcceptanceWindows]::CountVisibleTitle('Dweb 桌面') -ne 0) {
     throw 'Close the existing Dweb Browser before running the isolated Windows acceptance.'
 }
 
@@ -112,7 +112,7 @@ font:inherit;color:inherit;width:90%;height:45vh}strong{font:300 100px system-ui
     )
 }
 
-$root = Join-Path ([System.IO.Path]::GetTempPath()) ('fde2e-windows-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ('jixo-windows-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root
 $serverJob = $null
 $launcherProcess = $null
@@ -193,7 +193,7 @@ try {
                     $duplicateChecked = $true
                     Invoke-WindowsBrowser $appPath @()
                     Start-Sleep -Milliseconds 350
-                    $deskCount = [Fde2eAcceptanceWindows]::CountVisibleTitle('Dweb 桌面')
+                    $deskCount = [JixoAcceptanceWindows]::CountVisibleTitle('Dweb 桌面')
                     if ($deskCount -ne 1) {
                         throw "A second launch left $deskCount visible Desk windows"
                     }
@@ -333,7 +333,7 @@ try {
         $resolvedTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
         $resolvedRoot = [System.IO.Path]::GetFullPath($root)
         if (-not $resolvedRoot.StartsWith($resolvedTemp, [System.StringComparison]::OrdinalIgnoreCase) -or
-            -not [System.IO.Path]::GetFileName($resolvedRoot).StartsWith('fde2e-windows-', [System.StringComparison]::OrdinalIgnoreCase)) {
+            -not [System.IO.Path]::GetFileName($resolvedRoot).StartsWith('jixo-windows-', [System.StringComparison]::OrdinalIgnoreCase)) {
             throw 'Refusing to remove a temporary directory outside the test root.'
         }
         $removed = $false

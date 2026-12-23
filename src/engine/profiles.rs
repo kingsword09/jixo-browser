@@ -190,7 +190,7 @@ mod tests {
         let mut bytes = [0u8; 8];
         getrandom::fill(&mut bytes).unwrap();
         let suffix = u64::from_le_bytes(bytes);
-        let dir = std::env::temp_dir().join(format!("fde2e-engine-profiles-{name}-{suffix:x}"));
+        let dir = std::env::temp_dir().join(format!("jixo-engine-profiles-{name}-{suffix:x}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

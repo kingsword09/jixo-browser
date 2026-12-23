@@ -1,7 +1,7 @@
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::current;
 use cef::*;
-use fde2e_browser::modules::{DIRECTORY, MANAGER};
+use jixo_browser::modules::{DIRECTORY, MANAGER};
 use std::path::Path;
 
 const OPEN: &str = "dweb://open?app_id=local.demo.dweb";
@@ -91,7 +91,7 @@ fn click_reply(driver: &Driver, browser: &Browser) -> bool {
     true
 }
 
-fn capture(result: fde2e_browser::javascript::Outcome) {
+fn capture(result: jixo_browser::javascript::Outcome) {
     if let Some(shell) = current() {
         shell.test.replies.borrow_mut().push(("bundle", result));
     }

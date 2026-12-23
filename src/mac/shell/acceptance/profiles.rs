@@ -1,7 +1,7 @@
 //! The fixture checks both DOM storage and cookies on a single loopback origin.
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use cef::*;
-use fde2e_browser::profile::ProfileName;
+use jixo_browser::profile::ProfileName;
 use std::path::Path;
 
 impl Driver {

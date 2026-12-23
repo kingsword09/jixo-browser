@@ -22,7 +22,7 @@ use std::path::PathBuf;
 
 pub const MAC_CEF_API_HASH: &[u8] = b"e01e9208f887490aa249d57f56761ab9c0c3f7ac";
 pub const WINDOWS_CEF_API_HASH: &[u8] = b"8f211699a44daedd96ae2a89bbf3a8f2abc229f3";
-pub const SMOKE_TITLE: &str = "fde2e-renderer-ready";
+pub const SMOKE_TITLE: &str = "jixo-renderer-ready";
 
 pub struct LaunchOptions {
     pub url: String,
@@ -144,7 +144,7 @@ impl LaunchOptions {
                         && !directory
                             .file_name()
                             .and_then(|p| p.to_str())
-                            .is_some_and(|n| n.starts_with("fde2e-native-")))
+                            .is_some_and(|n| n.starts_with("jixo-native-")))
                     || manager_test.replace(directory).is_some()
                 {
                     return Err("Expected a single manager fixture directory.".into());
@@ -296,18 +296,18 @@ fn default_data_dir() -> Result<PathBuf, String> {
         let base = std::env::var_os("LOCALAPPDATA")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .ok_or("LOCALAPPDATA is not set.")?;
-        Ok(PathBuf::from(base).join("Fde2e Browser"))
+        Ok(PathBuf::from(base).join("Jixo Browser"))
     }
     #[cfg(not(target_os = "windows"))]
     {
         Ok(
             PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set.")?)
-                .join("Library/Application Support/Fde2e Browser"),
+                .join("Library/Application Support/Jixo Browser"),
         )
     }
 }
 
-extern crate self as fde2e_browser;
+extern crate self as jixo_browser;
 
 #[cfg(test)]
 mod tests {
@@ -345,8 +345,8 @@ mod tests {
 
     #[test]
     fn window_fixture_requires_one_loopback_run_and_a_catalogue() {
-        let data_dir = test_path("fde2e-windows-data");
-        let catalogue = test_path("fde2e-windows-catalogue");
+        let data_dir = test_path("jixo-windows-data");
+        let catalogue = test_path("jixo-windows-catalogue");
         let windows_test = format!("--windows-test={catalogue}");
         let benchmark_test = format!("--benchmark-windows={catalogue}");
         let parse = |mode: &str, extra: &str| {
@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn restricts_benchmark_to_bounded_fresh_loopback_runs() {
-        let data_dir = test_path("fde2e-benchmark");
+        let data_dir = test_path("jixo-benchmark");
         let parse = |count: &str, address: &str| {
             LaunchOptions::parse([
                 format!("--benchmark-tabs={count}"),
@@ -402,13 +402,13 @@ mod tests {
                 "--open-app=demo.dweb".into(),
                 "--bundle-test".into(),
                 "--url=http://127.0.0.1:80/".into(),
-                format!("--data-dir={}", test_path("fde2e-bundle")),
+                format!("--data-dir={}", test_path("jixo-bundle")),
             ])
             .is_err()
         );
         assert!(
             LaunchOptions::parse([
-                format!("--installed-bundle-test={}", test_path("fde2e-installed")),
+                format!("--installed-bundle-test={}", test_path("jixo-installed")),
                 "--open-app=demo.dweb".into(),
             ])
             .is_err()
@@ -422,7 +422,7 @@ mod tests {
             format!(
                 "--data-dir={}",
                 std::env::temp_dir()
-                    .join(format!("fde2e-empty-{}", getrandom::u64().unwrap()))
+                    .join(format!("jixo-empty-{}", getrandom::u64().unwrap()))
                     .display()
             ),
         ])
@@ -438,9 +438,9 @@ mod tests {
 
     #[test]
     fn keeps_native_selection_in_the_isolated_manager_flow() {
-        let data_dir = test_path("fde2e-check");
+        let data_dir = test_path("jixo-check");
         let other = test_path("other");
-        let native = test_path("fde2e-native-test");
+        let native = test_path("jixo-native-test");
         let parse = |path: &str| {
             LaunchOptions::parse([
                 format!("--native-manager-test={path}"),
@@ -449,7 +449,7 @@ mod tests {
             ])
         };
         assert!(parse(&other).is_err());
-        assert!(parse("fde2e-native-relative").is_err());
+        assert!(parse("jixo-native-relative").is_err());
         let options = parse(&native).unwrap();
         assert!(options.smoke && options.native_picker_test && options.manager_test.is_some());
         assert!(LaunchOptions::parse([format!("--native-manager-test={native}")]).is_err());
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn requires_isolated_loopback_fixture_for_smoke_mode() {
         assert!(LaunchOptions::parse(["--smoke-test".into()]).is_err());
-        let data_dir = format!("--data-dir={}", test_path("fde2e-smoke"));
+        let data_dir = format!("--data-dir={}", test_path("jixo-smoke"));
         let options = LaunchOptions::parse([
             "--smoke-test".into(),
             "--url=http://127.0.0.1:54700/".into(),

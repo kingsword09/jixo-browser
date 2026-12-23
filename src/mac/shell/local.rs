@@ -2,15 +2,15 @@
 //! and `engine::cef::local`.
 use super::{Action, current};
 use cef::*;
-use fde2e_browser::engine::cef::diagnostics;
-use fde2e_browser::{
+use jixo_browser::engine::cef::diagnostics;
+use jixo_browser::{
     engine::local::{BrowseContext, NavigationDecision, classify_navigation},
     library::Library,
 };
 use serde_json::json;
 use std::sync::Arc;
 
-pub(super) use fde2e_browser::engine::cef::local::range_request;
+pub(super) use jixo_browser::engine::cef::local::range_request;
 
 wrap_request_handler! {
     pub(super) struct LocalNavigation { library: Arc<Library> }

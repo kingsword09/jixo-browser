@@ -67,7 +67,7 @@
 ./scripts/package-macos.sh
 ./scripts/test-windows-macos.py
 ./scripts/test-drag-macos.py
-./scripts/measure-motion-macos.py --baseline '/path/to/previous/Fde2e Browser.app' --rounds 6
+./scripts/measure-motion-macos.py --baseline '/path/to/previous/Jixo Browser.app' --rounds 6
 ./scripts/measure-fullscreen-macos.py --rounds 3
 ```
 

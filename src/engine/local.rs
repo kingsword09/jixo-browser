@@ -122,7 +122,7 @@ pub fn respond_module(
     )
 }
 
-/// Resolve a request targeting the internal browser library origin (`https://browser.fde2e.invalid/`).
+/// Resolve a request targeting the internal browser library origin (`https://browser.jixo.invalid/`).
 pub fn respond_library(
     library: &Library,
     is_main_frame: bool,
@@ -463,7 +463,7 @@ mod bundle_range_tests {
 
     fn sample_bundle(id: &str) -> Arc<Bundle> {
         let nonce = getrandom::u64().unwrap();
-        let root = std::env::temp_dir().join(format!("fde2e-local-bundle-{nonce:016x}"));
+        let root = std::env::temp_dir().join(format!("jixo-local-bundle-{nonce:016x}"));
         std::fs::create_dir(&root).unwrap();
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         zip.start_file(

@@ -35,7 +35,7 @@ Desktop CEF hosts SHALL support an explicitly enabled structured startup trace i
 
 #### Scenario: Diagnose a Windows first-window white screen
 
-- **WHEN** the Windows host launches in a fresh profile with `FDE2E_STARTUP_TRACE=1`
+- **WHEN** the Windows host launches in a fresh profile with `JIXO_STARTUP_TRACE=1`
 - **THEN** its trace SHALL distinguish CEF initialization and shell creation, posted and executed UI tasks, message-pump work, main-frame loading outcomes, local resource response status and length, and native placement and paint dispatch
 
 #### Scenario: Compare the working macOS resource pipeline

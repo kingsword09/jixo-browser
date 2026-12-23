@@ -4,7 +4,7 @@
 
 use super::{Action, Shell, Surface};
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     library::recordable,
     modules,
     navigation::HOME,

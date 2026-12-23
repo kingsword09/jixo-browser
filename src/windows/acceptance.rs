@@ -2,7 +2,7 @@
 use super::{Action, HOME, Shell, current};
 use crate::windows::SMOKE_PASSED;
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     javascript::Outcome,
     modules::{BROWSER, DESK},
 };
@@ -207,7 +207,7 @@ fn titlebar_airspace_is_clear(shell: &Shell, key: &str) -> bool {
     let Some(geometry) = surface_geometry(shell, key) else {
         return false;
     };
-    let titlebar_height = (fde2e_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT as f32
+    let titlebar_height = (jixo_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT as f32
         * surface.window.scale())
     .round() as i32;
     geometry.view_x >= geometry.window_x

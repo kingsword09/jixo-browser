@@ -2,7 +2,7 @@
 //! same UI thread and presents each browser in its native viewport.
 use crate::engine::cef::diagnostics;
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     LaunchOptions, SMOKE_TITLE,
     engine::cef::pump::{ExternalMessagePump, PumpAction},
     modules,
@@ -47,7 +47,7 @@ thread_local! {
     static LOOP_STOP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
-const PUMP_CLASS: &str = "Fde2eCefPumpWindow";
+const PUMP_CLASS: &str = "JixoCefPumpWindow";
 const WM_CEF_PUMP: u32 = WM_APP + 1;
 const WM_CEF_SCHEDULE: u32 = WM_APP + 2;
 const WM_CEF_CANCEL: u32 = WM_APP + 3;
@@ -397,7 +397,7 @@ fn run_with_arguments(
         return Err("The Windows CEF runtime did not provide an API hash.".into());
     }
     let hash = unsafe { std::ffi::CStr::from_ptr(api_hash) }.to_bytes();
-    if hash != fde2e_browser::WINDOWS_CEF_API_HASH {
+    if hash != jixo_browser::WINDOWS_CEF_API_HASH {
         return Err("The bundled CEF runtime has an incompatible Windows ABI.".into());
     }
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -462,7 +462,7 @@ fn run_with_arguments(
     Ok(0)
 }
 
-const INSTANCE_MUTEX: &str = "Local\\Fde2eBrowser.Windows.x64.SingleInstance";
+const INSTANCE_MUTEX: &str = "Local\\JixoBrowser.Windows.x64.SingleInstance";
 
 struct SingleInstance {
     handle: windows_sys::Win32::Foundation::HANDLE,
@@ -606,7 +606,7 @@ pub unsafe extern "C" fn RunWinMain(
     match run_with_arguments(args, sandbox_info, arguments) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("Fde2e Browser: {error}");
+            eprintln!("Jixo Browser: {error}");
             1
         }
     }
@@ -667,7 +667,7 @@ wrap_app! {
                         Some(&CefString::from("MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")),
                     );
                 }
-                if std::env::var_os("FDE2E_CEF_DISABLE_GPU").is_some() {
+                if std::env::var_os("JIXO_CEF_DISABLE_GPU").is_some() {
                     command_line.append_switch(Some(&CefString::from("disable-gpu")));
                 }
             }
@@ -699,7 +699,7 @@ wrap_browser_process_handler! {
 }
 
 wrap_client! {
-    struct DesktopClient { library: std::sync::Arc<fde2e_browser::library::Library> }
+    struct DesktopClient { library: std::sync::Arc<jixo_browser::library::Library> }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(WindowLifetime::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplay::new()) }

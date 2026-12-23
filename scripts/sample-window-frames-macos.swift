@@ -9,7 +9,7 @@ func fail(_ message: String) -> Never {
 }
 
 final class Output: NSObject, SCStreamOutput, SCStreamDelegate {
-    let queue = DispatchQueue(label: "org.fde2e.browser.frame-times")
+    let queue = DispatchQueue(label: "com.jixoai.browser.frame-times")
     private var timestamps: [UInt64] = []
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
                 of type: SCStreamOutputType) {
@@ -43,7 +43,7 @@ struct Sampler {
         guard CommandLine.arguments.count == 2, let pid = pid_t(CommandLine.arguments[1]),
               pid > 0, CGPreflightScreenCaptureAccess(),
               let target = NSRunningApplication(processIdentifier: pid),
-              ["org.fde2e.browser", "org.fde2e.motion-control"].contains(target.bundleIdentifier) else {
+              ["com.jixoai.browser", "com.jixoai.motion-control"].contains(target.bundleIdentifier) else {
             fail("Test application and Screen Recording permission required")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

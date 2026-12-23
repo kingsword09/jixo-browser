@@ -31,8 +31,8 @@ use super::{BROWSERS, FAILED, SMOKE_PASSED};
 use crate::engine::cef::diagnostics;
 use cef::*;
 use controls::Controls;
-use fde2e_browser::library::Library;
-use fde2e_browser::{
+use jixo_browser::library::Library;
+use jixo_browser::{
     LaunchOptions, SMOKE_TITLE,
     library::{Change, PROVIDERS, Page},
     modules,
@@ -201,8 +201,8 @@ pub(super) enum Action {
     SyncChrome(String),
     Ui(String, UiCommand),
     UiLayout(String, LayoutReport),
-    Taskbar(fde2e_browser::ui::model::TaskbarCommand),
-    TaskbarLayout(fde2e_browser::ui::model::TaskbarLayout),
+    Taskbar(jixo_browser::ui::model::TaskbarCommand),
+    TaskbarLayout(jixo_browser::ui::model::TaskbarLayout),
     AttachPopup {
         browser: Browser,
         surface_key: String,
@@ -306,7 +306,7 @@ pub(super) struct Shell {
     pub(super) pending_popups: RefCell<std::collections::VecDeque<PendingPopup>>,
     pub(super) creating_sync: std::cell::Cell<bool>,
     normal: Rc<Session>,
-    apps: RefCell<fde2e_browser::apps::Catalog>,
+    apps: RefCell<jixo_browser::apps::Catalog>,
     manager: manager::State,
     opening: RefCell<profiles::Opening>,
     loading_apps: RefCell<std::collections::HashSet<String>>,

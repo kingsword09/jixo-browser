@@ -2,7 +2,7 @@
 //! write on the IO thread. The active tab and document must survive dispatch.
 use super::{Shell, current};
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     apps::{Catalog, Entry, Review},
     modules::{MANAGER, ManagerAction, Registry},
 };
@@ -11,7 +11,7 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 fn native_fixture(root: &std::path::Path, name: &str) -> Option<PathBuf> {
     let folder = root.file_name()?.to_str()?;
     folder
-        .starts_with("fde2e-native-")
+        .starts_with("jixo-native-")
         .then(|| root.join(format!("{folder}-{name}")))
 }
 

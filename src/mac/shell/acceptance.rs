@@ -10,14 +10,14 @@ mod routes;
 mod windows;
 use super::{Action, HOME, SMOKE_PASSED, Shell, command_task};
 use cef::*;
-use fde2e_browser::library::{Page, downloads::Status};
+use jixo_browser::library::{Page, downloads::Status};
 use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Driver {
     pub(super) system_handler: Cell<bool>,
-    previous_port: std::cell::RefCell<Option<(super::ports::Ports, fde2e_browser::message::Port)>>,
-    replies: std::cell::RefCell<Vec<(&'static str, fde2e_browser::javascript::Outcome)>>,
+    previous_port: std::cell::RefCell<Option<(super::ports::Ports, jixo_browser::message::Port)>>,
+    replies: std::cell::RefCell<Vec<(&'static str, jixo_browser::javascript::Outcome)>>,
     stage: Cell<u8>,
     original: Cell<i32>,
     other_bounds: Cell<Option<[i32; 4]>>,
@@ -92,7 +92,7 @@ fn cancel_fixture_dialog() -> bool {
             && panel
                 .nameFieldStringValue()
                 .to_string()
-                .starts_with("fde2e-dialog-fixture")
+                .starts_with("jixo-dialog-fixture")
         {
             // The disposable test process owns this panel. AppKit accepts nil as sender.
             unsafe {

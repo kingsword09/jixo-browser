@@ -3,8 +3,8 @@ mod shell;
 use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use cef::*;
 use dispatch2::DispatchQueue;
-use fde2e_browser::engine::cef::diagnostics;
-use fde2e_browser::{
+use jixo_browser::engine::cef::diagnostics;
+use jixo_browser::{
     LaunchOptions, MAC_CEF_API_HASH,
     engine::cef::pump::{ExternalMessagePump, PumpAction},
 };
@@ -91,7 +91,7 @@ fn start_pump_heartbeat() {
         NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
             1.0 / 30.0,
             &app,
-            objc2::sel!(fde2ePumpHeartbeat:),
+            objc2::sel!(jixoPumpHeartbeat:),
             None,
             true,
         )
@@ -129,9 +129,9 @@ fn arm_timer(duration: Duration, from_timer: bool) {
     }
     let app = DesktopApplication::shared_application();
     let sel = if from_timer {
-        objc2::sel!(fde2ePumpTimer:)
+        objc2::sel!(jixoPumpTimer:)
     } else {
-        objc2::sel!(fde2ePumpImmediate:)
+        objc2::sel!(jixoPumpImmediate:)
     };
     let timer = unsafe {
         NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
@@ -177,29 +177,29 @@ define_class! {
             self.ivars().sending_event.set(previous);
         }
 
-        #[unsafe(method(fde2ePumpImmediate:))]
+        #[unsafe(method(jixoPumpImmediate:))]
         fn pump_immediate(&self, _timer: &NSTimer) {
             PUMP_TIMER.replace(None);
             perform_pump_work(false);
         }
 
-        #[unsafe(method(fde2ePumpTimer:))]
+        #[unsafe(method(jixoPumpTimer:))]
         fn pump_timer(&self, _timer: &NSTimer) {
             PUMP_TIMER.replace(None);
             perform_pump_work(true);
         }
 
-        #[unsafe(method(fde2ePumpHeartbeat:))]
+        #[unsafe(method(jixoPumpHeartbeat:))]
         fn pump_heartbeat(&self, _timer: &NSTimer) {
             perform_pump_work(false);
         }
 
-        #[unsafe(method(fde2eSettings:))]
+        #[unsafe(method(jixoSettings:))]
         fn settings(&self, sender: &objc2_app_kit::NSButton) {
             shell::app_settings(sender.tag());
         }
 
-        #[unsafe(method(fde2eMinimize:))]
+        #[unsafe(method(jixoMinimize:))]
         fn minimize(&self, sender: &objc2_app_kit::NSButton) {
             if let Some(window) = sender.window() {
                 shell::minimize_window(window.windowNumber());

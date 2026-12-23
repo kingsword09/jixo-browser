@@ -10,7 +10,7 @@ func fail(_ reason: String) -> Never {
 
 guard CommandLine.arguments.count == 2, let pid = pid_t(CommandLine.arguments[1]),
       pid > 0, let app = NSRunningApplication(processIdentifier: pid),
-      app.bundleIdentifier == "org.fde2e.browser", app.isActive,
+      app.bundleIdentifier == "com.jixoai.browser", app.isActive,
       AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
     fail("Foreground test application and Accessibility access required.")
 }

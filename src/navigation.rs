@@ -161,7 +161,7 @@ mod tests {
             "https://dns.std.dweb/",
             "https://jmm.browser.dweb/detail",
             HOME,
-            "https://browser.fde2e.invalid/",
+            "https://browser.jixo.invalid/",
             "about:blank",
         ] {
             assert_eq!(classify(url), AppTarget::Internal, "{url}");

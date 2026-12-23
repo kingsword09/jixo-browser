@@ -199,7 +199,7 @@ def run_probe(executable, probe, turn_port):
     with (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as main,
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as cross,
-        tempfile.TemporaryDirectory(prefix="fde2e-compat-") as temp,
+        tempfile.TemporaryDirectory(prefix="jixo-compat-") as temp,
     ):
         origin = f"http://127.0.0.1:{main.server_port}"
         main.token = secrets.token_hex(16)
@@ -234,7 +234,7 @@ def run_probe(executable, probe, turn_port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Fde2e Browser.app"))
+    parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Jixo Browser.app"))
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--out", type=pathlib.Path, default=pathlib.Path("dist/compatibility.json"))
     parser.add_argument("--turn-port", type=int, help="Optional authenticated test TURN service on loopback UDP")

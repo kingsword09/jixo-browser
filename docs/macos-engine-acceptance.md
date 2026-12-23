@@ -1,6 +1,6 @@
 # Intel Mac 浏览器兼容性实测
 
-2026 年 12 月 15 日，在 macOS 13.7.8 x86_64 上使用本仓库 Rust 应用打出的 `Fde2e Browser.app`，框架版本为官方 CEF 156.0.35.0。主程序 SHA-256 前 16 位为 `5cc0a70a832ac012`。普通网页共做两轮，每轮为功能页、离线 HTML5test、WebGPU、带本地 TURN 的 WebRTC 单独启动应用，共八次。每次使用新目录并等待正常退出。两轮功能状态和 WebGPU 回读值一致。
+2026 年 12 月 15 日，在 macOS 13.7.8 x86_64 上使用本仓库 Rust 应用打出的 `Jixo Browser.app`，框架版本为官方 CEF 156.0.35.0。主程序 SHA-256 前 16 位为 `5cc0a70a832ac012`。普通网页共做两轮，每轮为功能页、离线 HTML5test、WebGPU、带本地 TURN 的 WebRTC 单独启动应用，共八次。每次使用新目录并等待正常退出。两轮功能状态和 WebGPU 回读值一致。
 
 [逐项结果、返回值及文件 SHA-256](evidence/macos-x64-cef-compatibility.json) · [两种内核的实施和对比顺序](../openspec/macos-parity.md#macos-engine-comparison-order)
 

@@ -2,7 +2,7 @@
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::{Surface, current};
 use cef::*;
-use fde2e_browser::modules::{BROWSER, DESK, JMM};
+use jixo_browser::modules::{BROWSER, DESK, JMM};
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
 };

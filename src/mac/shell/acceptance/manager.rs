@@ -3,7 +3,7 @@
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::current;
 use cef::*;
-use fde2e_browser::modules::{DESK, DIRECTORY, MANAGER};
+use jixo_browser::modules::{DESK, DIRECTORY, MANAGER};
 use objc2_app_kit::{NSApplication, NSSavePanel};
 
 const ID: &str = "window.demo.dweb";
