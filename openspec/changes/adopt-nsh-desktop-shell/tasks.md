@@ -11,8 +11,8 @@
   - Wire `external_message_pump: 1`, `on_schedule_message_pump_work`, and `NSRunLoopCommonModes` timer / main-queue driver + clean `NSApplication` exit into `cef::shutdown()`.
   - Implement host-owned `NSWindow` + `NSWindowDelegate` (transparent titlebar, settings accessory, minimize/restore/fullscreen, Reduce Motion, frame move/resize isolation) hosting `AppView`.
   - Implement `"dweb.cef_view"` `NativeComponent` with container `NSView` frame sync and CEF child browser (`set_as_child` / `browser_host_create_browser_sync`, popups, tab switching, `do_close`).
-  - Wire `HostChannel` commands/state and keep all macOS acceptance suites green.
-- [ ] 6. Migrate Windows host (`src/windows/`) from CEF Views to host-owned Win32 `HWND` + embedded `nsh_platform_windows::AppView` + `"dweb.cef_view"` `NativeComponent` + CEF child browsers + external message pump:
+  - Wire `HostChannel` commands/state, migrate the floating taskbar to the shared `taskbar_root`, and keep all macOS acceptance suites green.
+- [x] 6. Migrate Windows host (`src/windows/`) from CEF Views to host-owned Win32 `HWND` + embedded `nsh_platform_windows::AppView` + `"dweb.cef_view"` `NativeComponent` + CEF child browsers + external message pump:
   - Wire `OleInitialize`, `external_message_pump: 1`, message-only pump `HWND` (`WM_CEF_PUMP` / `SetTimer`), main-thread `GetMessageW` loop, and clean `cef::shutdown()` + `OleUninitialize()`.
   - Implement host-owned Win32 top-level `HWND` hosting `AppView` + `"dweb.cef_view"` `NativeComponent` (`window()` + `window_placed`) + CEF child browsers (including popups, shortcuts, single-instance, minimize/restore/fullscreen).
   - Replace CEF Views in `src/windows/taskbar.rs` with a topmost `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` Win32 window hosting NSH taskbar UI.
@@ -24,6 +24,11 @@
   - `cargo check --locked --all-targets --target x86_64-apple-darwin`
   - `./scripts/package-macos.sh`
   - `scripts/smoke-macos.py` (default, `--modules`, `--routes`, `--profiles`, `--javascript`, `--navigation`), `scripts/test-bundle-macos.py` (default & `--installed`), `scripts/test-manager-macos.py`, `scripts/test-windows-macos.py`.
-- [ ] 8. Verify Windows (`x86_64` on `BFS-windows`):
-  - Push/sync to `BFS-windows` (`D:\github\jixo-browser`) and run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, `.\scripts\package-windows.ps1`, and live GUI `.\scripts\test-windows-windows.ps1` via `rex`.
-- [ ] 9. Validate, archive `adopt-nsh-desktop-shell`, commit separately, push to `origin/main`, and fast-forward `BFS-windows`.
+- [x] 8. Restore the floating taskbar's native fidelity in the shared NSH root (`src/ui/taskbar.rs`, `src/ui/model.rs`, `src/taskbar.rs`): enable the `nsh-core` `svg` feature and draw the bundled browser and module manager icons, stably tinted initial tiles, active markers, a Desk grid button and a native `关闭{name}` context menu; make `src/taskbar.rs` the only source of taskbar geometry for the root and both hosts; report the grip, Desk and row bounds to the host after each layout.
+- [x] 9. Bring both taskbar hosts onto the shared root: macOS gets the sidebar material backdrop (non-opaque panel), loses the stale `layout()` bounds reset and restores window-number ordering; Windows gets grip drag, edge snap and double-click fold (child-window subclass plus timer polling), `Frame::dock` placement, a solid appearance-following background with a class shadow and DWM rounded corners, and hit-testing against the reported bounds.
+- [x] 10. Restore real-pointer acceptance for the taskbar: macOS presses the rendered rows and Desk button through `NSApplication::sendEvent` at the reported bounds and closes through the rendered menu; Windows presses them with `SendInput`, replacing direct taskbar command dispatch.
+- [x] 11. Finish the Windows host as designed: wire the keyboard accelerators into the message loop, re-layout chrome on window and DPI size changes (`queue_resize`), honour delayed pump work through a message-only pump `HWND` (`PostMessageW` immediate, `SetTimer` / `KillTimer` delayed) instead of a fixed heartbeat, and remove `#![allow(dead_code)]`, `activation_debug` and the dead macOS taskbar selectors.
+- [x] 12. Re-run the local gates on macOS (`cargo fmt --all --check`, `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, `openspec validate --all --strict`, `cargo check --locked --all-targets --target x86_64-apple-darwin`, `./scripts/package-macos.sh`, `scripts/test-windows-macos.py`) and check the Windows taskbar code by a cross-target `cargo check` of its Win32 calls.
+- [ ] 13. Verify Windows (`x86_64` on `BFS-windows`):
+  - Push/sync to `BFS-windows` (`D:\github\jixo-browser`) and run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, `.\scripts\package-windows.ps1`, and live GUI `.\scripts\test-windows-windows.ps1` via `rex`; confirm the taskbar's grip drag, snap, fold and close menu by hand.
+- [ ] 14. Validate, archive `adopt-nsh-desktop-shell`, commit separately, push to `origin/main`, and fast-forward `BFS-windows`.

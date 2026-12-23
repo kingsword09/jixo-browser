@@ -11,7 +11,7 @@ use fde2e_browser::{
     ui::model::{
         AppSettingsInfo, CMD_CHROME_ACTION, CMD_CHROME_LAYOUT, ChromeSnapshot, ChromeStripModel,
         EVENT_CHROME_STATE, EVENT_OPEN_MENU, LayoutReport, MenuKind, MenuRequest, RectSnapshot,
-        TabItem, UiCommand, split_layout,
+        TabItem, UiCommand, split_layout_with_top_inset,
     },
 };
 use nsh_engine::HostChannel;
@@ -23,9 +23,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub(super) struct AddressField {
     model: Rc<RefCell<ChromeStripModel>>,
-    channel: HostChannel,
     surface_key: String,
-    dirty: Rc<Cell<bool>>,
 }
 
 impl AddressField {
@@ -33,14 +31,13 @@ impl AddressField {
         self.model.borrow().address_text().to_owned()
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn set_text(&self, text: &str) {
         self.model.borrow_mut().set_address_text(text);
-        self.dirty.set(true);
-        let _ = &self.channel;
-        let _ = &self.surface_key;
         Action::SyncChrome(self.surface_key.clone()).later();
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn has_focus(&self) -> bool {
         let m = self.model.borrow();
         m.editing() && m.address_focused()
@@ -53,13 +50,14 @@ impl AddressField {
     }
 }
 
-pub(super) struct Controls {
+pub(crate) struct Controls {
     surface_key: String,
     channel: HostChannel,
     model: Rc<RefCell<ChromeStripModel>>,
     last_sent: RefCell<Option<ChromeSnapshot>>,
     reported_layout: Cell<Option<LayoutReport>>,
     requested_width: Cell<i32>,
+    top_inset: i32,
     pending: Cell<bool>,
     pub rebuilds: Cell<u32>,
     pub resize_rebuilds: Cell<u32>,
@@ -67,14 +65,16 @@ pub(super) struct Controls {
 }
 
 impl Controls {
-    pub(super) fn new(surface_key: &str, channel: HostChannel, initial_width: i32) -> Self {
+    pub(super) fn new(
+        surface_key: &str,
+        channel: HostChannel,
+        initial_width: i32,
+        top_inset: i32,
+    ) -> Self {
         let model = Rc::new(RefCell::new(ChromeStripModel::new(initial_width)));
-        let dirty = Rc::new(Cell::new(false));
         let address = AddressField {
             model: Rc::clone(&model),
-            channel: channel.clone(),
             surface_key: surface_key.to_owned(),
-            dirty,
         };
         Self::bind_channel(surface_key.to_owned(), &channel);
         Self {
@@ -84,6 +84,7 @@ impl Controls {
             last_sent: RefCell::default(),
             reported_layout: Cell::default(),
             requested_width: Cell::new(initial_width),
+            top_inset,
             pending: Cell::new(false),
             rebuilds: Cell::default(),
             resize_rebuilds: Cell::default(),
@@ -116,17 +117,18 @@ impl Controls {
 
     fn resolved_layout(&self, surface: &Surface) -> LayoutReport {
         let (w, h) = surface.content_size();
-        let expected = split_layout(w, h, self.surface_key == modules::BROWSER);
+        let expected =
+            split_layout_with_top_inset(w, h, self.surface_key == modules::BROWSER, self.top_inset);
         if let Some(reported) = self.reported_layout.get()
-            && reported.viewport.width == expected.viewport.width
-            && reported.viewport.height == expected.viewport.height
+            && reported.viewport == expected.viewport
+            && reported.bar == expected.bar
         {
             return reported;
         }
         expected
     }
 
-    pub(super) fn viewport_bounds(&self, surface: &Surface) -> Rect {
+    pub(crate) fn viewport_bounds(&self, surface: &Surface) -> Rect {
         let r: RectSnapshot = self.resolved_layout(surface).viewport;
         Rect {
             x: r.x,
@@ -282,6 +284,7 @@ impl Controls {
         self.push_snapshot(shell, surface);
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn visible_tab_count(&self) -> usize {
         self.model.borrow().visible_tab_count()
     }

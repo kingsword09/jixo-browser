@@ -45,3 +45,32 @@ Migrating off CEF Views onto NSH embedded `AppView`s SHALL preserve native windo
 
 - **WHEN** the packaged macOS arm64 application executes all smoke, navigation, routes, profiles, JavaScript, bundle, manager, and windows acceptance suites and the packaged Windows x64 application executes its live windows acceptance suite
 - **THEN** every suite SHALL pass end-to-end including clean `CEF shutdown completed` verification
+
+### Requirement: Keep the floating taskbar's native fidelity in the shared NSH root
+
+Both desktop hosts SHALL show the floating taskbar through one shared NSH root whose geometry comes from the platform-neutral taskbar module, with each application drawn on its own tile by its bundled icon (or its initial), an active marker, a Desk button drawn as a grid icon, a material background, and a context menu that offers to close the application under the pointer.
+
+#### Scenario: Show application icons on the dock
+
+- **WHEN** Desk and the browser, the module manager or an installed application are open on macOS or Windows
+- **THEN** the taskbar SHALL draw the bundled SVG icon of the browser and of the module manager on their tiles, the initial of an installed application's name on a stably tinted tile, the Desk button as a grid icon, and an accent marker beside the active application
+
+#### Scenario: Draw a material background
+
+- **WHEN** the taskbar is shown on a desktop whose windows are behind it
+- **THEN** on macOS the taskbar SHALL blur what is behind its window with the system sidebar material and keep its window shadow, and on Windows it SHALL paint a solid background that follows the system appearance with rounded corners on Windows 11 and later
+
+#### Scenario: Close one application from its tile
+
+- **WHEN** the user presses the secondary pointer button on an application tile and chooses the close item of the menu that opens
+- **THEN** only that application's window SHALL close, with the item naming the application
+
+#### Scenario: Drag, snap and fold on every desktop host
+
+- **WHEN** the user drags the taskbar by its grip on macOS or Windows
+- **THEN** the taskbar SHALL follow the pointer without taking keyboard focus, settle inside the work area on the nearer edge when the pointer is released, and fold or expand when the grip is double-clicked
+
+#### Scenario: Acceptance drives the rendered taskbar
+
+- **WHEN** a live acceptance suite switches to an application, shows the desktop or closes an application from the taskbar
+- **THEN** it SHALL press the rendered NSH controls with native pointer events at the bounds the root reports instead of dispatching taskbar commands directly

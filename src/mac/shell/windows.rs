@@ -377,7 +377,7 @@ impl Surface {
             }),
         );
 
-        let controls = Controls::new(key, app_view.host(), width);
+        let controls = Controls::new(key, app_view.host(), width, 0);
         let initial_snapshot = ChromeSnapshot {
             surface_key: key.to_owned(),
             show_chrome: key == modules::BROWSER,

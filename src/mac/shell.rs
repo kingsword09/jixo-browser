@@ -20,7 +20,9 @@ use fde2e_browser::{
     library::{Change, Library, PROVIDERS, Page},
     modules,
     navigation::{self, HOME, TabSet},
-    ui::model::{LayoutReport, MenuKind, UiCommand},
+    ui::model::{
+        LayoutReport, MenuKind, TaskbarCommand, TaskbarLayout, UiCommand, settings_surface_key,
+    },
 };
 use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 use profiles::Session;
@@ -77,10 +79,6 @@ pub(super) fn minimize_window(number: isize) {
     }
 }
 
-pub(super) fn taskbar_button(number: isize, close: bool) {
-    Action::Task(number, close).later();
-}
-
 pub(super) fn app_settings(number: isize) {
     if let Some(shell) = current() {
         shell.app_settings(number);
@@ -118,7 +116,8 @@ enum Action {
     Modules,
     Desk,
     SyncBar,
-    Task(isize, bool),
+    Taskbar(TaskbarCommand),
+    TaskbarLayout(TaskbarLayout),
     Manager,
     Bookmark,
     Library(Page),
@@ -689,10 +688,22 @@ impl Shell {
                     self.perform(Action::Library(page));
                 }
             }
-            UiCommand::OpenSettings => {
-                surface.controls.toggle_settings(true);
-                surface.controls.push_snapshot(self, &surface);
+            UiCommand::OpenSettings {
+                surface_key: command_key,
+            } => {
+                let Some(target_key) = settings_surface_key(&command_key, surface_key) else {
+                    return;
+                };
+                let Some(target) = self.surface_for(target_key) else {
+                    return;
+                };
+                target.controls.toggle_settings(true);
+                target.controls.push_snapshot(self, &target);
             }
+            UiCommand::CloseSurface { .. } => {}
+            UiCommand::SurfaceClosed { .. } => {}
+            UiCommand::SurfaceFocused { .. } => {}
+            UiCommand::SurfaceState { .. } => {}
             UiCommand::CloseSettings => {
                 surface.controls.toggle_settings(false);
                 surface.controls.push_snapshot(self, &surface);
@@ -793,7 +804,18 @@ impl Shell {
                 self.show_desk();
             }
             Action::SyncBar => self.sync_bar(),
-            Action::Task(number, close) => self.task(number, close),
+            Action::TaskbarLayout(layout) => self.apply_taskbar_layout(layout),
+            Action::Taskbar(command) => match command {
+                TaskbarCommand::Desk => self.toggle_workspace(),
+                TaskbarCommand::Select { key } => {
+                    self.focus_surface(&key);
+                }
+                TaskbarCommand::Close { key } => {
+                    if let Some(surface) = self.surface_for(&key) {
+                        surface.close();
+                    }
+                }
+            },
             Action::Home => self.navigate(HOME),
             Action::Modules => self.navigate(modules::DIRECTORY),
             Action::Manager => {

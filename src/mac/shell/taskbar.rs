@@ -1,13 +1,25 @@
-//! One nonactivating AppKit panel per Desk session. This owns no web content.
-use super::{Action, Shell, Surface};
+//! macOS taskbar host window for the shared NSH taskbar root.
+
+use super::{Action, Shell, Surface, current};
 use crate::mac::DesktopApplication;
 use fde2e_browser::{
     modules::{BROWSER, DESK, JMM},
-    taskbar::{FOOT, Frame, GRIP, ROW, WIDTH},
+    taskbar::{Frame, GRIP, WIDTH, stack_height},
+    ui::{
+        model::{
+            CMD_TASKBAR_ACTION, CMD_TASKBAR_LAYOUT, EVENT_TASKBAR_STATE, RectSnapshot,
+            TaskbarCommand, TaskbarItem, TaskbarLayout, TaskbarSnapshot,
+        },
+        taskbar::taskbar_root,
+    },
 };
-use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained, sel};
-use objc2_app_kit::*;
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
+use nsh_platform_macos::{AppOptions, AppView};
+use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2_app_kit::{
+    NSAnimatablePropertyContainer, NSColor, NSEvent, NSEventType, NSFloatingWindowLevel, NSPanel,
+    NSScreen, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -20,27 +32,13 @@ pub(super) struct State {
     quitting: Cell<bool>,
 }
 
-#[derive(Clone, PartialEq)]
-struct Item {
-    number: isize,
-    key: String,
-    label: String,
-}
-
-struct Entry {
-    item: Item,
-    button: Retained<NSButton>,
-    tile: Retained<NSBox>,
-    marker: Retained<NSBox>,
-}
-
 pub(super) struct Bar {
     pub window: Retained<NSPanel>,
-    list: Retained<NSScrollView>,
-    pub home: Retained<NSButton>,
-    grip: Retained<NSBox>,
-    separator: Retained<NSBox>,
-    buttons: RefCell<Vec<Rc<Entry>>>,
+    app_view: Rc<AppView>,
+    items: RefCell<Vec<TaskbarItem>>,
+    last_sent: RefCell<Option<TaskbarSnapshot>>,
+    /// The controls the shared root last reported, in its own points.
+    reported: RefCell<Option<TaskbarLayout>>,
     drag: Cell<Option<NSPoint>>,
     folded: Cell<bool>,
     laid_out: Cell<bool>,
@@ -50,116 +48,17 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
 
-fn frame(r: NSRect) -> Frame {
-    Frame {
-        x: r.origin.x,
-        y: r.origin.y,
-        width: r.size.width,
-        height: r.size.height,
-    }
-}
-
-fn reduced() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
-fn rule(mtm: MainThreadMarker) -> Retained<NSBox> {
-    let view = NSBox::initWithFrame(NSBox::alloc(mtm), NSRect::ZERO);
-    view.setBoxType(NSBoxType::Custom);
-    view.setTitlePosition(NSTitlePosition::NoTitle);
-    view.setBorderWidth(0.);
-    view.setFillColor(&NSColor::separatorColor());
-    view
-}
-
-fn button(
-    mtm: MainThreadMarker,
-    name: &str,
-    symbol: Option<&str>,
-    number: isize,
-) -> Retained<NSButton> {
-    let target = DesktopApplication::shared_application();
-    let text = NSString::from_str(name);
-    let asset: Option<&[u8]> = match symbol {
-        Some("globe") => Some(include_bytes!(
-            "../../../assets/browser-icons/web.browser.dweb.svg"
-        )),
-        // The JMM artwork uses a mask that traps in Ventura's CoreSVG
-        // during panel resizing. Use its native symbol in this control.
-        _ => None,
-    };
-    let image = asset
-        .and_then(|bytes| {
-            let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?;
-            image.setSize(NSSize::new(30., 30.));
-            Some(image)
-        })
-        .or_else(|| {
-            symbol.and_then(|s| {
-                NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                    &NSString::from_str(s),
-                    Some(&text),
-                )
-            })
-        });
-    // Target is the process's retained application object. Its action takes
-    // only the AppKit control that sent it. Module data never becomes a selector.
-    let button = unsafe {
-        if let Some(image) = image {
-            NSButton::buttonWithImage_target_action(
-                &image,
-                Some(&target),
-                Some(sel!(fde2eTask:)),
-                mtm,
-            )
-        } else {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(&name.chars().take(1).collect::<String>()),
-                Some(&target),
-                Some(sel!(fde2eTask:)),
-                mtm,
-            )
-        }
-    };
-    button.setTag(number);
-    button.setBordered(false);
-    button.setFont(Some(&NSFont::boldSystemFontOfSize(20.)));
-    button.setSymbolConfiguration(Some(
-        &NSImageSymbolConfiguration::configurationWithPointSize_weight(22., 0.23),
-    ));
-    button.setToolTip(Some(&text));
-    button.setAccessibilityLabel(Some(&text));
-    if number != 0 {
-        let menu = NSMenu::new(mtm);
-        // All actions are native controls and resolve the original window number.
-        unsafe {
-            let close = NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(&format!("关闭{name}")),
-                Some(sel!(fde2eCloseTask:)),
-                &NSString::from_str(""),
-            );
-            close.setTag(number);
-            close.setTarget(Some(&target));
-            menu.addItem(&close);
-            button.setMenu(Some(&menu));
-        }
-    }
-    button
-}
-
 impl Bar {
-    fn new(mtm: MainThreadMarker) -> Option<Rc<Self>> {
+    fn new(mtm: MainThreadMarker, initial: TaskbarSnapshot) -> Option<Rc<Self>> {
         let window = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(mtm),
-            rect(0., 0., WIDTH, GRIP + FOOT + ROW),
+            rect(0., 0., WIDTH, stack_height(1)),
             NSWindowStyleMask::Titled
                 | NSWindowStyleMask::FullSizeContentView
                 | NSWindowStyleMask::NonactivatingPanel,
-            NSBackingStoreType::Buffered,
+            objc2_app_kit::NSBackingStoreType::Buffered,
             false,
         );
-        // Rc<Bar> owns the retained NSPanel until the Desk session ends.
         unsafe {
             window.setReleasedWhenClosed(false);
         }
@@ -178,56 +77,54 @@ impl Bar {
         window.setTitlebarAppearsTransparent(true);
         window.setMovable(false);
         window.setHasShadow(true);
-        let background = NSVisualEffectView::initWithFrame(
-            NSVisualEffectView::alloc(mtm),
-            window.contentView()?.bounds(),
+        // The shared root draws a behind-window material: it only shows what
+        // is behind the panel through a window that is not opaque.
+        window.setOpaque(false);
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
+
+        let app_view = AppView::new(
+            mtm,
+            AppOptions {
+                app_id: "ai.jixo.browser.taskbar".to_owned(),
+                title: "Dweb 任务栏".to_owned(),
+                size: (WIDTH as i32, stack_height(1) as i32),
+                ..AppOptions::default()
+            },
         );
-        background.setMaterial(NSVisualEffectMaterial::Sidebar);
-        background.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        background.setState(NSVisualEffectState::Active);
-        window.setContentView(Some(&background));
-        let list = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
-        list.setDrawsBackground(false);
-        list.setHasVerticalScroller(false);
-        list.setAutohidesScrollers(true);
-        background.addSubview(&list);
-        let home = button(mtm, "显示桌面", Some("rectangle.grid.2x2.fill"), 0);
-        home.setFrame(rect(6., 4., WIDTH - 12., FOOT - 8.));
-        background.addSubview(&home);
-        let separator = rule(mtm);
-        separator.setFrame(rect(12., FOOT - 1., WIDTH - 24., 1.));
-        background.addSubview(&separator);
-        let grip = rule(mtm);
-        grip.setCornerRadius(2.);
-        grip.setFillColor(&NSColor::tertiaryLabelColor());
-        grip.setToolTip(Some(&NSString::from_str("拖动贴边，双击折叠或展开")));
-        background.addSubview(&grip);
+        let channel = app_view.host();
+        channel.handle(CMD_TASKBAR_ACTION, |call| {
+            if let Ok(command) = serde_json::from_value::<TaskbarCommand>(call.data().clone()) {
+                Action::Taskbar(command).later();
+            }
+            call.resolve(serde_json::json!(true));
+        });
+        channel.handle(CMD_TASKBAR_LAYOUT, |call| {
+            if let Ok(layout) = serde_json::from_value::<TaskbarLayout>(call.data().clone()) {
+                Action::TaskbarLayout(layout).later();
+            }
+            call.resolve(serde_json::json!(true));
+        });
+        app_view.load(taskbar_root(initial.clone(), true));
+        let view = app_view.view();
+        window.setContentView(Some(&view));
+
         Some(Rc::new(Self {
             window,
-            list,
-            home,
-            separator,
-            grip,
-            buttons: RefCell::default(),
+            app_view,
+            items: RefCell::new(initial.items.clone()),
+            last_sent: RefCell::new(Some(initial)),
+            reported: RefCell::new(None),
             drag: Cell::default(),
             folded: Cell::default(),
             laid_out: Cell::default(),
         }))
     }
 
-    fn motion(&self) {
-        self.window.setAnimationBehavior(if reduced() {
-            NSWindowAnimationBehavior::None
-        } else {
-            NSWindowAnimationBehavior::UtilityWindow
-        });
-    }
-
     fn layout(&self, animate: bool) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let previous = self.laid_out.get().then(|| frame(self.window.frame()));
+        let previous = self.laid_out.get().then(|| self.window.frame());
         let Some(screen) = previous
             .and_then(|_| self.window.screen())
             .or_else(|| NSScreen::mainScreen(mtm))
@@ -237,131 +134,78 @@ impl Bar {
         let rows = if self.folded.get() {
             0
         } else {
-            self.buttons.borrow().len()
+            self.items.borrow().len()
         };
-        let target = frame(screen.visibleFrame()).dock(previous, rows);
-        // Stage Manager can reserve a strip inside visibleFrame. Resolve the
-        // final legal frame before animating to avoid a second move by AppKit.
-        let destination = self.window.constrainFrameRect_toScreen(
-            rect(target.x, target.y, target.width, target.height),
-            Some(&screen),
-        );
-        let slide = animate && self.window.isVisible() && !reduced();
-        let list = rect(0., FOOT, WIDTH, (target.height - GRIP - FOOT).max(0.));
-        let grip = rect((WIDTH - 24.) / 2., target.height - 14., 24., 4.);
-        self.list.setHidden(rows == 0);
-        self.list
-            .setHasVerticalScroller(list.size.height + 0.5 < rows as f64 * ROW);
-        self.separator.setHidden(rows == 0);
-        if slide {
-            NSAnimationContext::beginGrouping();
-            NSAnimationContext::currentContext().setDuration(0.2);
+        let work = screen.visibleFrame();
+        let work_frame = Frame {
+            x: work.origin.x,
+            y: work.origin.y,
+            width: work.size.width,
+            height: work.size.height,
+        };
+        let previous_frame = previous.map(|old| Frame {
+            x: old.origin.x,
+            y: old.origin.y,
+            width: old.size.width,
+            height: old.size.height,
+        });
+        let target = work_frame.dock(previous_frame, rows);
+        let destination = rect(target.x, target.y, target.width, target.height);
+        if animate && self.window.isVisible() {
             self.window.animator().setFrame_display(destination, true);
-            self.list.animator().setFrame(list);
-            self.grip.animator().setFrame(grip);
-            NSAnimationContext::endGrouping();
         } else {
             self.window.setFrame_display(destination, true);
-            self.list.setFrame(list);
-            self.grip.setFrame(grip);
         }
         self.laid_out.set(true);
     }
 
-    fn update(&self, items: Vec<Item>, focused: Option<isize>, restoring: bool) {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        let changed = !self
-            .buttons
-            .borrow()
-            .iter()
-            .map(|entry| &entry.item)
-            .eq(&items);
-        if changed {
-            let height = ROW * items.len() as f64;
-            let document = NSView::initWithFrame(NSView::alloc(mtm), rect(0., 0., WIDTH, height));
-            let mut buttons = Vec::new();
-            for (index, item) in items.into_iter().enumerate() {
-                let symbol = match item.key.as_str() {
-                    BROWSER => Some("globe"),
-                    JMM => Some("shippingbox.fill"),
-                    _ => None,
-                };
-                let control = button(mtm, &item.label, symbol, item.number);
-                if item.key == JMM {
-                    control.setContentTintColor(Some(&NSColor::systemBlueColor()));
-                }
-                let bottom = height - (index + 1) as f64 * ROW;
-                let tile = rule(mtm);
-                tile.setFrame(rect(12., bottom + 5., 40., 40.));
-                tile.setCornerRadius(10.);
-                tile.setBorderWidth(0.5);
-                tile.setBorderColor(&NSColor::separatorColor());
-                let marker = rule(mtm);
-                marker.setFrame(rect(4., bottom + 17., 4., 16.));
-                marker.setCornerRadius(2.);
-                marker.setFillColor(&NSColor::controlAccentColor());
-                document.addSubview(&tile);
-                document.addSubview(&marker);
-                control.setFrame(rect(7., bottom + 2., WIDTH - 14., ROW - 4.));
-                document.addSubview(&control);
-                buttons.push(Rc::new(Entry {
-                    item,
-                    button: control,
-                    tile,
-                    marker,
-                }));
-            }
-            self.buttons.replace(buttons);
-            self.list.setDocumentView(Some(&document));
-            self.layout(true);
-            document.scrollRectToVisible(rect(0., (height - ROW).max(0.), WIDTH, ROW));
+    fn update(&self, snapshot: TaskbarSnapshot) {
+        if self.last_sent.borrow().as_ref() != Some(&snapshot) {
+            self.last_sent.replace(Some(snapshot.clone()));
+            let _ = self
+                .app_view
+                .host()
+                .send(EVENT_TASKBAR_STATE, serde_json::json!(snapshot));
         }
-        let label = NSString::from_str(if restoring {
-            "恢复工作区"
-        } else {
-            "显示桌面"
-        });
-        self.home.setToolTip(Some(&label));
-        self.home.setAccessibilityLabel(Some(&label));
-        let color = if restoring {
-            NSColor::controlAccentColor()
-        } else {
-            NSColor::secondaryLabelColor()
-        };
-        self.home.setContentTintColor(Some(&color));
-        let buttons = self.buttons.borrow().clone();
-        for entry in buttons {
-            let active = focused == Some(entry.item.number);
-            let color = match entry.item.key.as_str() {
-                BROWSER => NSColor::controlBackgroundColor(),
-                JMM => NSColor::systemBlueColor().colorWithAlphaComponent(0.15),
-                key => match key
-                    .bytes()
-                    .fold(0u8, |n, b| n.wrapping_mul(31).wrapping_add(b))
-                    % 5
-                {
-                    0 => NSColor::systemOrangeColor(),
-                    1 => NSColor::systemIndigoColor(),
-                    2 => NSColor::systemTealColor(),
-                    3 => NSColor::systemPurpleColor(),
-                    _ => NSColor::systemBlueColor(),
-                }
-                .colorWithAlphaComponent(0.24),
-            };
-            entry.tile.setFillColor(&color);
-            entry.marker.setHidden(!active);
-            entry.button.setAlphaValue(if active { 1. } else { 0.90 });
+        self.items.replace(snapshot.items);
+        self.layout(true);
+        if !self.window.isVisible() {
+            self.window.orderFront(None);
         }
     }
 
-    pub fn control(&self, key: &str) -> Option<Retained<NSButton>> {
-        self.buttons
-            .borrow()
+    pub(super) fn has_key(&self, key: &str) -> bool {
+        self.items.borrow().iter().any(|item| item.key == key)
+    }
+
+    fn apply_layout(&self, layout: TaskbarLayout) {
+        self.reported.replace(Some(layout));
+    }
+
+    /// The centre of a control the root reported, in the panel's coordinates.
+    fn centre(&self, rect: RectSnapshot) -> NSPoint {
+        let height = self.window.frame().size.height;
+        NSPoint::new(
+            f64::from(rect.x) + f64::from(rect.width) / 2.,
+            height - f64::from(rect.y) - f64::from(rect.height) / 2.,
+        )
+    }
+
+    /// Where a press selects `key`, once the root has reported its row.
+    pub(super) fn row_point(&self, key: &str) -> Option<NSPoint> {
+        let reported = self.reported.borrow();
+        reported
+            .as_ref()?
+            .rows
             .iter()
-            .find(|entry| entry.item.key == key)
-            .map(|entry| entry.button.clone())
+            .find(|row| row.key == key)
+            .map(|row| self.centre(row.rect))
+    }
+
+    /// Where a press shows the desktop or restores the workspace.
+    pub(super) fn desk_point(&self) -> Option<NSPoint> {
+        let reported = self.reported.borrow();
+        reported.as_ref().map(|layout| self.centre(layout.desk))
     }
 
     fn pointer(&self, event: &NSEvent) -> bool {
@@ -399,6 +243,7 @@ impl Bar {
 
 impl Drop for Bar {
     fn drop(&mut self) {
+        self.app_view.stop();
         self.window.orderOut(None);
         self.window.close();
     }
@@ -411,18 +256,16 @@ pub(super) fn pointer(event: &NSEvent) -> bool {
     ) {
         return false;
     }
-    current_bar().is_some_and(|bar| bar.pointer(event))
-}
-
-fn current_bar() -> Option<Rc<Bar>> {
-    super::current()?.taskbar.panel.borrow().clone()
+    current()
+        .and_then(|shell| shell.taskbar.panel.borrow().clone())
+        .is_some_and(|bar| bar.pointer(event))
 }
 
 impl Shell {
     pub(super) fn sync_bar(&self) {
         let windows: Vec<_> = self.windows.borrow().values().cloned().collect();
         if self.taskbar.quitting.get()
-            || !windows.iter().any(|s| s.key == DESK)
+            || !windows.iter().any(|surface| surface.key == DESK)
             || windows.len() < 2
         {
             self.taskbar.panel.take();
@@ -431,66 +274,69 @@ impl Shell {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let Some(panel) = current_bar().or_else(|| Bar::new(mtm)) else {
+        let active = self.active().map(|tab| tab.surface.key.clone());
+        // Applications keep the order of their windows, oldest first.
+        let mut items: Vec<(isize, TaskbarItem)> = windows
+            .iter()
+            .filter(|surface| surface.key != DESK)
+            .filter_map(|surface| {
+                let number = surface.native()?.windowNumber();
+                let label = match surface.key.as_str() {
+                    BROWSER => "浏览器".to_owned(),
+                    JMM => "安装管理".to_owned(),
+                    key => self.apps.borrow().get(key)?.app().short_name.clone(),
+                };
+                Some((
+                    number,
+                    TaskbarItem {
+                        key: surface.key.clone(),
+                        label,
+                        active: active.as_deref() == Some(surface.key.as_str()),
+                        minimized: surface.minimized(),
+                    },
+                ))
+            })
+            .collect();
+        items.sort_by_key(|(number, _)| *number);
+        let items = items.into_iter().map(|(_, item)| item).collect();
+        let snapshot = TaskbarSnapshot {
+            visible: true,
+            desk_active: active.as_deref() == Some(DESK),
+            workspace_hidden: !self.taskbar.hidden.borrow().is_empty(),
+            items,
+        };
+        let panel = self
+            .taskbar
+            .panel
+            .borrow()
+            .clone()
+            .or_else(|| Bar::new(mtm, snapshot.clone()));
+        let Some(panel) = panel else {
             return;
         };
         if self.taskbar.panel.borrow().is_none() {
             self.taskbar.panel.replace(Some(Rc::clone(&panel)));
         }
-        panel.motion();
-        if windows.iter().any(|s| {
-            s.transitioning() || (s.fullscreen() && s.native().is_some_and(|w| w.isOnActiveSpace()))
+        if windows.iter().any(|surface| {
+            surface.transitioning()
+                || (surface.fullscreen()
+                    && surface
+                        .native()
+                        .is_some_and(|window| window.isOnActiveSpace()))
         }) {
             panel.window.orderOut(None);
             return;
         }
-        let mut items: Vec<_> = windows
-            .iter()
-            .filter(|s| s.key != DESK)
-            .filter_map(|s| {
-                let label = match s.key.as_str() {
-                    BROWSER => "浏览器".to_owned(),
-                    JMM => "安装管理".to_owned(),
-                    key => self.apps.borrow().get(key)?.app().short_name.clone(),
-                };
-                Some(Item {
-                    key: s.key.clone(),
-                    label,
-                    number: s.native()?.windowNumber(),
-                })
-            })
-            .collect();
-        items.sort_by_key(|item| item.number);
-        let key = self
-            .active()
-            .and_then(|t| t.surface.native())
-            .map(|w| w.windowNumber());
-        let restoring = !self.taskbar.hidden.borrow().is_empty();
-        panel.update(items, key, restoring);
-        if !panel.window.isVisible() && DesktopApplication::shared_application().isActive() {
-            panel.window.orderFront(None);
+        panel.update(snapshot);
+    }
+
+    pub(super) fn apply_taskbar_layout(&self, layout: TaskbarLayout) {
+        if let Some(bar) = self.taskbar.panel.borrow().as_ref() {
+            bar.apply_layout(layout);
         }
     }
 
-    pub(super) fn task(&self, number: isize, close: bool) {
-        if number == 0 {
-            self.toggle_workspace();
-            return;
-        }
-        let windows: Vec<_> = self.windows.borrow().values().cloned().collect();
-        if let Some(surface) = windows
-            .into_iter()
-            .find(|s| s.key != DESK && s.native().is_some_and(|w| w.windowNumber() == number))
-        {
-            if close {
-                surface.close();
-            } else {
-                self.focus_surface(&surface.key);
-            }
-        }
-    }
-
-    fn toggle_workspace(&self) {
+    pub(super) fn toggle_workspace(&self) {
         if self.restore_workspace() {
             return;
         }
@@ -502,10 +348,11 @@ impl Shell {
         let ordered = DesktopApplication::shared_application().orderedWindows();
         for index in 0..ordered.count() {
             let native = ordered.objectAtIndex(index);
-            if let Some(surface) = windows.iter().find(|s| {
-                s.key != DESK
-                    && s.native()
-                        .is_some_and(|w| w.windowNumber() == native.windowNumber())
+            if let Some(surface) = windows.iter().find(|surface| {
+                surface.key != DESK
+                    && surface
+                        .native()
+                        .is_some_and(|window| window.windowNumber() == native.windowNumber())
             }) && native.isVisible()
                 && native.isOnActiveSpace()
                 && !surface.minimized()
@@ -514,20 +361,6 @@ impl Shell {
             {
                 visible.push(Rc::clone(surface));
             }
-        }
-        // orderedWindows can lag the key window during a Stage Manager
-        // animation. Preserve its exact identity before focusing Desk.
-        if let Some(index) = visible
-            .iter()
-            .position(|s| s.native().is_some_and(|w| w.isKeyWindow()))
-        {
-            visible[..=index].rotate_right(1);
-        }
-        if self.options.windows_test {
-            println!(
-                "Workspace snapshot {:?}",
-                visible.iter().map(|s| s.key.as_str()).collect::<Vec<_>>()
-            );
         }
         self.taskbar
             .hidden
@@ -570,7 +403,7 @@ impl Shell {
             self.taskbar
                 .hidden
                 .borrow_mut()
-                .retain(|w| w.upgrade().is_some_and(|s| s.key != key));
+                .retain(|weak| weak.upgrade().is_some_and(|surface| surface.key != key));
         }
     }
 
@@ -579,7 +412,7 @@ impl Shell {
             self.taskbar
                 .hidden
                 .borrow_mut()
-                .retain(|s| s.upgrade().is_some_and(|item| !Rc::ptr_eq(&item, surface)));
+                .retain(|weak| weak.upgrade().is_some_and(|item| item.key != surface.key));
         }
     }
 

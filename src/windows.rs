@@ -1,17 +1,37 @@
-//! Initial Windows host. CEF owns the top-level HWND and view hierarchy while
-//! Windows-specific shell integrations are added behind this module.
+//! NSH owns the visible desktop windows. The Windows host pumps CEF on the
+//! same UI thread and presents each browser in its native viewport.
+use crate::engine::cef::diagnostics;
 use cef::*;
-use fde2e_browser::{LaunchOptions, SMOKE_TITLE, modules};
-use std::{cell::Cell, ffi::OsStr, os::windows::ffi::OsStrExt, rc::Rc};
+use fde2e_browser::{
+    LaunchOptions, SMOKE_TITLE,
+    engine::cef::pump::{ExternalMessagePump, PumpAction},
+    modules,
+};
+use serde_json::json;
+use std::{
+    cell::Cell,
+    ffi::OsStr,
+    os::windows::ffi::OsStrExt,
+    ptr,
+    rc::Rc,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0},
+    System::LibraryLoader::GetModuleHandleW,
     System::Threading::{
-        CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-        ReleaseMutex, WaitForSingleObject,
+        CreateMutexW, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW, ReleaseMutex, WaitForSingleObject,
     },
     UI::WindowsAndMessaging::{
-        EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, SW_RESTORE, SetForegroundWindow, ShowWindow,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
+        GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, IsWindowVisible, KillTimer, MSG,
+        PostMessageW, PostQuitMessage, RegisterClassW, SW_RESTORE, SetForegroundWindow, SetTimer,
+        ShowWindow, TranslateMessage, WM_APP, WM_QUIT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
     },
 };
 
@@ -22,6 +42,281 @@ thread_local! {
     static FAILED: Cell<bool> = const { Cell::new(false) };
     static BROWSERS: Cell<usize> = const { Cell::new(0) };
     static SMOKE_PASSED: Cell<bool> = const { Cell::new(false) };
+    static RETIRED_NSH_HOSTS: std::cell::RefCell<Vec<HWND>> = const { std::cell::RefCell::new(Vec::new()) };
+    static DEFERRED_NSH_HOSTS: std::cell::RefCell<Vec<HWND>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LOOP_STOP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
+}
+
+const PUMP_CLASS: &str = "Fde2eCefPumpWindow";
+const WM_CEF_PUMP: u32 = WM_APP + 1;
+const WM_CEF_SCHEDULE: u32 = WM_APP + 2;
+const WM_CEF_CANCEL: u32 = WM_APP + 3;
+const WM_CEF_FINALIZE: u32 = WM_APP + 4;
+const WM_CEF_DISPOSE_NSH_HOST: u32 = WM_APP + 5;
+const PUMP_TIMER_ID: usize = 1;
+
+static PUMP: OnceLock<ExternalMessagePump> = OnceLock::new();
+static PUMP_THREAD: OnceLock<u32> = OnceLock::new();
+static PUMP_HWND: AtomicUsize = AtomicUsize::new(0);
+static PUMP_WORK_COUNT: AtomicU64 = AtomicU64::new(0);
+static PUMP_SCHEDULE_COUNT: AtomicU64 = AtomicU64::new(0);
+static PAINT_COUNT: AtomicU64 = AtomicU64::new(0);
+
+fn pump() -> &'static ExternalMessagePump {
+    PUMP.get_or_init(ExternalMessagePump::new)
+}
+
+fn run_pump_work(from_timer: bool) {
+    let traced = diagnostics::sample(&PUMP_WORK_COUNT);
+    if pump().begin_work(from_timer) {
+        if traced {
+            diagnostics::record("pump.work.begin", json!({"timer": from_timer}));
+        }
+        do_message_loop_work();
+        let action = pump().end_work();
+        if traced {
+            diagnostics::record("pump.work.end", json!({"next": format!("{action:?}")}));
+        }
+        apply_pump_action(action);
+        if action == PumpAction::Noop {
+            let heartbeat = pump().schedule_heartbeat();
+            if traced {
+                diagnostics::record(
+                    "pump.heartbeat",
+                    json!({"action": format!("{heartbeat:?}")}),
+                );
+            }
+            apply_pump_action(heartbeat);
+        }
+    } else if traced {
+        diagnostics::record("pump.work.skipped", json!({"timer": from_timer}));
+    }
+}
+
+unsafe extern "system" fn pump_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    match message {
+        WM_CEF_PUMP => {
+            unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            run_pump_work(false);
+            0
+        }
+        WM_TIMER if wparam == PUMP_TIMER_ID => {
+            unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            run_pump_work(true);
+            0
+        }
+        WM_CEF_SCHEDULE => {
+            if pump().is_active() {
+                let delay_ms = (wparam.clamp(1, u32::MAX as usize)) as u32;
+                unsafe { SetTimer(hwnd, PUMP_TIMER_ID, delay_ms, None) };
+            }
+            0
+        }
+        WM_CEF_CANCEL => {
+            unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            0
+        }
+        WM_CEF_FINALIZE => {
+            finalize_message_loop_shutdown();
+            0
+        }
+        WM_CEF_DISPOSE_NSH_HOST => {
+            let hosts = RETIRED_NSH_HOSTS.with_borrow_mut(std::mem::take);
+            let disposed = destroy_nsh_hosts(hosts);
+            diagnostics::record(
+                "native.nsh_hidden_host.disposed_immediate",
+                json!({"count": disposed}),
+            );
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn initialize_pump_window() -> Result<(), String> {
+    let thread_id = unsafe { GetCurrentThreadId() };
+    let _ = PUMP_THREAD.set(thread_id);
+    let class_name = wide_null(PUMP_CLASS);
+    let instance = unsafe { GetModuleHandleW(ptr::null()) };
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(pump_window_proc),
+        hInstance: instance,
+        lpszClassName: class_name.as_ptr(),
+        ..unsafe { std::mem::zeroed() }
+    };
+    unsafe { RegisterClassW(&class) };
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            ptr::null_mut(),
+            instance,
+            ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err(format!(
+            "Cannot create the Windows CEF message-pump window, error {}.",
+            unsafe { GetLastError() }
+        ));
+    }
+    PUMP_HWND.store(hwnd as usize, Ordering::Release);
+    Ok(())
+}
+
+fn shutdown_pump_window() {
+    let raw = PUMP_HWND.swap(0, Ordering::AcqRel);
+    if raw != 0 {
+        let hwnd = raw as HWND;
+        unsafe {
+            KillTimer(hwnd, PUMP_TIMER_ID);
+            DestroyWindow(hwnd);
+        }
+    }
+}
+
+fn apply_pump_action(action: PumpAction) {
+    let raw = PUMP_HWND.load(Ordering::Acquire);
+    if raw == 0 {
+        return;
+    }
+    let hwnd = raw as HWND;
+    let on_main_thread = PUMP_THREAD
+        .get()
+        .is_some_and(|&tid| tid == unsafe { GetCurrentThreadId() });
+    match action {
+        PumpAction::Noop => {}
+        PumpAction::CancelAll => {
+            if on_main_thread {
+                unsafe { KillTimer(hwnd, PUMP_TIMER_ID) };
+            } else {
+                unsafe { PostMessageW(hwnd, WM_CEF_CANCEL, 0, 0) };
+            }
+        }
+        PumpAction::DispatchImmediate => unsafe {
+            PostMessageW(hwnd, WM_CEF_PUMP, 0, 0);
+        },
+        PumpAction::ScheduleTimer(delay) => {
+            let delay_ms = delay.as_millis().clamp(1, u32::MAX as u128) as u32;
+            if on_main_thread {
+                unsafe { SetTimer(hwnd, PUMP_TIMER_ID, delay_ms, None) };
+            } else {
+                unsafe { PostMessageW(hwnd, WM_CEF_SCHEDULE, delay_ms as usize, 0) };
+            }
+        }
+    }
+}
+
+fn schedule_pump_work(delay_ms: i64) {
+    let action = pump().schedule(delay_ms);
+    if diagnostics::sample(&PUMP_SCHEDULE_COUNT) {
+        diagnostics::record(
+            "pump.schedule",
+            json!({"delay_ms": delay_ms, "action": format!("{action:?}"), "hwnd": PUMP_HWND.load(Ordering::Acquire)}),
+        );
+    }
+    apply_pump_action(action);
+}
+
+pub(crate) fn stop_message_loop() {
+    if LOOP_STOP_SCHEDULED.replace(true) {
+        return;
+    }
+    shell::stop_nsh_for_exit();
+    let _ = pump().stop();
+    apply_pump_action(PumpAction::CancelAll);
+    let raw = PUMP_HWND.load(Ordering::Acquire);
+    if raw != 0 && unsafe { PostMessageW(raw as HWND, WM_CEF_FINALIZE, 0, 0) } != 0 {
+        return;
+    }
+    finalize_message_loop_shutdown();
+}
+
+fn finalize_message_loop_shutdown() {
+    let retired = RETIRED_NSH_HOSTS.with_borrow_mut(std::mem::take);
+    let deferred = DEFERRED_NSH_HOSTS.with_borrow_mut(std::mem::take);
+    let destroyed_nsh_hosts = destroy_nsh_hosts(retired) + destroy_nsh_hosts(deferred);
+    diagnostics::record(
+        "native.nsh_hidden_hosts.disposed",
+        json!({"count": destroyed_nsh_hosts}),
+    );
+    unsafe { PostQuitMessage(0) };
+}
+
+pub(crate) fn schedule_nsh_host_destruction(hwnd: HWND) {
+    if !hwnd.is_null() {
+        RETIRED_NSH_HOSTS.with_borrow_mut(|hosts| hosts.push(hwnd));
+        let raw = PUMP_HWND.load(Ordering::Acquire);
+        if raw != 0 {
+            unsafe { PostMessageW(raw as HWND, WM_CEF_DISPOSE_NSH_HOST, 0, 0) };
+        }
+        diagnostics::record("native.nsh_hidden_host.retired", json!({}));
+    }
+}
+
+pub(crate) fn defer_nsh_host_destruction(hwnd: HWND) {
+    if !hwnd.is_null() {
+        DEFERRED_NSH_HOSTS.with_borrow_mut(|hosts| hosts.push(hwnd));
+        diagnostics::record("native.nsh_hidden_host.deferred", json!({}));
+    }
+}
+
+fn destroy_nsh_hosts(hosts: Vec<HWND>) -> usize {
+    let mut destroyed = 0;
+    for hwnd in hosts {
+        if !hwnd.is_null()
+            && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd) } != 0
+            && unsafe { DestroyWindow(hwnd) } != 0
+        {
+            destroyed += 1;
+        }
+    }
+    destroyed
+}
+
+fn run_message_loop() {
+    diagnostics::record("native.loop.begin", json!({}));
+    let mut message = unsafe { std::mem::zeroed::<MSG>() };
+    loop {
+        let result = unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) };
+        if result <= 0 || message.message == WM_QUIT {
+            break;
+        }
+        if shell::translate_accelerator(&message) {
+            continue;
+        }
+        unsafe {
+            TranslateMessage(&message);
+            let traced =
+                matches!(message.message, 0x000F | 0x800B) && diagnostics::sample(&PAINT_COUNT);
+            if traced {
+                diagnostics::record(
+                    "native.paint.dispatch.begin",
+                    json!({"hwnd": message.hwnd as usize, "message": message.message}),
+                );
+            }
+            DispatchMessageW(&message);
+            if traced {
+                diagnostics::record(
+                    "native.paint.dispatch.end",
+                    json!({"hwnd": message.hwnd as usize, "message": message.message}),
+                );
+            }
+        }
+    }
+    diagnostics::record("native.loop.end", json!({}));
 }
 
 pub fn run() -> Result<std::process::ExitCode, String> {
@@ -91,6 +386,11 @@ fn run_with_arguments(
         .ok_or("A persistent launch profile is required.")?;
     std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
+    diagnostics::initialize(&options.data_dir);
+    diagnostics::record(
+        "startup.options",
+        json!({"url": diagnostics::safe_url(options.start_url()), "smoke": options.smoke, "windows_test": options.windows_test, "auto_deelevated": auto_deelevated}),
+    );
 
     let api_hash = unsafe { cef::sys::cef_api_hash(cef::sys::CEF_API_VERSION_LAST, 0) };
     if api_hash.is_null() {
@@ -108,13 +408,26 @@ fn run_with_arguments(
     let locales = application_dir.join("locales");
     let settings = Settings {
         no_sandbox: i32::from(sandbox_info.is_null()),
+        external_message_pump: 1,
         resources_dir_path: CefString::from(resources.to_string_lossy().as_ref()),
         locales_dir_path: CefString::from(locales.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(options.data_dir.to_string_lossy().as_ref()),
         cache_path: CefString::from(cache_dir.to_string_lossy().as_ref()),
         ..Settings::default()
     };
+    let ole = unsafe { windows_sys::Win32::System::Ole::OleInitialize(ptr::null()) };
+    if ole < 0 {
+        return Err(format!("OleInitialize failed with HRESULT 0x{ole:08x}."));
+    }
+    if let Err(error) = initialize_pump_window() {
+        unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
+        return Err(error);
+    }
     let mut app = DesktopApp::new(Rc::clone(&options));
+    diagnostics::record(
+        "cef.initialize.begin",
+        json!({"external_pump": settings.external_message_pump, "sandbox": !sandbox_info.is_null()}),
+    );
     if cef::initialize(
         Some(args.as_main_args()),
         Some(&settings),
@@ -126,13 +439,21 @@ fn run_with_arguments(
         // profile lock. Match the native CEF entry-point contract and return
         // its requested exit code to the process that launched this copy.
         let code = cef::get_exit_code();
+        diagnostics::record("cef.initialize.exit", json!({"code": code}));
         eprintln!("CEF initialization requested process exit {code}");
+        shutdown_pump_window();
+        unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
         return Ok(code);
     }
 
-    cef::run_message_loop();
+    diagnostics::record("cef.initialize.end", json!({}));
+    schedule_pump_work(0);
+    run_message_loop();
     shell::release();
+    do_message_loop_work();
     cef::shutdown();
+    shutdown_pump_window();
+    unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
     if FAILED.get() || shell::failed() || (options.smoke && !SMOKE_PASSED.get()) {
         return Err("The browser window failed during startup.".into());
     }
@@ -209,7 +530,9 @@ struct ExistingWindowSearch {
 
 unsafe extern "system" fn find_running_browser_window(hwnd: HWND, parameter: LPARAM) -> i32 {
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 };
-    if ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
+    if unsafe { IsWindowVisible(hwnd) } == 0
+        || ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0
+    {
         return 1;
     }
     let search = unsafe { &*(parameter as *const ExistingWindowSearch) };
@@ -360,10 +683,17 @@ wrap_browser_process_handler! {
     struct DesktopProcess { options: Rc<LaunchOptions> }
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            if !shell::create(Rc::clone(&self.options)) {
+            diagnostics::record("cef.context.initialized", json!({}));
+            let created = shell::create(Rc::clone(&self.options));
+            diagnostics::record("shell.create.result", json!({"created": created}));
+            if !created {
                 FAILED.set(true);
-                cef::quit_message_loop();
+                stop_message_loop();
             }
+        }
+
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            schedule_pump_work(delay_ms);
         }
     }
 }
@@ -381,36 +711,6 @@ wrap_client! {
     }
 }
 
-wrap_browser_view_delegate! {
-    struct HostBrowserViewDelegate {}
-    impl ViewDelegate {}
-    impl BrowserViewDelegate {
-        fn browser_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
-        fn delegate_for_popup_browser_view(
-            &self,
-            _view: Option<&mut BrowserView>,
-            _settings: Option<&BrowserSettings>,
-            _client: Option<&mut Client>,
-            _is_devtools: i32,
-        ) -> Option<BrowserViewDelegate> { Some(HostBrowserViewDelegate::new()) }
-        fn on_popup_browser_view_created(
-            &self,
-            parent: Option<&mut BrowserView>,
-            popup: Option<&mut BrowserView>,
-            is_devtools: i32,
-        ) -> i32 {
-            if is_devtools == 0
-                && let (Some(shell), Some(view)) = (shell::current(), popup)
-                && let Some(opener) = parent.and_then(|view| view.browser())
-                && let Some(tab) = shell.tab(opener.identifier())
-            {
-                return i32::from(shell.attach(view, "", tab.session, tab.surface).is_some());
-            }
-            0
-        }
-    }
-}
-
 wrap_life_span_handler! {
     struct WindowLifetime;
     impl LifeSpanHandler {
@@ -418,18 +718,39 @@ wrap_life_span_handler! {
             &self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _popup_id: i32,
             target: Option<&CefString>, _name: Option<&CefString>,
             _disposition: WindowOpenDisposition, gesture: i32,
-            _features: Option<&PopupFeatures>, _window: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
+            _features: Option<&PopupFeatures>, window: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
             _extra: Option<&mut Option<DictionaryValue>>, _access: Option<&mut i32>,
         ) -> i32 {
             let (Some(shell), Some(browser)) = (shell::current(), browser) else { return 0 };
             let url = target.map(ToString::to_string).unwrap_or_default();
-            i32::from(shell.intercept_app(
+            if shell.intercept_app(
                 browser.identifier(), &url, gesture != 0 && frame.is_some_and(|f| f.is_main() != 0),
-            ))
+            ) { return 1; }
+            if let (Some(tab),Some(info))=(shell.tab(browser.identifier()),window) {
+                let viewport=tab.surface.controls.viewport_bounds(&tab.surface);
+                *info=WindowInfo::default().set_as_child(tab.surface.container_handle(),&Rect{x:0,y:0,width:viewport.width.max(1),height:viewport.height.max(1)});
+                info.runtime_style=RuntimeStyle::ALLOY;
+                if let Some(client)=client { *client=Some(DesktopClient::new(std::sync::Arc::clone(&tab.session.library))); }
+                shell.pending_popups.borrow_mut().push_back(shell::PendingPopup{surface_key:tab.surface.key.clone(),session:std::rc::Rc::clone(&tab.session),address:url});
+            }
+            0
         }
-        fn on_after_created(&self, _browser: Option<&mut Browser>) {
-            BROWSERS.set(BROWSERS.get().saturating_add(1));
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let count = BROWSERS.get().saturating_add(1);
+            BROWSERS.set(count);
+            diagnostics::load(
+                "browser.created",
+                browser.as_deref(),
+                None,
+                json!({"open_browser_count": count}),
+            );
+            if let (Some(shell),Some(browser))=(shell::current(),browser)
+                && !shell.creating_sync.get()
+                && shell.tab(browser.identifier()).is_none()
+                && let Some(popup)=shell.pending_popups.borrow_mut().pop_front() {
+                shell::Action::AttachPopup{browser:browser.clone(),surface_key:popup.surface_key,session:popup.session,address:popup.address}.later();
+            }
         }
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             if let (Some(shell), Some(browser)) = (shell::current(), browser) {
@@ -449,7 +770,13 @@ wrap_life_span_handler! {
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             let count = BROWSERS.get().saturating_sub(1);
             BROWSERS.set(count);
-            if count == 0 { quit_message_loop(); }
+            diagnostics::load(
+                "browser.before_close",
+                _browser.as_deref(),
+                None,
+                json!({"open_browser_count": count}),
+            );
+            if count == 0 { stop_message_loop(); }
         }
     }
 }
@@ -457,6 +784,10 @@ wrap_life_span_handler! {
 wrap_display_handler! {
     struct PageDisplay;
     impl DisplayHandler {
+        fn on_console_message(&self, browser: Option<&mut Browser>, level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, line: i32) -> i32 {
+            diagnostics::load("page.console", browser.as_deref(), None, json!({"level": format!("{level:?}"), "source": source.map(|source| diagnostics::safe_url(&source.to_string())), "line": line, "message_chars": message.map(|message| message.to_string().chars().count())}));
+            0
+        }
         fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
             if frame.is_none_or(|f| f.is_main() == 0) { return; }
             if let (Some(shell), Some(browser), Some(url)) = (shell::current(), browser, url)
@@ -473,6 +804,7 @@ wrap_display_handler! {
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            diagnostics::load("page.title", browser.as_deref(), None, json!({"has_title": title.is_some()}));
             let (Some(shell), Some(browser), Some(title)) = (shell::current(), browser, title) else { return };
             let title = title.to_string();
             if let Some(tab) = shell.tabs.borrow_mut().get_mut(browser.identifier()) {
@@ -488,56 +820,5 @@ wrap_display_handler! {
                 shell::Action::Quit.later();
             }
         }
-    }
-}
-
-wrap_window_delegate! {
-    struct DesktopWindow { key: String, options: Option<Rc<LaunchOptions>> }
-
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 1100, height: 740 }
-        }
-        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 430, height: 300 }
-        }
-    }
-
-    impl PanelDelegate {}
-
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            let mut window = window;
-            if let Some(options) = &self.options
-                && window.as_deref_mut().and_then(|window| shell::Shell::setup(window, Rc::clone(options))).is_none()
-            {
-                FAILED.set(true);
-                quit_message_loop();
-            } else if let Some(window) = window
-                && let Some(shell) = shell::current()
-                && let Some(surface) = shell::Surface::new(&self.key, window)
-            {
-                surface.previous.set(shell.tabs.borrow().active());
-                shell.windows.borrow_mut().insert(self.key.clone(), surface);
-            }
-        }
-
-        fn with_standard_window_buttons(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_resize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 { 1 }
-        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            shell::current().map_or(1, |shell| shell.can_close_in(&self.key))
-        }
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            if let Some(shell) = shell::current() { shell.window_gone(&self.key); }
-        }
-        fn on_accelerator(&self, _window: Option<&mut Window>, command_id: i32) -> i32 {
-            if let Some(shell) = shell::current() {
-                shell.accelerator(command_id);
-                1
-            } else { 0 }
-        }
-        fn window_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
     }
 }

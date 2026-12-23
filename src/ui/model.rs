@@ -12,6 +12,8 @@ pub const CEF_NATIVE_COMPONENT: &str = "dweb.cef_view";
 /// Fixed height (in logical points) of the bottom browser tab strip / address
 /// bar. Matches the `browser-navigation` acceptance specification.
 pub const CHROME_BAR_HEIGHT: i32 = 60;
+/// Logical height reserved for the Windows hidden NSH titlebar.
+pub const WINDOWS_TITLEBAR_HEIGHT: i32 = 40;
 
 /// Host -> NSH UI event names delivered via `HostChannel::send`.
 pub const EVENT_CHROME_STATE: &str = "dweb.chrome.state";
@@ -22,6 +24,20 @@ pub const EVENT_TASKBAR_STATE: &str = "dweb.taskbar.state";
 pub const CMD_CHROME_ACTION: &str = "dweb.chrome.action";
 pub const CMD_CHROME_LAYOUT: &str = "dweb.chrome.layout";
 pub const CMD_TASKBAR_ACTION: &str = "dweb.taskbar.action";
+pub const CMD_TASKBAR_LAYOUT: &str = "dweb.taskbar.layout";
+/// Host -> NSH command stream for a surface-owned desktop window.
+pub const EVENT_WINDOW_ACTION: &str = "dweb.window.action";
+
+/// The platform host in which the shared shell root is mounted.
+///
+/// Windows uses an NSH-owned desktop window. macOS keeps its existing
+/// AppView-in-NSWindow path and therefore renders the shell directly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShellHostMode {
+    #[default]
+    Embedded,
+    WindowsDesktopWindow,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabItem {
@@ -84,26 +100,82 @@ pub enum UiCommand {
     NewTab,
     NewPrivateTab,
     NewNormalTab,
-    SelectTab { id: i32 },
-    CloseTab { id: i32 },
+    SelectTab {
+        id: i32,
+    },
+    CloseTab {
+        id: i32,
+    },
     Back,
     Forward,
     Reload,
     EditAddress,
-    AddressDraft { text: String },
-    SubmitAddress { text: String },
+    AddressDraft {
+        text: String,
+    },
+    SubmitAddress {
+        text: String,
+    },
     CancelAddress,
-    AddressFocusChanged { focused: bool },
+    AddressFocusChanged {
+        focused: bool,
+    },
     Home,
     Desk,
     Modules,
     Manager,
     ToggleBookmark,
-    OpenLibrary { page: String },
-    OpenSettings,
+    OpenLibrary {
+        page: String,
+    },
+    OpenSettings {
+        surface_key: String,
+    },
+    CloseSurface {
+        surface_key: String,
+    },
+    SurfaceClosed {
+        surface_key: String,
+    },
+    SurfaceFocused {
+        surface_key: String,
+        focused: bool,
+    },
+    SurfaceState {
+        surface_key: String,
+        focused: bool,
+        visible: bool,
+        minimized: bool,
+        fullscreen: bool,
+    },
     CloseSettings,
     OpenOverviewMenu,
     OpenOverflowMenu,
+}
+
+/// Resolve the owning surface for a settings action. The explicit key is
+/// retained in the typed command so a button in an inactive window cannot
+/// accidentally target the globally selected tab.
+pub fn settings_surface_key<'a>(command_key: &'a str, event_surface_key: &str) -> Option<&'a str> {
+    (!command_key.is_empty() && command_key == event_surface_key).then_some(command_key)
+}
+
+/// Convert a physical native-component rectangle to logical points.
+///
+/// NSH reports native component placement in physical pixels while the shell
+/// model and CEF content sizing use logical points.
+pub fn physical_to_logical_rect(rect: RectSnapshot, scale: f32) -> RectSnapshot {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    RectSnapshot {
+        x: (rect.x as f32 / scale).round() as i32,
+        y: (rect.y as f32 / scale).round() as i32,
+        width: (rect.width as f32 / scale).round() as i32,
+        height: (rect.height as f32 / scale).round() as i32,
+    }
 }
 
 impl UiCommand {
@@ -158,6 +230,7 @@ pub struct TaskbarItem {
 pub struct TaskbarSnapshot {
     pub visible: bool,
     pub desk_active: bool,
+    pub workspace_hidden: bool,
     pub items: Vec<TaskbarItem>,
 }
 
@@ -167,6 +240,41 @@ pub enum TaskbarCommand {
     Desk,
     Select { key: String },
     Close { key: String },
+}
+
+/// Where the taskbar root laid out one application row, in points from the
+/// root's top-left corner.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskbarRow {
+    pub key: String,
+    pub rect: RectSnapshot,
+}
+
+/// The controls the taskbar root drew, in points from its top-left corner.
+/// The host hit-tests its grip against `grip`, and acceptance suites press
+/// `desk` and `rows` with native pointer events.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskbarLayout {
+    pub width: i32,
+    pub height: i32,
+    pub grip: RectSnapshot,
+    pub desk: RectSnapshot,
+    pub rows: Vec<TaskbarRow>,
+}
+
+impl TaskbarLayout {
+    pub fn matches_viewport(&self, width: i32, height: i32) -> bool {
+        self.width == width
+            && self.height == height
+            && self.grip.x == 0
+            && self.grip.y == 0
+            && self.grip.width == width
+            && self.grip.height == crate::taskbar::GRIP as i32
+            && self.desk.x == 0
+            && self.desk.width == width
+            && self.desk.height == crate::taskbar::FOOT as i32
+            && self.desk.y == height - self.desk.height
+    }
 }
 
 /// Deterministic tab-strip windowing and structural-rebuild tracker.
@@ -357,31 +465,47 @@ impl ChromeStripModel {
 /// both macOS and Windows hosts can synchronize native CEF child bounds and
 /// report consistent layout geometry before the first async NSH commit.
 pub fn split_layout(width: i32, height: i32, show_chrome: bool) -> LayoutReport {
+    split_layout_with_top_inset(width, height, show_chrome, 0)
+}
+
+/// Compute the shell split while reserving a platform-owned top inset.
+///
+/// Windows desktop surfaces render the NSH hidden titlebar inside the client
+/// area, so the browser viewport starts below that 40pt region. macOS passes
+/// zero because its titlebar is outside the shared shell content.
+pub fn split_layout_with_top_inset(
+    width: i32,
+    height: i32,
+    show_chrome: bool,
+    top_inset: i32,
+) -> LayoutReport {
     let width = width.max(0);
     let height = height.max(0);
+    let top_inset = top_inset.max(0).min(height);
+    let content_height = (height - top_inset).max(0);
     if !show_chrome {
         return LayoutReport {
             viewport: RectSnapshot {
                 x: 0,
-                y: 0,
+                y: top_inset,
                 width,
-                height,
+                height: content_height,
             },
             bar: RectSnapshot::default(),
         };
     }
-    let bar_h = CHROME_BAR_HEIGHT.min(height);
-    let view_h = (height - bar_h).max(0);
+    let bar_h = CHROME_BAR_HEIGHT.min(content_height);
+    let view_h = (content_height - bar_h).max(0);
     LayoutReport {
         viewport: RectSnapshot {
             x: 0,
-            y: 0,
+            y: top_inset,
             width,
             height: view_h,
         },
         bar: RectSnapshot {
             x: 0,
-            y: view_h,
+            y: top_inset + view_h,
             width,
             height: bar_h,
         },
@@ -458,6 +582,41 @@ mod tests {
     }
 
     #[test]
+    fn windows_split_layout_reserves_titlebar_and_bottom_bar() {
+        let browser = split_layout_with_top_inset(1100, 740, true, WINDOWS_TITLEBAR_HEIGHT);
+        assert_eq!(
+            browser.viewport,
+            RectSnapshot {
+                x: 0,
+                y: 40,
+                width: 1100,
+                height: 640
+            }
+        );
+        assert_eq!(
+            browser.bar,
+            RectSnapshot {
+                x: 0,
+                y: 680,
+                width: 1100,
+                height: 60
+            }
+        );
+
+        let app = split_layout_with_top_inset(860, 620, false, WINDOWS_TITLEBAR_HEIGHT);
+        assert_eq!(
+            app.viewport,
+            RectSnapshot {
+                x: 0,
+                y: 40,
+                width: 860,
+                height: 580
+            }
+        );
+        assert_eq!(app.bar, RectSnapshot::default());
+    }
+
+    #[test]
     fn ui_command_json_round_trip() {
         let cmd = UiCommand::SubmitAddress {
             text: "https://example.org".into(),
@@ -469,5 +628,96 @@ mod tests {
             UiCommand::parse_library_page("downloads"),
             Some(Page::Downloads)
         );
+    }
+
+    #[test]
+    fn taskbar_hit_testing_waits_for_resized_footer_geometry() {
+        let mut layout = TaskbarLayout {
+            width: 64,
+            height: 330,
+            grip: RectSnapshot {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 23,
+            },
+            desk: RectSnapshot {
+                x: 0,
+                y: 278,
+                width: 64,
+                height: 52,
+            },
+            rows: Vec::new(),
+        };
+        assert!(layout.matches_viewport(64, 330));
+        assert!(!layout.matches_viewport(64, 279));
+        layout.height = 279;
+        assert!(!layout.matches_viewport(64, 279));
+        layout.desk.y = 227;
+        assert!(layout.matches_viewport(64, 279));
+        layout.height = 75;
+        assert!(!layout.matches_viewport(64, 75));
+        layout.desk.y = 23;
+        assert!(layout.matches_viewport(64, 75));
+        assert!(!layout.matches_viewport(65, 75));
+    }
+
+    #[test]
+    fn settings_command_keeps_the_surface_that_owns_the_button() {
+        assert_eq!(settings_surface_key("jmm", "jmm"), Some("jmm"));
+        assert_eq!(settings_surface_key("jmm", "browser"), None);
+        assert_eq!(settings_surface_key("", "browser"), None);
+    }
+
+    #[test]
+    fn lifecycle_payload_cannot_cross_surface_binding() {
+        assert_eq!(settings_surface_key("browser", "jmm"), None);
+        assert_eq!(settings_surface_key("jmm", "browser"), None);
+        assert_eq!(settings_surface_key("jmm", "jmm"), Some("jmm"));
+    }
+
+    #[test]
+    fn physical_native_component_bounds_convert_at_dpi_scale() {
+        let physical = RectSnapshot {
+            x: 15,
+            y: 30,
+            width: 1600,
+            height: 900,
+        };
+        assert_eq!(
+            physical_to_logical_rect(physical, 1.25),
+            RectSnapshot {
+                x: 12,
+                y: 24,
+                width: 1280,
+                height: 720,
+            }
+        );
+        assert_eq!(physical_to_logical_rect(physical, 0.0), physical);
+    }
+
+    #[test]
+    fn close_approval_command_round_trips_with_its_surface_key() {
+        let command = UiCommand::CloseSurface {
+            surface_key: "jmm".to_owned(),
+        };
+        let decoded: UiCommand =
+            serde_json::from_value(serde_json::to_value(&command).unwrap()).unwrap();
+        assert_eq!(decoded, command);
+        assert_eq!(WINDOWS_TITLEBAR_HEIGHT, 40);
+    }
+
+    #[test]
+    fn native_surface_state_round_trips_fullscreen_and_visibility() {
+        let command = UiCommand::SurfaceState {
+            surface_key: "browser".to_owned(),
+            focused: true,
+            visible: true,
+            minimized: false,
+            fullscreen: true,
+        };
+        let decoded: UiCommand =
+            serde_json::from_value(serde_json::to_value(&command).unwrap()).unwrap();
+        assert_eq!(decoded, command);
     }
 }

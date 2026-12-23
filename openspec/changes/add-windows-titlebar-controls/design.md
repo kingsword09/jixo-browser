@@ -1,0 +1,38 @@
+# Design
+
+## Status
+
+Follow-up to `diagnose-windows-startup-rendering`. Windows GUI acceptance is in progress on an interactive Windows x64 host.
+
+## Direction
+
+Match the existing macOS full-size titlebar experience by moving desktop window ownership into NSH. Nex is the reference implementation. Its main window declares hidden titlebar attributes and a custom titlebar root, while the NSH TitleBar marks the drag region and its custom caption controls use desktop.windowControl. NSH 0.10.1 already owns the Windows non-client path, so Jixo should not implement a second WM_NCCALCSIZE / WM_NCHITTEST / caption-button state machine.
+
+The selected Jixo configuration keeps native caption controls. Set the NSH titlebar style to Hidden, use a 40-point logical height, and leave titlebar controls as System. NSH then places and hit-tests Windows minimize, maximize/restore, and close controls while preserving snap layouts. The app icon is a normal NSH button in the titlebar. If the product later requires custom caption visuals, switch the same attributes to TitleBarControls::App, set frame: none, and render three windowControl views as Nex does. That is a configuration choice within NSH, not a new Win32 host path.
+
+Browser, JMM, and installed application windows receive an accessible app-icon button which dispatches the existing app-settings command to the owning surface, not the globally selected tab. Use bundled built-in SVGs and a safe fallback for installed apps. Manifest icon loading remains local-resource policy work and must not introduce unrestricted filesystem reads. Desk's titlebar remains draggable without an app-settings button, matching the existing macOS policy. The button lives in the shared NSH titlebar, so its event is surface-scoped even when another window is active.
+
+The Windows root becomes an NSH desktop-window root whose window() content places an nsh_base::TitleBar above the sibling native("dweb.cef_view") viewport. The titlebar's empty area uses NSH windowDrag; the icon uses a normal accessible button; system caption controls remain NSH-owned. Define the titlebar height in logical points and consume NSH placement/state reports after DPI, minimize, maximize, restore, and fullscreen transitions. Keep the macOS AppView-in-NSWindow path and its existing AppKit titlebar accessory unchanged in this change. Pass an explicit host-mode value into the shared root so it does not infer window capabilities from a platform name.
+
+### Windows surface ownership
+
+- Replace the manual CreateWindowExW(... WS_OVERLAPPEDWINDOW ...) surface in src/windows/shell/windows.rs with an AppView used as the NSH engine host. The loaded Rust root opens the visible surface with nsh_core::element::desktop::window(), keyed by surface_key, using hidden titlebar attributes, closeOnPress disabled for the CEF close handshake, and the preferred size. The AppView is not the visible application window; the NSH-managed window is.
+- Keep the main Win32 message loop and CEF external pump on the existing UI thread. The top-level HWND that owns the surface must use NSH's registered window procedure so NSH receives the non-client messages. The host may observe NSH window state/events and NativeComponent::window_placed, but must not reimplement non-client hit testing, caption buttons, drag capture, or fullscreen style swaps.
+- Register dweb.cef_view as a native component that supplies a child container HWND. Let NSH adopt, position, clip and region that component under the viewport. `window_placed` is a placement/update notification. The callback must not move the adopted container again. It reads the container's current client rectangle in physical pixels, caches `WindowPlacement.scale`, and uses that cached scale for logical browser sizing before synchronizing the active CEF child browser. Windows expected layout reserves the 40pt titlebar inset above the 60pt browser chrome. macOS passes a zero top inset. The top titlebar and bottom browser chrome remain outside this component.
+- `AppView::stop` closes the visible NSH AppWindow instances through the platform surface, but leaves the `parent=None` engine host HWND alive. On the owning CEF UI thread, destroy a retired hidden host exactly once when it is still live. If another surface remains, post cleanup behind NSH's dispatcher message so a reentrant deferred stop completes first. Defer final hidden hosts until the last CEF browser reaches `on_before_close`, stop any surfaces still registered with Shell, then post the final cleanup behind their NSH dispatcher messages and before stopping the message loop. This ordering prevents NSH's thread-wide top-level-window counter from posting `WM_QUIT` before CEF has completed shutdown. Cleanup must never target the NSH-owned visible desktop window.
+- Route NSH window state and activation reports back to Shell and preserve the existing CEF live-document lifecycle. Set closeOnPress to false so the native close request reaches the root as a close-press event; post a surface-keyed typed request to the host, run the existing can_close_in / CEF close path, then send a typed approval event back to the same NSH window before closing it. This keeps a denied or pending CEF close from destroying its NSH window early.
+- Preserve surface-scoped state when NSH creates, activates, hides, restores, or closes a window. Do not infer the active surface from the globally selected tab when a native window event names its own window.
+
+## Verification
+
+Add deterministic model tests for titlebar layout, app-icon targeting, logical-to-physical DPI conversion, and hidden-host disposal decisions. Live Windows acceptance now covers actual pointer and keyboard input for the app icon, per-surface settings state, titlebar dragging, native resize borders, caption buttons, maximize/restore/close, snap, and fullscreen transitions at the available 96-DPI single-monitor configuration. The acceptance trace must confirm that the final hidden host is disposed after CEF shutdown. Cross-monitor DPI transitions still need a host with monitors at distinct scales. Cross-check macOS without claiming Windows DPI verification. Add a regression assertion that no project-owned WM_NCHITTEST, HTCAPTION, HTMINBUTTON, HTMAXBUTTON, HTCLOSE, WS_OVERLAPPEDWINDOW titlebar path, or manual fullscreen style swap remains in the surface host.
+
+Windows packaging must work from a clean cache. Verify the pinned archive before unpacking it. Use the official bootstrap from Release and prepare archive.json and the runtime file layout expected by cef-dll-sys so that Cargo uses this same distribution. Keep the Windows CEF API hash check in place.
+
+## Nex reference
+
+- App.tsx declares the hidden main titlebar and chooses a frameless window when the app draws its own controls: https://github.com/huacnlee/nex/blob/f9662b9871534a244d5142b0b8b494bfb605c331/App.tsx#L345-L367
+- src/ui/window-controls.tsx shows the accessible NSH views marked with desktop.windowControl: https://github.com/huacnlee/nex/blob/f9662b9871534a244d5142b0b8b494bfb605c331/src/ui/window-controls.tsx#L1-L44
+- src/workspace/Toolbar.tsx places custom caption controls inside an NSH TitleBar: https://github.com/huacnlee/nex/blob/f9662b9871534a244d5142b0b8b494bfb605c331/src/workspace/Toolbar.tsx#L149-L203
+- src/diagnostics/DiagnosticsWindow.tsx shows a hidden NSH titlebar with system controls: https://github.com/huacnlee/nex/blob/f9662b9871534a244d5142b0b8b494bfb605c331/src/diagnostics/DiagnosticsWindow.tsx#L65-L77
+- Jixo pins nsh-platform-windows 0.10.1. Its crate implements hidden-titlebar non-client layout and hit testing in chrome.rs and window.rs, and maps windowDrag/windowControl semantics in shell.rs.

@@ -1,11 +1,13 @@
 //! Windows host local navigation and visit callbacks backed by `engine::local`
 //! and `engine::cef::local`.
 use super::{Action, current};
+use crate::engine::cef::diagnostics;
 use crate::{
     engine::local::{BrowseContext, NavigationDecision, classify_navigation},
     library::Library,
 };
 use cef::*;
+use serde_json::json;
 use std::sync::Arc;
 
 pub(super) use crate::engine::cef::local::range_request;
@@ -13,6 +15,12 @@ pub(super) use crate::engine::cef::local::range_request;
 wrap_request_handler! {
     pub(in crate::windows) struct LocalNavigation { library: Arc<Library> }
     impl RequestHandler {
+        fn on_render_process_terminated(&self, browser: Option<&mut Browser>, status: TerminationStatus, error_code: i32, _error_string: Option<&CefString>) {
+            diagnostics::load("renderer.terminated", browser.as_deref(), None, json!({"status": format!("{status:?}"), "error_code": error_code}));
+        }
+        fn on_document_available_in_main_frame(&self, browser: Option<&mut Browser>) {
+            diagnostics::load("page.document.available", browser.as_deref(), None, json!({}));
+        }
         fn on_open_urlfrom_tab(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>,
             url: Option<&CefString>, _disposition: WindowOpenDisposition, gesture: i32) -> i32 {
             let (Some(shell), Some(browser), Some(url)) = (current(), browser, url) else {
@@ -91,7 +99,14 @@ wrap_request_handler! {
 wrap_load_handler! {
     pub(in crate::windows) struct Visits;
     impl LoadHandler {
+        fn on_loading_state_change(&self, browser: Option<&mut Browser>, loading: i32, _back: i32, _forward: i32) {
+            diagnostics::load("page.loading", browser.as_deref(), None, json!({"loading": loading != 0}));
+        }
+        fn on_load_error(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, code: Errorcode, _text: Option<&CefString>, failed_url: Option<&CefString>) {
+            diagnostics::load("page.load.error", browser.as_deref(), frame.as_deref(), json!({"code": format!("{code:?}"), "url": failed_url.map(|url| diagnostics::safe_url(&url.to_string()))}));
+        }
         fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition: TransitionType) {
+            diagnostics::load("page.load.start", browser.as_deref(), frame.as_deref(), json!({}));
             if let (Some(shell), Some(browser), Some(frame)) = (current(), browser, frame)
                 && frame.is_main() != 0
                 && let Some(tab) = shell.tabs.borrow().get(browser.identifier())
@@ -100,6 +115,7 @@ wrap_load_handler! {
             }
         }
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, status: i32) {
+            diagnostics::load("page.load.end", browser.as_deref(), frame.as_deref(), json!({"status": status}));
             if !(200..300).contains(&status) {
                 return;
             }

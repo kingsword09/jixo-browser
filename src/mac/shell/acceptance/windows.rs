@@ -3,18 +3,29 @@ use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::{Surface, current};
 use cef::*;
 use fde2e_browser::modules::{BROWSER, DESK, JMM};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSPanel, NSWindowStyleMask};
-use objc2_foundation::NSPoint;
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
+};
+use objc2_app_kit::{
+    NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuDidBeginTrackingNotification,
+    NSPanel, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{
+    NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRunLoop, NSRunLoopCommonModes,
+    NSString, NSTimer,
+};
+use std::cell::RefCell;
 
-// Deliver only to this process. Exercise the same AppKit dispatcher used by
-// the grip, without posting system-wide mouse events or moving the pointer.
-fn panel_mouse(panel: &NSPanel, kind: NSEventType, point: NSPoint, clicks: isize) -> bool {
+// Deliver only to this process, at a point of the bar or of the menu the
+// shared root opened. Exercise the same AppKit dispatcher as a user's pointer,
+// without posting system-wide mouse events or moving the pointer.
+fn mouse(window: &NSWindow, kind: NSEventType, point: NSPoint, clicks: isize) -> bool {
     let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
         kind,
         point,
         NSEventModifierFlags::empty(),
         0.,
-        panel.windowNumber(),
+        window.windowNumber(),
         None,
         0,
         clicks,
@@ -27,6 +38,102 @@ fn panel_mouse(panel: &NSPanel, kind: NSEventType, point: NSPoint, clicks: isize
     true
 }
 
+fn press(window: &NSWindow, point: NSPoint) -> bool {
+    mouse(window, NSEventType::LeftMouseDown, point, 1)
+        && mouse(window, NSEventType::LeftMouseUp, point, 1)
+}
+
+fn secondary_press(window: &NSWindow, point: NSPoint) -> bool {
+    mouse(window, NSEventType::RightMouseDown, point, 1)
+        && mouse(window, NSEventType::RightMouseUp, point, 1)
+}
+
+#[derive(Default)]
+struct MenuChooserIvars {
+    title: RefCell<Option<String>>,
+    menu: RefCell<Option<Retained<NSMenu>>>,
+}
+
+define_class! {
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = MenuChooserIvars]
+    struct MenuChooser;
+
+    impl MenuChooser {
+        #[unsafe(method(menuDidBeginTracking:))]
+        fn menu_did_begin_tracking(&self, notification: &NSNotification) {
+            if self.ivars().title.borrow().is_none() {
+                return;
+            };
+            let Some(menu) = notification
+                .object()
+                .and_then(|object| object.downcast::<NSMenu>().ok())
+            else {
+                return;
+            };
+            self.ivars().menu.replace(Some(menu));
+            let timer = unsafe {
+                NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+                    0.02,
+                    self,
+                    sel!(chooseMenuItem:),
+                    None,
+                    false,
+                )
+            };
+            unsafe {
+                NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            }
+        }
+
+        #[unsafe(method(chooseMenuItem:))]
+        fn choose_menu_item(&self, _timer: &NSTimer) {
+            let Some(expected) = self.ivars().title.take() else {
+                self.ivars().menu.take();
+                return;
+            };
+            let Some(menu) = self.ivars().menu.take() else {
+                return;
+            };
+            let index = menu.indexOfItemWithTitle(&NSString::from_str(&expected));
+            if index >= 0 {
+                menu.performActionForItemAtIndex(index);
+                menu.cancelTracking();
+            }
+        }
+    }
+}
+
+thread_local! {
+    static MENU_CHOOSER: RefCell<Option<Retained<MenuChooser>>> = const { RefCell::new(None) };
+}
+
+fn arm_menu_choice(mtm: MainThreadMarker, title: &str) {
+    MENU_CHOOSER.with(|slot| {
+        let chooser = slot
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let allocated = mtm
+                    .alloc::<MenuChooser>()
+                    .set_ivars(MenuChooserIvars::default());
+                let observer: Retained<MenuChooser> = unsafe { msg_send![super(allocated), init] };
+                let center = NSNotificationCenter::defaultCenter();
+                unsafe {
+                    center.addObserver_selector_name_object(
+                        &observer,
+                        sel!(menuDidBeginTracking:),
+                        Some(NSMenuDidBeginTrackingNotification),
+                        None,
+                    );
+                }
+                observer
+            })
+            .clone();
+        chooser.ivars().title.replace(Some(title.to_owned()));
+    });
+}
+
 fn grip(panel: &NSPanel) -> NSPoint {
     NSPoint::new(
         panel.frame().size.width / 2.,
@@ -36,8 +143,8 @@ fn grip(panel: &NSPanel) -> NSPoint {
 
 fn double_click(panel: &NSPanel) -> bool {
     let point = grip(panel);
-    panel_mouse(panel, NSEventType::LeftMouseDown, point, 2)
-        && panel_mouse(panel, NSEventType::LeftMouseUp, point, 2)
+    mouse(panel, NSEventType::LeftMouseDown, point, 2)
+        && mouse(panel, NSEventType::LeftMouseUp, point, 2)
 }
 
 const A: &str = "alpha.demo.dweb";
@@ -92,19 +199,14 @@ impl Driver {
             .as_ref()
             .is_some_and(|bar| bar.window.isVisible() && !bar.window.isKeyWindow());
         let click_bar = |key: &str| {
-            let Some(bar) = bar.as_ref() else {
-                return false;
-            };
-            let Some(control) = (if key == DESK {
-                Some(bar.home.clone())
-            } else {
-                bar.control(key)
-            }) else {
-                return false;
-            };
-            // Only an existing native control of this isolated test process.
-            unsafe { control.performClick(None) };
-            true
+            bar.as_ref().is_some_and(|bar| {
+                if key == DESK {
+                    bar.desk_point()
+                } else {
+                    bar.row_point(key)
+                }
+                .is_some_and(|point| press(&bar.window, point))
+            })
         };
         let visible = |key: &str| {
             surface(key).is_some_and(|s| {
@@ -248,9 +350,7 @@ impl Driver {
                     || !bar.as_ref().is_some_and(|bar| {
                         bar.window.isFloatingPanel()
                             && bar.window.hidesOnDeactivate()
-                            && [BROWSER, JMM, A, B]
-                                .iter()
-                                .all(|key| bar.control(key).is_some())
+                            && [BROWSER, JMM, A, B].iter().all(|key| bar.has_key(key))
                     })
                 {
                     eprintln!("Native taskbar missing, key, or incomplete");
@@ -375,10 +475,7 @@ impl Driver {
                 && polls >= 4
                 && bar_visible
                 && bar.as_ref().is_some_and(|bar| {
-                    bar.control(B).is_some()
-                        && bar.control(JMM).is_some()
-                        && bar.control(A).is_none()
-                        && bar.control(BROWSER).is_none()
+                    bar.has_key(B) && bar.has_key(JMM) && !bar.has_key(A) && !bar.has_key(BROWSER)
                 }) =>
             {
                 advanced = evaluate(
@@ -542,19 +639,19 @@ impl Driver {
                 advanced = click_bar(DESK);
             }
             50 if desktop && !visible(B) && !visible(JMM) && !visible(BROWSER) && polls >= 3 => {
-                let menu = bar
-                    .as_ref()
-                    .and_then(|bar| bar.control(JMM))
-                    .and_then(|button| button.menu());
-                if let Some(menu) = menu {
-                    menu.performActionForItemAtIndex(0);
-                } else {
-                    advanced = false
-                }
+                advanced = MainThreadMarker::new().is_some_and(|mtm| {
+                    bar.as_ref().is_some_and(|bar| {
+                        let Some(point) = bar.row_point(JMM) else {
+                            return false;
+                        };
+                        arm_menu_choice(mtm, "关闭安装管理");
+                        secondary_press(&bar.window, point)
+                    })
+                });
             }
             51 if count == 3
                 && surface(JMM).is_none()
-                && bar.as_ref().is_some_and(|b| b.control(JMM).is_none()) =>
+                && bar.as_ref().is_some_and(|b| !b.has_key(JMM)) =>
             {
                 advanced = click_bar(DESK);
             }
@@ -574,13 +671,13 @@ impl Driver {
                     area.origin.x + area.size.width * 0.3,
                     area.origin.y + area.size.height * 0.6,
                 ));
-                advanced = panel_mouse(window, NSEventType::LeftMouseDown, start, 1)
-                    && panel_mouse(window, NSEventType::LeftMouseDragged, end, 1)
+                advanced = mouse(window, NSEventType::LeftMouseDown, start, 1)
+                    && mouse(window, NSEventType::LeftMouseDragged, end, 1)
                     && (window.frame().origin.x
                         - (area.origin.x + area.size.width * 0.3 - start.x))
                         .abs()
                         < 2.
-                    && panel_mouse(window, NSEventType::LeftMouseUp, start, 1);
+                    && mouse(window, NSEventType::LeftMouseUp, start, 1);
             }
             53 if polls >= 4
                 && bar_visible

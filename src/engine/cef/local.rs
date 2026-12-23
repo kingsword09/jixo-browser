@@ -1,4 +1,5 @@
 //! Shared CEF resource pipeline adapter backed by `engine::local`.
+use super::diagnostics;
 use crate::{
     bundle::Bundle,
     engine::local::{
@@ -9,14 +10,20 @@ use crate::{
     modules,
 };
 use cef::*;
-use std::sync::{Arc, Mutex};
+use serde_json::json;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+
+static RESOURCE_ID: AtomicU64 = AtomicU64::new(0);
 
 pub fn register_local_schemes(
     context: &RequestContext,
     library: Arc<Library>,
     registry: Arc<Mutex<modules::Registry>>,
 ) -> bool {
-    context.register_scheme_handler_factory(
+    let registered = context.register_scheme_handler_factory(
         Some(&CefString::from("https")),
         Some(&CefString::from(LIBRARY_HOST)),
         Some(&mut LocalPages::new(library)),
@@ -27,7 +34,12 @@ pub fn register_local_schemes(
                 Some(&CefString::from(*host)),
                 Some(&mut ModulePages::new(Arc::clone(&registry))),
             ) != 0
-        })
+        });
+    diagnostics::record(
+        "resource.schemes.registered",
+        json!({"success": registered}),
+    );
+    registered
 }
 
 pub fn register_bundle_origin(
@@ -138,6 +150,7 @@ wrap_scheme_handler_factory! {
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
             let request = request?;
+            diagnostics::record("resource.module.request", json!({"method": CefString::from(&request.method()).to_string(), "url": diagnostics::safe_url(&CefString::from(&request.url()).to_string())}));
             Some(document(respond_module(
                 &self.registry,
                 &CefString::from(&request.method()).to_string(),
@@ -171,13 +184,19 @@ wrap_scheme_handler_factory! {
 }
 
 fn document(response: LocalResourceResponse) -> ResourceHandler {
-    Document::new(response, Arc::new(Mutex::new(0)))
+    let resource_id = RESOURCE_ID.fetch_add(1, Ordering::Relaxed);
+    diagnostics::record(
+        "resource.prepared",
+        json!({"id": resource_id, "status": response.asset.status, "mime": response.asset.mime, "length": response.asset.length}),
+    );
+    Document::new(response, Arc::new(Mutex::new(0)), resource_id)
 }
 
 wrap_resource_handler! {
     struct Document {
         response: LocalResourceResponse,
         position: Arc<Mutex<usize>>,
+        resource_id: u64,
     }
     impl ResourceHandler {
         fn open(
@@ -186,6 +205,7 @@ wrap_resource_handler! {
             handle_request: Option<&mut i32>,
             _callback: Option<&mut Callback>,
         ) -> i32 {
+            diagnostics::record("resource.open", json!({"id": self.resource_id}));
             if let Some(handle) = handle_request {
                 *handle = 1;
             }
@@ -197,6 +217,7 @@ wrap_resource_handler! {
             length: Option<&mut i64>,
             _redirect: Option<&mut CefString>,
         ) {
+            diagnostics::record("resource.headers", json!({"id": self.resource_id, "status": self.response.asset.status, "length": self.response.asset.length}));
             if let Some(length) = length {
                 *length = self.response.asset.length as i64;
             }
@@ -240,7 +261,13 @@ wrap_resource_handler! {
             }
             *offset += length;
             *read = length as i32;
+            if *offset == self.response.asset.body().len() {
+                diagnostics::record("resource.read.complete", json!({"id": self.resource_id, "bytes": *offset}));
+            }
             1
+        }
+        fn cancel(&self) {
+            diagnostics::record("resource.cancel", json!({"id": self.resource_id}));
         }
     }
 }
