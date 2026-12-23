@@ -23,10 +23,15 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0},
     System::LibraryLoader::GetModuleHandleW,
     System::Threading::{
-        CreateMutexW, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW, ReleaseMutex, WaitForSingleObject,
+        CreateMutexW, GetCurrentProcess, GetCurrentThreadId, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, ReleaseMutex,
+        WaitForSingleObject,
     },
-    UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+    UI::HiDpi::{
+        AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        GetAwarenessFromDpiAwarenessContext, GetDpiAwarenessContextForProcess,
+        SetProcessDpiAwarenessContext,
+    },
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
         GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, IsWindowVisible, KillTimer, MSG,
@@ -332,11 +337,15 @@ fn run_with_arguments(
     sandbox_info: *mut std::ffi::c_void,
     arguments: Vec<String>,
 ) -> Result<i32, String> {
-    let (dpi_awareness, dpi_last_error) = unsafe {
+    let (dpi_request_succeeded, dpi_last_error, dpi_level, is_per_monitor_v2) = unsafe {
         let enabled =
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0;
         let last_error = if enabled { 0 } else { GetLastError() };
-        (enabled, last_error)
+        let context = GetDpiAwarenessContextForProcess(GetCurrentProcess());
+        let awareness = GetAwarenessFromDpiAwarenessContext(context);
+        let per_monitor_v2 =
+            AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0;
+        (enabled, last_error, awareness, per_monitor_v2)
     };
     // CEF re-launches this executable for renderer and utility processes.
     // Establish DPI awareness before dispatch because CEF may set its own
@@ -399,7 +408,9 @@ fn run_with_arguments(
     diagnostics::record(
         "windows.dpi.awareness",
         json!({
-            "per_monitor_v2": dpi_awareness,
+            "request_succeeded": dpi_request_succeeded,
+            "effective_awareness": dpi_level,
+            "effective_per_monitor_v2": is_per_monitor_v2,
             "last_error": dpi_last_error,
         }),
     );
