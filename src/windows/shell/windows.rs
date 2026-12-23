@@ -225,10 +225,20 @@ impl NativeComponent for CefViewComponent {
             // `window_placed` is a notification only. The CEF child is sized
             // from the adopted container's client area below.
             surface.window.set_placement_scale(placement.scale);
+            let client = surface.window.client_size();
             let owner = unsafe { GetParent(self.container) };
             if !owner.is_null() {
                 surface.window.attach_nsh_window(owner);
             }
+            diagnostics::record(
+                "nsh.viewport.scale",
+                json!({
+                    "surface": self.surface_key,
+                    "scale": placement.scale,
+                    "host_client_width": client.width,
+                    "host_client_height": client.height,
+                }),
+            );
             surface.sync_browser_views();
         } else {
             let browsers: Vec<_> = current()
@@ -635,9 +645,23 @@ impl Surface {
                 let moved = MoveWindow(h, 0, 0, r.right - r.left, r.bottom - r.top, 1);
                 ShowWindow(h, if visible { SW_SHOW } else { SW_HIDE });
                 if traced {
+                    let scale = self.window.scale();
+                    let host_client = self.window.client_size();
                     diagnostics::record(
                         "native.browser.placed",
-                        json!({"browser": browser.identifier(), "surface": self.key, "hwnd": h as usize, "container": self.container as usize, "width": r.right-r.left, "height": r.bottom-r.top, "visible": visible, "moved": moved != 0}),
+                        json!({
+                            "browser": browser.identifier(),
+                            "surface": self.key,
+                            "hwnd": h as usize,
+                            "container": self.container as usize,
+                            "width": r.right-r.left,
+                            "height": r.bottom-r.top,
+                            "scale": scale,
+                            "host_client_width": host_client.width,
+                            "host_client_height": host_client.height,
+                            "visible": visible,
+                            "moved": moved != 0,
+                        }),
                     );
                 }
             }

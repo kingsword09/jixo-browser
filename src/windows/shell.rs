@@ -90,43 +90,18 @@ impl BrowserView {
         }
         let mut bounds = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>() };
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut bounds) };
-        let scale = self
-            .window()
-            .and_then(|window| window.display())
-            .map_or(1.0, |display| display.device_scale_factor());
+        // GetWindowRect and HostWindow::bounds both use physical screen
+        // pixels in a per-monitor-aware process. Keep this coordinate space
+        // intact for native hit testing and geometry comparisons.
         Rect {
-            x: (bounds.left as f32 / scale).round() as i32,
-            y: (bounds.top as f32 / scale).round() as i32,
-            width: ((bounds.right - bounds.left) as f32 / scale).round() as i32,
-            height: ((bounds.bottom - bounds.top) as f32 / scale).round() as i32,
+            x: bounds.left,
+            y: bounds.top,
+            width: bounds.right - bounds.left,
+            height: bounds.bottom - bounds.top,
         }
     }
     pub(super) fn bounds_in_screen(&self) -> Rect {
         self.bounds()
-    }
-    pub(super) fn window(&self) -> Option<BrowserViewWindow> {
-        Some(BrowserViewWindow(
-            self.browser.host()?.window_handle().0 as *mut std::ffi::c_void,
-        ))
-    }
-}
-
-pub(super) struct BrowserViewWindow(*mut std::ffi::c_void);
-impl BrowserViewWindow {
-    pub(super) fn display(&self) -> Option<BrowserViewDisplay> {
-        Some(BrowserViewDisplay(self.0))
-    }
-}
-pub(super) struct BrowserViewDisplay(*mut std::ffi::c_void);
-impl BrowserViewDisplay {
-    pub(super) fn device_scale_factor(&self) -> f32 {
-        if self.0.is_null()
-            || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(self.0) == 0 }
-        {
-            return 1.0;
-        }
-        let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(self.0) };
-        if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
     }
 }
 

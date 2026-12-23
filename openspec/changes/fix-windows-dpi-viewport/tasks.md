@@ -1,0 +1,22 @@
+# Tasks
+
+## 1. Specify the Windows coordinate contract
+
+- [x] 1.1 Add the modified startup-diagnostics requirement for per-monitor DPI awareness and physical CEF child placement.
+- [x] 1.2 Record the entry-point, conversion, trace, and live-host limitations in the design.
+
+## 2. Fix the Windows host
+
+- [x] 2.1 Establish per-monitor V2 DPI awareness before creating Windows HWNDs or initializing CEF.
+- [x] 2.2 Record DPI initialization and native viewport geometry in the opt-in trace.
+- [x] 2.3 Preserve one physical-to-logical conversion boundary for shell sizing and CEF placement.
+- [x] 2.4 Keep native screen geometry comparisons in physical pixels across host and CEF HWNDs.
+
+## 3. Validate
+
+- [x] 3.1 Add deterministic conversion tests for 100%, 125%, 150%, fractional, and invalid scales.
+- [x] 3.2 Run `cargo fmt --all --check`.
+- [x] 3.3 Run `cargo test --locked`.
+- [x] 3.4 Run `cargo clippy --locked --all-targets -- -D warnings`.
+- [x] 3.5 Run `openspec validate fix-windows-dpi-viewport --strict` and `openspec validate --all --strict`.
+- [ ] 3.6 Run Windows packaging and acceptance when the Windows host is reachable. Record the unavailable host limitation when it is not.

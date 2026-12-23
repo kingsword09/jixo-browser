@@ -26,6 +26,7 @@ use windows_sys::Win32::{
         CreateMutexW, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW, ReleaseMutex, WaitForSingleObject,
     },
+    UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
         GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, IsWindowVisible, KillTimer, MSG,
@@ -387,6 +388,15 @@ fn run_with_arguments(
     std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
     diagnostics::initialize(&options.data_dir);
+    let dpi_awareness =
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 };
+    diagnostics::record(
+        "windows.dpi.awareness",
+        json!({
+            "per_monitor_v2": dpi_awareness,
+            "last_error": if dpi_awareness { 0 } else { unsafe { GetLastError() } },
+        }),
+    );
     diagnostics::record(
         "startup.options",
         json!({"url": diagnostics::safe_url(options.start_url()), "smoke": options.smoke, "windows_test": options.windows_test, "auto_deelevated": auto_deelevated}),
