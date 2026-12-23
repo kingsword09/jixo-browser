@@ -3,9 +3,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Set-Location (Split-Path -Parent $PSScriptRoot)
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
 
-$appPath = [System.IO.Path]::GetFullPath($App)
+$appPath = if ([System.IO.Path]::IsPathRooted($App)) {
+    [System.IO.Path]::GetFullPath($App)
+} else {
+    [System.IO.Path]::GetFullPath((Join-Path $repoRoot $App))
+}
 if (-not (Test-Path -LiteralPath $appPath -PathType Leaf)) {
     throw "Windows application was not found at $appPath"
 }
@@ -123,6 +128,8 @@ $logLineCount = 0
 $output = [System.Collections.Generic.List[string]]::new()
 $started = [System.Diagnostics.Stopwatch]::StartNew()
 $keepArtifacts = $false
+$previousStartupTrace = [Environment]::GetEnvironmentVariable('JIXO_STARTUP_TRACE', 'Process')
+$env:JIXO_STARTUP_TRACE = '1'
 try {
     New-AppFixture (Get-Item -LiteralPath $root) 'alpha' '拾光笔记' '<textarea placeholder="记点什么…"></textarea>' '#f8f5eb'
     New-AppFixture (Get-Item -LiteralPath $root) 'beta' '晴雨' '<strong>26°</strong><p>晴朗，微风</p>' '#d5ebff'
@@ -303,7 +310,41 @@ try {
     Write-Output 'Windows x64 acceptance passed with one Desk window, five app entries, taskbar switching, workspace restore and single-instance startup.'
     Write-Output "NSH immediate hidden-host cleanup confirmed ($immediateHostDisposals)."
     Write-Output "NSH hidden host disposal after CEF close confirmed ($disposedHostCount)."
+} catch {
+    $keepArtifacts = $true
+    if (Test-Path -LiteralPath $root -PathType Container) {
+        Write-Output "Windows acceptance artifacts retained at $root"
+        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name -in @('chrome_debug.log', 'windows-acceptance.log', 'startup-trace.jsonl')) {
+                Write-Output "=== $($_.FullName) ==="
+                if ($_.Name -eq 'startup-trace.jsonl') {
+                    Get-Content -LiteralPath $_.FullName | ForEach-Object {
+                        try { $_ | ConvertFrom-Json } catch { $null }
+                    } | Where-Object {
+                        $_.event -in @(
+                            'windows.dpi.awareness',
+                            'nsh.viewport.scale',
+                            'native.browser.placed',
+                            'page.load.start',
+                            'page.load.end',
+                            'page.load.error'
+                        )
+                    } | Select-Object -First 20 | ForEach-Object {
+                        "{0} {1}" -f $_.event, ($_.details | ConvertTo-Json -Compress)
+                    }
+                } else {
+                    Get-Content -LiteralPath $_.FullName -Tail 120
+                }
+            }
+        }
+    }
+    throw
 } finally {
+    if ($null -eq $previousStartupTrace) {
+        Remove-Item Env:JIXO_STARTUP_TRACE -ErrorAction SilentlyContinue
+    } else {
+        $env:JIXO_STARTUP_TRACE = $previousStartupTrace
+    }
     if ($launcherProcess -and $launcherProcess.HasExited -and $launcherProcess.ExitCode -ne 0 -and -not $finished) {
         $keepArtifacts = $true
         Write-Output "Windows acceptance artifacts retained at $root"

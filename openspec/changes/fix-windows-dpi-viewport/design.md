@@ -18,7 +18,7 @@ Call `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)`
 
 ### 3. Make the trace identify unit mismatches
 
-The opt-in trace records the process DPI initialization result and each sampled viewport placement with the NSH scale, top-level client size, container client size, and CEF child size. It does not record page content or additional URL data.
+The opt-in trace records whether the process-level DPI request succeeded, the effective process awareness context, and each sampled viewport placement with the NSH scale, top-level client size, container client size, and CEF child size. The Windows acceptance script enables tracing for its isolated run and preserves the profile and logs on failure. It does not record page content or additional URL data.
 
 ### 4. Keep tests platform-independent
 

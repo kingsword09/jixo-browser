@@ -12,6 +12,8 @@
 - [x] 2.3 Preserve one physical-to-logical conversion boundary for shell sizing and CEF placement.
 - [x] 2.4 Keep native screen geometry comparisons in physical pixels across host and CEF HWNDs.
 - [x] 2.5 Set process DPI awareness before either CEF process-dispatch call.
+- [x] 2.6 Record the effective process DPI awareness.
+- [ ] 2.7 Make the Windows acceptance script enable and retain its diagnostic trace.
 
 ## 3. Validate
 
@@ -20,4 +22,4 @@
 - [x] 3.3 Run `cargo test --locked`.
 - [x] 3.4 Run `cargo clippy --locked --all-targets -- -D warnings`.
 - [x] 3.5 Run `openspec validate fix-windows-dpi-viewport --strict` and `openspec validate --all --strict`.
-- [ ] 3.6 Run Windows packaging and acceptance when the Windows host is reachable. Record the unavailable host limitation when it is not.
+- [ ] 3.6 Rerun Windows packaging and acceptance from the repository's Windows checkout, then inspect the retained DPI trace on failure.
