@@ -157,7 +157,12 @@ try {
         $element.InnerText = $setting.Value
     }
     $applicationManifest.Save($manifest)
-    & $manifestTool.Source "-manifest:$manifest" "-outputresource:$bootstrap;#1"
+    $manifestArguments = @(
+        '-manifest',
+        $manifest,
+        "-outputresource:$bootstrap;#1"
+    )
+    & $manifestTool.Source @manifestArguments
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not apply the Per-Monitor V2 manifest to the Windows bootstrap.'
     }
