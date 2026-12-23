@@ -82,15 +82,27 @@ foreach ($line in $environmentLines) {
     }
 }
 
+$toolchainFile = Join-Path $PWD 'rust-toolchain.toml'
+$toolchainMatch = [regex]::Match(
+    (Get-Content -LiteralPath $toolchainFile -Raw),
+    '(?m)^\s*channel\s*=\s*"([^"]+)"'
+)
+$toolchain = $toolchainMatch.Groups[1].Value
+if ([string]::IsNullOrWhiteSpace($toolchain)) {
+    throw "Could not read the Rust toolchain channel from $toolchainFile"
+}
+$rustup = Get-Command rustup.exe -ErrorAction Stop
+
 $env:CEF_PATH = $official
 $env:JIXO_CEF_WINDOWS_LIB_DIR = $release
 $env:JIXO_CEF_WINDOWS_BOOTSTRAP = '1'
-Write-Output "Building $target with the pinned CEF 156.0.31 bootstrap runtime."
-cargo build --locked --release --target $target --lib
+Write-Output "Building $target with Rust $toolchain and the pinned CEF 156.0.31 bootstrap runtime."
+& $rustup.Source run $toolchain cargo build --locked --release --target $target --lib
 if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE" }
 
-$metadata = cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json
+$metadataJson = & $rustup.Source run $toolchain cargo metadata --locked --format-version 1 --no-deps
 if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed.' }
+$metadata = $metadataJson | ConvertFrom-Json
 $library = Join-Path $metadata.target_directory "$target\release\jixo_browser.dll"
 if (-not (Test-Path -LiteralPath $library -PathType Leaf)) {
     throw "The release library was not produced at $library"
