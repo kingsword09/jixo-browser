@@ -15,7 +15,8 @@
 - [x] 2.6 Record the effective process DPI awareness.
 - [ ] 2.7 Add and validate Per-Monitor V2 awareness in the packaged bootstrap manifest.
 - [ ] 2.8 Set and verify the UI thread's Per-Monitor V2 context before window creation.
-- [ ] 2.9 Make the Windows acceptance script enable and retain its diagnostic trace.
+- [x] 2.9 Make the Windows acceptance script enable and retain its diagnostic trace.
+- [ ] 2.10 Trace the NativeComponent creation and placement lifecycle to locate the missing viewport callback.
 
 ## 3. Validate
 

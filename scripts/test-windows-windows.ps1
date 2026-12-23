@@ -323,6 +323,8 @@ try {
                     } | Where-Object {
                         $_.event -in @(
                             'windows.dpi.awareness',
+                            'nsh.component.window',
+                            'nsh.component.prop',
                             'nsh.viewport.scale',
                             'nsh.viewport.placed',
                             'native.browser.placed',

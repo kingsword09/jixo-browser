@@ -194,12 +194,20 @@ struct CefViewComponent {
 
 impl NativeComponent for CefViewComponent {
     fn window(&self) -> Option<nsh_platform_windows::windows::Win32::Foundation::HWND> {
+        diagnostics::record(
+            "nsh.component.window",
+            json!({"surface": self.surface_key, "container": self.container as usize}),
+        );
         Some(nsh_platform_windows::windows::Win32::Foundation::HWND(
             self.container,
         ))
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
+        diagnostics::record(
+            "nsh.component.prop",
+            json!({"surface": self.surface_key, "name": name, "has_value": value.is_some()}),
+        );
         if name == "surfaceKey"
             && let Some(key) = value.and_then(JsonValue::as_str)
         {
