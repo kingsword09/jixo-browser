@@ -24,6 +24,14 @@ The opt-in trace records the process and UI-thread DPI requests, both effective 
 
 The conversion helper remains in the shared UI model and receives deterministic tests for ordinary, fractional, and invalid scales. Live cross-monitor DPI transitions remain dependent on a Windows host with monitors at different scales.
 
+### 5. Record the native window state around snap acceptance
+
+The Windows acceptance driver has reached the Win+Left snap step after confirming the viewport, titlebar drag, and resize geometry on the current 125% display. The driver requested NSH activation and injected the chord in the same UI turn, even though the activation is asynchronous. It now waits for the target NSH HWND, or one of its child HWNDs, to become the foreground root before sending Win+Left. If activation does not complete within two seconds, acceptance fails with the foreground and target HWND evidence. Around the chord, the driver records visibility, minimized/maximized state, raw `GetWindowRect`, native styles, monitor work area, and NSH/CEF surface geometry.
+
+The first instrumented interactive rerun confirmed that the target was foreground and `SendInput` accepted all four chord events. Windows placed the initially narrow ALPHA window at the left half of the 125% display work area. Its physical width increased from 1141 to 1456 pixels because the starting width was smaller than the snapped half-width. The old assertion required the width to decrease by at least 15%, so it rejected the correct left-half placement. Acceptance now compares the native rectangle against the nearest monitor's left-half work-area bounds, with tolerance for the invisible resize frame. Unit tests cover the expected half, an unsnapped narrow rectangle, the right half, and a vertically incomplete rectangle. A full interactive rerun passed the corrected snap check and the remaining Windows acceptance suite. It also confirmed `WindowPlacement.scale = 1.25`. This is test-only validation and does not alter normal window behavior or GPU configuration.
+
 ## Failure handling
 
 If Windows rejects the explicit DPI-awareness call, startup continues and the trace records its return value and error code. The host reports the active NSH placement scale separately so a packaged-host failure can be diagnosed without claiming a live DPI result.
+
+If native snap acceptance times out, its retained evidence must distinguish a foreground/input-target mismatch from a window-manager or viewport-geometry failure before any product behavior is changed. A width increase counts as success when the final native rectangle matches the left half of the monitor work area.
