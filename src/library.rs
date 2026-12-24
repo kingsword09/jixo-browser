@@ -33,7 +33,7 @@ impl Page {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Home => "Dweb Browser",
+            Self::Home => "Jixo Browser",
             Self::Bookmarks => "书签",
             Self::History => "历史记录",
             Self::Engines => "搜索引擎",

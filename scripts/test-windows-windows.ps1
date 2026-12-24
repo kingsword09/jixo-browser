@@ -50,8 +50,8 @@ public static class JixoAcceptanceWindows {
 }
 '@
 
-if ([JixoAcceptanceWindows]::CountVisibleTitle('Dweb 桌面') -ne 0) {
-    throw 'Close the existing Dweb Browser before running the isolated Windows acceptance.'
+if ([JixoAcceptanceWindows]::CountVisibleTitle('Jixo 桌面') -ne 0) {
+    throw 'Close the existing Jixo Browser before running the isolated Windows acceptance.'
 }
 
 function Invoke-WindowsBrowser {
@@ -182,7 +182,7 @@ try {
     while (-not $finished) {
         $processes = @(Get-Process -Name $applicationName -ErrorAction SilentlyContinue)
         if (-not $browserProcess) {
-            $visible = $processes | Where-Object MainWindowTitle -EQ 'Dweb 桌面' | Select-Object -First 1
+            $visible = $processes | Where-Object MainWindowTitle -EQ 'Jixo 桌面' | Select-Object -First 1
             if ($visible) {
                 $browserProcessId = $visible.Id
                 $browserProcess = Get-Process -Id $browserProcessId
@@ -200,7 +200,7 @@ try {
                     $duplicateChecked = $true
                     Invoke-WindowsBrowser $appPath @()
                     Start-Sleep -Milliseconds 350
-                    $deskCount = [JixoAcceptanceWindows]::CountVisibleTitle('Dweb 桌面')
+                    $deskCount = [JixoAcceptanceWindows]::CountVisibleTitle('Jixo 桌面')
                     if ($deskCount -ne 1) {
                         throw "A second launch left $deskCount visible Desk windows"
                     }

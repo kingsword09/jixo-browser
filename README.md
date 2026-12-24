@@ -1,6 +1,6 @@
 # Jixo Browser
 
-Rust port of [DWeb Browser `next/kmp`](https://github.com/BioforestChain/dweb_browser/tree/c3ea988e886b1944ade56017cb9bfc6a48862033/next/kmp). The first acceptance target is Intel macOS 13 or later. Upstream reference code is MIT licensed.
+Rust implementation based on BioforestChain's upstream [`dweb_browser` `next/kmp`](https://github.com/BioforestChain/dweb_browser/tree/c3ea988e886b1944ade56017cb9bfc6a48862033/next/kmp). The first acceptance target is Intel macOS 13 or later. Upstream reference code is MIT licensed.
 
 ## Build on Intel macOS
 
@@ -83,7 +83,7 @@ Use `./scripts/smoke-macos.py --javascript` to verify the Rust host interface ag
 
 The same JavaScript flow also runs the Rust DWebView message-port API. It hands a real port to a page, receives a nested port, verifies ordered Unicode text and binary messages, and rejects handles after transfer, closure or document replacement. The renderer adapter is held through an opaque object reference. Payloads cross CEF's JSON interface using Base64 for bytes.
 
-## DWeb browser links
+## Browser DWeb links
 
 The address bar understands `dweb://search?q=...` and `dweb://openinbrowser?url=...`. Search reuses the selected tab. Open defaults to a new tab in the same profile. The optional `target` also accepts `_self` and `_system`. Encode the entire inner URL as a query value. Browser chrome accepts the matching `file://web.browser.dweb/search` and `/openinbrowser` module routes.
 
@@ -114,7 +114,7 @@ The second test command requires the upstream `plaoc` executable in PATH. The ap
 
 Choose the app in **DWeb 模块** or type `dweb://open?app_id=local.demo.dweb` with its actual ID. This restores the running app page when available. After you close all its tabs, opening the app again starts a new document in the same storage profile. Run either bundle test above to verify this behavior and private-session isolation.
 
-When using a verified app, ordinary web links, new-window targets, DWeb browser links and address entry open external pages in the launch browser profile. The app keeps its document and its own web storage. A popup to another page on the same app origin keeps the app profile. Automatic cross-site navigation and unknown DWeb hosts are blocked. The system-browser target is handled separately.
+When using a verified app, ordinary web links, new-window targets, DWeb links to the browser and address entry open external pages in the launch browser profile. The app keeps its document and its own web storage. A popup to another page on the same app origin keeps the app profile. Automatic cross-site navigation and unknown DWeb hosts are blocked. The system-browser target is handled separately.
 
 A verified frontend may embed its own pages in frames when all ancestors share its origin. The installation manager and browser pages still disallow framing. Verified web assets support GET, HEAD and single byte ranges, including suffix requests. An unsatisfiable range returns 416. Multiple ranges and requests with If-Range get the full asset. The bundle tests compare raw bytes and headers for concurrent Fetch operations, read a range in a Service Worker and seek a VP8 WebM video. Assets still expand into memory when the module opens.
 

@@ -48,7 +48,7 @@ use windows_sys::Win32::{
 };
 
 const HOST_CLASS: &str = "JixoNshTaskbarWindow";
-const TITLE: &str = "Dweb 任务栏";
+const TITLE: &str = "Jixo 任务栏";
 const DRAG_TIMER: usize = 1;
 const DRAG_POLL_MS: u32 = 16;
 

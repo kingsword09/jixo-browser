@@ -98,7 +98,7 @@ impl Driver {
                 shell.perform(Action::Close(browser.identifier()));
             }
             4 if ready
-                && title == "Dweb Browser"
+                && title == "Jixo Browser"
                 && browser.identifier() != self.original.get()
                 && !self.replies.borrow().is_empty() =>
             {

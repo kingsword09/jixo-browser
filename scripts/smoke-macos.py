@@ -35,7 +35,7 @@ fetch("https://dns.std.dweb/query?app_id=web.browser.dweb")
             path = urlsplit(self.path).path
             if path == "/routes/start":
                 page = b"""<!doctype html><meta charset=utf-8>
-<a id="open" style="position:fixed;inset:0">Open in DWeb Browser</a>
+<a id="open" style="position:fixed;inset:0">Open in Jixo Browser</a>
 <script>
 const openLink = suffix => "dweb://openinbrowser?url=" + encodeURIComponent(location.origin + "/routes/" + suffix);
 document.getElementById('open').href = openLink("second?arg=a%2Bb&value=42#keep");
@@ -389,7 +389,7 @@ def main():
     if args.modules:
         print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: DWeb module lookup, origin isolation and launch.")
     elif args.routes:
-        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: DWeb browser deep links, tab selection and history.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: browser DWeb deep links, tab selection and history.")
     elif args.javascript:
         print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: document-start scripts, awaited JS, message ports and view disposal.")
     elif args.profiles:

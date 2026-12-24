@@ -66,7 +66,7 @@ impl Driver {
                 click(&browser, x, y);
             }
             4 if ready
-                && title == "Dweb Browser"
+                && title == "Jixo Browser"
                 && shell.tabs.borrow().entries().len() == 2
                 && browser.identifier() != self.original.get() =>
             {
@@ -75,7 +75,7 @@ impl Driver {
             5 if ready && title == "DWeb 模块" && browser.identifier() == self.original.get() => {
                 shell.perform(Action::NewPrivate);
             }
-            6 if ready && tab.session.profile.is_private() && title == "Dweb Browser" => {
+            6 if ready && tab.session.profile.is_private() && title == "Jixo Browser" => {
                 shell.perform(Action::Edit);
                 shell
                     .surface()

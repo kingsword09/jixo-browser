@@ -214,7 +214,7 @@ impl Driver {
             7 if count == 2
                 && id != self.original.get()
                 && tab.address == HOME
-                && title == "Dweb Browser" =>
+                && title == "Jixo Browser" =>
             {
                 shell.perform(Action::Select(self.original.get()));
                 self.advance();
@@ -401,7 +401,7 @@ impl Driver {
                 shell.perform(Action::New);
                 self.advance();
             }
-            32 if count == 2 && title == "Dweb Browser" && browser.is_loading() == 0 => {
+            32 if count == 2 && title == "Jixo Browser" && browser.is_loading() == 0 => {
                 println!("Mac window controls, resize and restore confirmed");
                 SMOKE_PASSED.set(true);
                 println!("CEF navigation and tab lifetime confirmed");

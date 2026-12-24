@@ -687,7 +687,7 @@ impl Driver {
         let stage = self.stage.get();
         let mut advanced = false;
         match stage {
-            0 if Self::ready(shell, DESK, "Dweb 桌面")
+            0 if Self::ready(shell, DESK, "Jixo 桌面")
                 && Self::front(shell, DESK)
                 && shell.windows.borrow().len() == 1
                 && shell.surface_for(DESK).is_some()
@@ -736,7 +736,7 @@ impl Driver {
                     return;
                 }
             }
-            1 if Self::ready(shell, BROWSER, "Dweb Browser") && Self::front(shell, BROWSER) => {
+            1 if Self::ready(shell, BROWSER, "Jixo Browser") && Self::front(shell, BROWSER) => {
                 if !raise_test_window(shell, BROWSER) {
                     self.fail("Could not raise the isolated browser window for pointer testing");
                     return;
@@ -774,7 +774,7 @@ impl Driver {
                 }
                 advanced = true;
             }
-            3 if Self::ready(shell, DESK, "Dweb 桌面") && Self::front(shell, DESK) => {
+            3 if Self::ready(shell, DESK, "Jixo 桌面") && Self::front(shell, DESK) => {
                 if !raise_test_window(shell, DESK) {
                     self.fail("Could not raise Desk before opening its app tile");
                     return;

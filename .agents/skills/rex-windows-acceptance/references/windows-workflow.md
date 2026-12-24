@@ -94,7 +94,7 @@ $app = 'D:\github\jixo-browser\dist\Jixo Browser Windows x64\Jixo Browser.exe'
 Start-Process -FilePath $app -PassThru
 ```
 
-Verify the visible `Dweb 桌面` window, process ID, Windows session ID, and executable path before reporting success. If the app should appear above the Rex terminal, activate the window through the same logged-in desktop and verify again. For a user-facing preview, capture the browser window bounds rather than the whole desktop. Preserve the launched app unless the user asks to close it.
+Verify the visible `Jixo 桌面` window, process ID, Windows session ID, and executable path before reporting success. If the app should appear above the Rex terminal, activate the window through the same logged-in desktop and verify again. For a user-facing preview, capture the browser window bounds rather than the whole desktop. Preserve the launched app unless the user asks to close it.
 
 ## Troubleshooting and stop conditions
 

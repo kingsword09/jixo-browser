@@ -72,7 +72,7 @@ impl Bar {
                 | NSWindowCollectionBehavior::IgnoresCycle
                 | NSWindowCollectionBehavior::FullScreenNone,
         );
-        window.setTitle(&NSString::from_str("Dweb 任务栏"));
+        window.setTitle(&NSString::from_str("Jixo 任务栏"));
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setTitlebarAppearsTransparent(true);
         window.setMovable(false);
@@ -86,7 +86,7 @@ impl Bar {
             mtm,
             AppOptions {
                 app_id: "ai.jixo.browser.taskbar".to_owned(),
-                title: "Dweb 任务栏".to_owned(),
+                title: "Jixo 任务栏".to_owned(),
                 size: (WIDTH as i32, stack_height(1) as i32),
                 ..AppOptions::default()
             },

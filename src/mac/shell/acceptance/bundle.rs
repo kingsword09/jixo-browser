@@ -254,7 +254,7 @@ impl Driver {
                 shell.perform(Action::Close(browser.identifier()));
             }
             21 if in_app && count == 2 => shell.perform(Action::New),
-            22 if ready && tab.title == "Dweb Browser" && tab.session.profile == profile => {
+            22 if ready && tab.title == "Jixo Browser" && tab.session.profile == profile => {
                 shell.navigate(&(bundle.origin() + "second.html"));
             }
             23 if ready
@@ -266,7 +266,7 @@ impl Driver {
                 shell.perform(Action::NewNormal);
             }
             24 if ready
-                && tab.title == "Dweb Browser"
+                && tab.title == "Jixo Browser"
                 && tab.session.profile == shell.normal.profile =>
             {
                 // Navigate the same URL in the ordinary browser, which has
@@ -355,7 +355,7 @@ impl Driver {
                 println!("CEF application reopened with retained storage");
                 shell.perform(Action::NewPrivate);
             }
-            35 if ready && tab.session.profile.is_private() && tab.title == "Dweb Browser" => {
+            35 if ready && tab.session.profile.is_private() && tab.title == "Jixo Browser" => {
                 shell.perform(Action::Modules);
             }
             36 if directory && tab.session.profile.is_private() => {
