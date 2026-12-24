@@ -1,4 +1,4 @@
-# jixo-browser (`fde2e-browser`) 项目指令
+# jixo-browser 项目指令
 
 > 本文件是项目级指令，补充（不覆盖）全局规则。
 > 本仓是 BioforestChain/`dweb_browser` `next/kmp`（`c3ea988e886b1944ade56017cb9bfc6a48862033`，MIT）的 Rust 原生重构实现，目标是演进为 `NSH UI + dweb-core + engine adapters` 跨平台 DWeb 浏览器架构。

@@ -3,7 +3,7 @@
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::current;
 use cef::*;
-use fde2e_browser::modules::{DESK, DIRECTORY, MANAGER};
+use jixo_browser::modules::{DESK, DIRECTORY, MANAGER};
 use objc2_app_kit::{NSApplication, NSSavePanel};
 
 const ID: &str = "window.demo.dweb";
@@ -105,7 +105,7 @@ impl Driver {
                 return false;
             };
             let view = desk.browser.clone();
-            if view.is_loading() != 0 || desk.title != "Dweb 桌面" {
+            if view.is_loading() != 0 || desk.title != "Jixo 桌面" {
                 return false;
             }
             if !self.resolving_link.replace(true) {
@@ -145,7 +145,7 @@ impl Driver {
         let mut advanced = true;
         match stage {
             0 if ready && tab.title == "Ordinary profile" => shell.perform(Action::Desk),
-            1 if ready && tab.title == "Dweb 桌面" && desktop_has("") => {
+            1 if ready && tab.title == "Jixo 桌面" && desktop_has("") => {
                 shell.perform(Action::Manager)
             }
             2 if home && normal => advanced = check("#choose", "没有已安装"),
@@ -202,7 +202,7 @@ impl Driver {
                 println!("Desktop reflected update and removal");
                 shell.perform(Action::NewPrivate);
             }
-            21 if ready && tab.title == "Dweb Browser" && tab.session.profile.is_private() => {
+            21 if ready && tab.title == "Jixo Browser" && tab.session.profile.is_private() => {
                 shell.perform(Action::Manager)
             }
             22 if home && tab.session.profile.is_private() => {

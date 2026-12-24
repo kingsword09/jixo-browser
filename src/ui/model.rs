@@ -684,6 +684,7 @@ mod tests {
             width: 1600,
             height: 900,
         };
+        assert_eq!(physical_to_logical_rect(physical, 1.0), physical);
         assert_eq!(
             physical_to_logical_rect(physical, 1.25),
             RectSnapshot {
@@ -693,7 +694,34 @@ mod tests {
                 height: 720,
             }
         );
+        assert_eq!(
+            physical_to_logical_rect(physical, 1.5),
+            RectSnapshot {
+                x: 10,
+                y: 20,
+                width: 1067,
+                height: 600,
+            }
+        );
+        assert_eq!(
+            physical_to_logical_rect(
+                RectSnapshot {
+                    x: 13,
+                    y: 17,
+                    width: 1279,
+                    height: 719,
+                },
+                1.25,
+            ),
+            RectSnapshot {
+                x: 10,
+                y: 14,
+                width: 1023,
+                height: 575,
+            }
+        );
         assert_eq!(physical_to_logical_rect(physical, 0.0), physical);
+        assert_eq!(physical_to_logical_rect(physical, f32::NAN), physical);
     }
 
     #[test]

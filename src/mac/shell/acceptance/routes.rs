@@ -71,7 +71,7 @@ impl Driver {
             8 if ready
                 && count == 3
                 && tab.session.profile.is_private()
-                && title == "Dweb Browser" =>
+                && title == "Jixo Browser" =>
             {
                 shell.navigate(&format!("{base}/private"));
             }

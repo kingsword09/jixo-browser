@@ -4,12 +4,12 @@ import AppKit
 import ApplicationServices
 
 guard CommandLine.arguments.count == 4, let pid = pid_t(CommandLine.arguments[1]),
-      pid > 0, NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "org.fde2e.browser" else {
+      pid > 0, NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.jixoai.browser" else {
     exit(2)
 }
 let folder = CommandLine.arguments[2]
 let package = CommandLine.arguments[3]
-guard folder.hasPrefix("fde2e-native-"), !folder.contains("/"),
+guard folder.hasPrefix("jixo-native-"), !folder.contains("/"),
       ["initial", "update"].contains(package) else { exit(2) }
 guard AXIsProcessTrusted() else {
     fputs("Native file selection needs Accessibility access for the test runner.\n", stderr)

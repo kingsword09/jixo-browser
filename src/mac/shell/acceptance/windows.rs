@@ -2,7 +2,7 @@
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::{Surface, current};
 use cef::*;
-use fde2e_browser::modules::{BROWSER, DESK, JMM};
+use jixo_browser::modules::{BROWSER, DESK, JMM};
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
 };
@@ -230,7 +230,7 @@ impl Driver {
             true
         };
         let ok = || matches!(self.replies.take().pop(),Some((_,Ok(result))) if result=="true");
-        let desktop = front(DESK) && ready(DESK, "Dweb 桌面");
+        let desktop = front(DESK) && ready(DESK, "Jixo 桌面");
         let launch = |target: &str| -> bool {
             if !desktop {
                 return false;
@@ -289,7 +289,7 @@ impl Driver {
             }
             1 if ok() => println!("Desktop grid, bundled icons and local search confirmed"),
             2 => advanced = launch(BROWSER),
-            3 if ready(BROWSER, "Dweb Browser") && front(BROWSER) => {
+            3 if ready(BROWSER, "Jixo Browser") && front(BROWSER) => {
                 shell.navigate(&shell.options.url)
             }
             4 if ready(BROWSER, "Window fixture") => shell.perform(Action::Desk),
@@ -492,7 +492,7 @@ impl Driver {
                 shell.perform(Action::Desk)
             }
             28 if desktop && count == 3 && polls >= 4 => advanced = launch(BROWSER),
-            29 if ready(BROWSER, "Dweb Browser") && front(BROWSER) => {
+            29 if ready(BROWSER, "Jixo Browser") && front(BROWSER) => {
                 self.original
                     .set(surface(BROWSER).unwrap().selected.get().unwrap());
                 shell.navigate(&shell.options.url);

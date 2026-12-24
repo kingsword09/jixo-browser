@@ -19,7 +19,7 @@ struct Trace {
 static TRACE: OnceLock<Trace> = OnceLock::new();
 
 pub fn initialize(profile: &Path) {
-    if std::env::var_os("FDE2E_STARTUP_TRACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+    if std::env::var_os("JIXO_STARTUP_TRACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
         return;
     }
     let path = profile.join("startup-trace.jsonl");
@@ -110,8 +110,8 @@ mod tests {
             "https://example.org/"
         );
         assert_eq!(
-            safe_url("https://browser.fde2e.invalid/private-handle/newtab"),
-            "https://browser.fde2e.invalid/"
+            safe_url("https://browser.jixo.invalid/private-handle/newtab"),
+            "https://browser.jixo.invalid/"
         );
         assert_eq!(
             safe_url("file:///C:/private/document.html"),

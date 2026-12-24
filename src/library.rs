@@ -8,8 +8,8 @@ use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::{path::Path, sync::Mutex};
 use url::Url;
 
-pub const DOMAIN: &str = "browser.fde2e.invalid";
-pub const ORIGIN: &str = "https://browser.fde2e.invalid/";
+pub const DOMAIN: &str = "browser.jixo.invalid";
+pub const ORIGIN: &str = "https://browser.jixo.invalid/";
 pub const DATABASE: &str = "browser-library.sqlite3";
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ impl Page {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Home => "Dweb Browser",
+            Self::Home => "Jixo Browser",
             Self::Bookmarks => "书签",
             Self::History => "历史记录",
             Self::Engines => "搜索引擎",
@@ -317,7 +317,7 @@ mod tests {
     pub(super) fn fixture() -> (std::path::PathBuf, Library) {
         let mut id = [0u8; 12];
         getrandom::fill(&mut id).unwrap();
-        let path = std::env::temp_dir().join(format!("fde2e-library-{id:x?}"));
+        let path = std::env::temp_dir().join(format!("jixo-library-{id:x?}"));
         std::fs::create_dir(&path).unwrap();
         let library = Library::open(&path).unwrap();
         (path, library)

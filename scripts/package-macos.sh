@@ -60,15 +60,15 @@ printf 'Packaging with %s (%s)\n' "$toolchain" "$(cargo --version)" >&2
 archive_stem=${archive_name%.tar.xz}
 cache="$PWD/.cache/cef"
 official="$cache/$archive_stem"
-published="$PWD/dist/Fde2e Browser.app"
+published="$PWD/dist/Jixo Browser.app"
 mkdir -p "$cache" "$PWD/dist"
 
 build_tmp=$(mktemp -d "$PWD/dist/.package.XXXXXX")
 trap 'rm -rf "$build_tmp"' EXIT
 
 if [[ ! -d "$official" ]]; then
-    if [[ -n ${FDE2E_CEF_ARCHIVE:-} ]]; then
-        archive=$FDE2E_CEF_ARCHIVE
+    if [[ -n ${JIXO_CEF_ARCHIVE:-} ]]; then
+        archive=$JIXO_CEF_ARCHIVE
     else
         archive="$build_tmp/$archive_name"
         curl --fail --show-error --silent --location --retry 3 \
@@ -84,22 +84,22 @@ if [[ ! -d "$official" ]]; then
 fi
 
 frameworks="$official/Release/cefclient.app/Contents/Frameworks"
-export FDE2E_CEF_FRAMEWORKS="$frameworks"
+export JIXO_CEF_FRAMEWORKS="$frameworks"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 cargo build --locked --release --target "$target"
 cargo_target=$(cargo metadata --locked --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 binaries="$cargo_target/$target/release"
 
-stage="$build_tmp/Fde2e Browser.app"
+stage="$build_tmp/Jixo Browser.app"
 mkdir -p "$stage/Contents/"{MacOS,Frameworks,Resources}
-install -m 755 "$binaries/fde2e-browser" "$stage/Contents/MacOS/Fde2e Browser"
+install -m 755 "$binaries/jixo-browser" "$stage/Contents/MacOS/Jixo Browser"
 ditto "$frameworks/Chromium Embedded Framework.framework" "$stage/Contents/Frameworks/Chromium Embedded Framework.framework"
 install -m 644 "$official/LICENSE.txt" "$stage/Contents/Resources/CEF-LICENSE.txt"
 if [[ -f "$official/CREDITS.html" ]]; then
     install -m 644 "$official/CREDITS.html" "$stage/Contents/Resources/CEF-CREDITS.html"
 fi
 
-python3 - "$stage" "$binaries/fde2e-cef-helper" <<'PY'
+python3 - "$stage" "$binaries/jixo-cef-helper" <<'PY'
 import pathlib
 import plistlib
 import shutil
@@ -109,8 +109,8 @@ stage = pathlib.Path(sys.argv[1])
 executable = pathlib.Path(sys.argv[2])
 contents = stage / "Contents"
 frameworks = contents / "Frameworks"
-product = "Fde2e Browser"
-bundle_id = "org.fde2e.browser"
+product = "Jixo Browser"
+bundle_id = "com.jixoai.browser"
 common = {
     "CFBundlePackageType": "APPL",
     "CFBundleInfoDictionaryVersion": "6.0",

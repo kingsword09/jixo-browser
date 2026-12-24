@@ -1,7 +1,7 @@
 //! End-to-end host-to-page exchange. Only called in the loopback JS fixture.
 use crate::mac::shell::{Action, Tab, current, ports::Ports};
 use cef::Browser;
-use fde2e_browser::message::{Command, Payload, Port, Reply};
+use jixo_browser::message::{Command, Payload, Port, Reply};
 
 fn fail(error: impl std::fmt::Debug) {
     eprintln!("Web message acceptance failed: {error:?}");

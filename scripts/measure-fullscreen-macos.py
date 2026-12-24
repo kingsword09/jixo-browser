@@ -78,7 +78,7 @@ def observe(command, helper, *, reference=False):
 
 
 def run(exe, helper):
-    with tempfile.TemporaryDirectory(prefix="fde2e-fullscreen-") as temp, (
+    with tempfile.TemporaryDirectory(prefix="jixo-fullscreen-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), windows["Start"])
     ) as server:
         root = Path(temp).resolve()
@@ -96,7 +96,7 @@ def control(root, source):
     exe = app / "Contents/MacOS/Control"
     exe.parent.mkdir(parents=True)
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
-        "CFBundleExecutable": "Control", "CFBundleIdentifier": "org.fde2e.motion-control",
+        "CFBundleExecutable": "Control", "CFBundleIdentifier": "com.jixoai.motion-control",
         "CFBundleName": "AppKit Motion Control", "CFBundlePackageType": "APPL",
     }))
     subprocess.run(["swiftc", source, "-o", exe], timeout=60, check=True)
@@ -107,7 +107,7 @@ def control(root, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("--app", type=Path, default=Path("dist/Jixo Browser.app"))
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/fullscreen.json"))
     args = parser.parse_args()
@@ -115,7 +115,7 @@ def main():
         parser.error("Choose a positive round count on macOS (x86_64 or arm64)")
     app = args.app.resolve()
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-    exe = app / "Contents/MacOS/Fde2e Browser"
+    exe = app / "Contents/MacOS/Jixo Browser"
     source = BASE / "sample-window-frames-macos.swift"
     native = BASE / "reference-fullscreen-macos.swift"
     evidence = {"control_runs": [], "control_sha256": hashlib.sha256(native.read_bytes()).hexdigest(),

@@ -52,9 +52,9 @@ def fixtures(app, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
-    app = parser.parse_args().app.resolve() / "Contents/MacOS/Fde2e Browser"
-    with tempfile.TemporaryDirectory(prefix="fde2e-windows-") as temp, (
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Jixo Browser.app"))
+    app = parser.parse_args().app.resolve() / "Contents/MacOS/Jixo Browser"
+    with tempfile.TemporaryDirectory(prefix="jixo-windows-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Start)
     ) as server:
         root = Path(temp).resolve()

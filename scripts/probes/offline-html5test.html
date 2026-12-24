@@ -15,7 +15,7 @@ const post = async report => {
     if (window.plaocProbe) return window.plaocProbe("legacy", report);
     const response = await fetch("__RESULT_URL__", {method:"POST",body:JSON.stringify(report)});
     if (!response.ok) throw new Error("Result upload rejected");
-    requestAnimationFrame(() => requestAnimationFrame(() => document.title="fde2e-renderer-ready"));
+    requestAnimationFrame(() => requestAnimationFrame(() => document.title="jixo-renderer-ready"));
 };
 new Test(function(result) {
     const values = new Calculate(result, new Metadata(tests).data);

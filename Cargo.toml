@@ -1,20 +1,20 @@
 [package]
-name = "fde2e-browser"
+name = "jixo-browser"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-default-run = "fde2e-browser"
+default-run = "jixo-browser"
 
 [lib]
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
-name = "fde2e-browser"
+name = "jixo-browser"
 path = "src/main.rs"
 test = false
 
 [[bin]]
-name = "fde2e-cef-helper"
+name = "jixo-cef-helper"
 path = "src/bin/helper.rs"
 test = false
 

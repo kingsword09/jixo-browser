@@ -32,7 +32,7 @@ def validate(markers, output, returncode):
 
 
 def one(executable):
-    with tempfile.TemporaryDirectory(prefix="fde2e-wperf-") as temp, (
+    with tempfile.TemporaryDirectory(prefix="jixo-wperf-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), windows["Start"])
     ) as server:
         root = Path(temp).resolve()
@@ -90,7 +90,7 @@ def one(executable):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Jixo Browser.app"))
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/desktop-performance.json"))
     args = parser.parse_args()

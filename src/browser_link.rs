@@ -124,7 +124,7 @@ mod tests {
             "dweb://openinbrowser?url=about:history",
             "dweb://openinbrowser?url=file:///tmp/a",
             "dweb://search?q=dweb://openinbrowser",
-            "dweb://search?q=https://browser.fde2e.invalid/private",
+            "dweb://search?q=https://browser.jixo.invalid/private",
             "dweb://openinbrowser?url=https://user:password@example.org",
         ] {
             assert!(

@@ -6,7 +6,7 @@
 
 use super::{Action, Controls, Session, Shell, current};
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     modules,
     motion::Motion,
     ui::{
@@ -426,7 +426,7 @@ impl Surface {
             let app = crate::mac::DesktopApplication::shared_application();
             unsafe {
                 button.setTarget(Some(&app));
-                button.setAction(Some(objc2::sel!(fde2eMinimize:)));
+                button.setAction(Some(objc2::sel!(jixoMinimize:)));
             }
         }
         Some(surface)
@@ -462,14 +462,14 @@ impl Surface {
                 NSButton::buttonWithImage_target_action(
                     &image,
                     Some(&target),
-                    Some(objc2::sel!(fde2eSettings:)),
+                    Some(objc2::sel!(jixoSettings:)),
                     mtm,
                 )
             } else {
                 NSButton::buttonWithTitle_target_action(
                     &NSString::from_str(&label.chars().next().unwrap_or('A').to_string()),
                     Some(&target),
-                    Some(objc2::sel!(fde2eSettings:)),
+                    Some(objc2::sel!(jixoSettings:)),
                     mtm,
                 )
             }

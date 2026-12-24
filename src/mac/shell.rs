@@ -15,7 +15,7 @@ use super::{BROWSERS, FAILED, SMOKE_PASSED, stop_message_loop};
 use cef::*;
 use controls::Controls;
 use dispatch2::DispatchQueue;
-use fde2e_browser::{
+use jixo_browser::{
     LaunchOptions, SMOKE_TITLE,
     library::{Change, Library, PROVIDERS, Page},
     modules,
@@ -323,7 +323,7 @@ struct Shell {
     creating_sync: Cell<bool>,
     test: acceptance::Driver,
     normal: Rc<Session>,
-    apps: RefCell<fde2e_browser::apps::Catalog>,
+    apps: RefCell<jixo_browser::apps::Catalog>,
     manager: manager::State,
     opening: RefCell<profiles::Opening>,
     loading_apps: RefCell<HashSet<String>>,

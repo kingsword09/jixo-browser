@@ -2,7 +2,7 @@
 use super::{Action, HOME, Shell, current};
 use crate::windows::SMOKE_PASSED;
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     javascript::Outcome,
     modules::{BROWSER, DESK},
 };
@@ -15,7 +15,9 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT},
-    Graphics::Gdi::ClientToScreen,
+    Graphics::Gdi::{
+        ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    },
     System::Threading::GetCurrentThreadId,
     UI::{
         Input::KeyboardAndMouse::{
@@ -24,10 +26,12 @@ use windows_sys::Win32::{
             MOUSEINPUT, SendInput, VK_LEFT, VK_LWIN, VK_SPACE,
         },
         WindowsAndMessaging::{
-            EnumThreadWindows, GA_ROOT, GetAncestor, GetClassNameW, GetClientRect,
-            GetForegroundWindow, GetPhysicalCursorPos, GetWindowRect, HTCAPTION, HTRIGHT,
-            HWND_TOPMOST, IsChild, IsWindow, IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SendMessageW, SetCursorPos, SetWindowPos, WM_NCHITTEST, WindowFromPoint,
+            EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
+            GetClientRect, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongPtrW,
+            GetWindowRect, HTCAPTION, HTRIGHT, HWND_TOPMOST, IsChild, IsIconic, IsWindow,
+            IsWindowVisible, IsZoomed, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
+            SetCursorPos, SetWindowPos, WM_NCHITTEST, WS_MAXIMIZEBOX, WS_THICKFRAME,
+            WindowFromPoint,
         },
     },
 };
@@ -103,7 +107,7 @@ fn native_key(key: u16) -> bool {
     }
 }
 
-fn native_key_chord(modifier: u16, key: u16) -> bool {
+fn native_key_chord(modifier: u16, key: u16) -> u32 {
     unsafe {
         let event = |key, flags| INPUT {
             r#type: INPUT_KEYBOARD,
@@ -122,7 +126,7 @@ fn native_key_chord(modifier: u16, key: u16) -> bool {
             event(modifier, KEYEVENTF_KEYUP),
         ];
         let size = std::mem::size_of::<INPUT>() as i32;
-        SendInput(events.len() as u32, events.as_ptr(), size) == events.len() as u32
+        SendInput(events.len() as u32, events.as_ptr(), size)
     }
 }
 
@@ -200,6 +204,104 @@ fn surface_geometry(shell: &Shell, key: &str) -> Option<SurfaceGeometry> {
     })
 }
 
+fn monitor_work_area(hwnd: HWND) -> Option<RECT> {
+    if hwnd.is_null() {
+        return None;
+    }
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return None;
+        }
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        (GetMonitorInfoW(monitor, &mut info) != 0).then_some(info.rcWork)
+    }
+}
+
+fn rect_matches_left_half_snap(rect: RECT, work_area: RECT) -> bool {
+    const FRAME_TOLERANCE: u32 = 32;
+
+    let midpoint = work_area.left + (work_area.right - work_area.left) / 2;
+    rect.left.abs_diff(work_area.left) <= FRAME_TOLERANCE
+        && rect.right.abs_diff(midpoint) <= FRAME_TOLERANCE
+        && rect.top.abs_diff(work_area.top) <= FRAME_TOLERANCE
+        && rect.bottom.abs_diff(work_area.bottom) <= FRAME_TOLERANCE
+}
+
+fn native_window_is_left_snapped(shell: &Shell, key: &str) -> bool {
+    let Some(surface) = shell.surface_for(key) else {
+        return false;
+    };
+    let hwnd: HWND = surface.window.window_handle().0.cast();
+    let mut rect: RECT = unsafe { std::mem::zeroed() };
+    let has_rect = unsafe { GetWindowRect(hwnd, &mut rect) != 0 };
+    has_rect
+        && monitor_work_area(hwnd)
+            .is_some_and(|work_area| rect_matches_left_half_snap(rect, work_area))
+}
+
+fn native_window_diagnostic(shell: &Shell, key: &str) -> String {
+    let Some(surface) = shell.surface_for(key) else {
+        return format!("surface={key:?} missing");
+    };
+    let hwnd: HWND = surface.window.window_handle().0.cast();
+    if hwnd.is_null() {
+        return format!(
+            "surface={key:?} hwnd=null geometry={:?}",
+            surface_geometry(shell, key)
+        );
+    }
+
+    unsafe {
+        let foreground = GetForegroundWindow();
+        let foreground_root = if foreground.is_null() {
+            std::ptr::null_mut()
+        } else {
+            GetAncestor(foreground, GA_ROOT)
+        };
+        let mut rect: RECT = std::mem::zeroed();
+        let has_rect = GetWindowRect(hwnd, &mut rect) != 0;
+        let work_area = monitor_work_area(hwnd);
+        let left_half_snap = has_rect
+            && work_area.is_some_and(|work_area| rect_matches_left_half_snap(rect, work_area));
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+
+        format!(
+            "surface={key:?} hwnd=0x{:X} foreground=0x{:X} foreground_root=0x{:X} target_foreground={} visible={} iconic={} zoomed={} rect={:?} rect_valid={} work_area={:?} left_half_snap={} style=0x{style:08X} ex_style=0x{ex_style:08X} thick_frame={} maximize_box={} geometry={:?}",
+            hwnd as usize,
+            foreground as usize,
+            foreground_root as usize,
+            foreground == hwnd || foreground_root == hwnd,
+            IsWindowVisible(hwnd) != 0,
+            IsIconic(hwnd) != 0,
+            IsZoomed(hwnd) != 0,
+            (rect.left, rect.top, rect.right, rect.bottom),
+            has_rect,
+            work_area.map(|area| (area.left, area.top, area.right, area.bottom)),
+            left_half_snap,
+            style & WS_THICKFRAME != 0,
+            style & WS_MAXIMIZEBOX != 0,
+            surface_geometry(shell, key),
+        )
+    }
+}
+
+fn native_window_is_foreground(shell: &Shell, key: &str) -> bool {
+    let Some(surface) = shell.surface_for(key) else {
+        return false;
+    };
+    let hwnd: HWND = surface.window.window_handle().0.cast();
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        let foreground = GetForegroundWindow();
+        foreground == hwnd || (!foreground.is_null() && GetAncestor(foreground, GA_ROOT) == hwnd)
+    }
+}
+
 fn titlebar_airspace_is_clear(shell: &Shell, key: &str) -> bool {
     let Some(surface) = shell.surface_for(key) else {
         return false;
@@ -207,7 +309,7 @@ fn titlebar_airspace_is_clear(shell: &Shell, key: &str) -> bool {
     let Some(geometry) = surface_geometry(shell, key) else {
         return false;
     };
-    let titlebar_height = (fde2e_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT as f32
+    let titlebar_height = (jixo_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT as f32
         * surface.window.scale())
     .round() as i32;
     geometry.view_x >= geometry.window_x
@@ -296,6 +398,9 @@ pub(super) struct Driver {
     titlebar_icon_checked: Cell<bool>,
     titlebar_control_stage: Cell<u8>,
     titlebar_geometry: Cell<Option<SurfaceGeometry>>,
+    snap_activation_requested_at: Cell<Option<Instant>>,
+    snap_started_at: Cell<Option<Instant>>,
+    snap_diagnostic_at: Cell<Option<Instant>>,
     pointer_settled_at: Cell<Option<Instant>>,
     reply: RefCell<Option<Outcome>>,
     log_path: RefCell<Option<PathBuf>>,
@@ -582,7 +687,7 @@ impl Driver {
         let stage = self.stage.get();
         let mut advanced = false;
         match stage {
-            0 if Self::ready(shell, DESK, "Dweb 桌面")
+            0 if Self::ready(shell, DESK, "Jixo 桌面")
                 && Self::front(shell, DESK)
                 && shell.windows.borrow().len() == 1
                 && shell.surface_for(DESK).is_some()
@@ -631,7 +736,7 @@ impl Driver {
                     return;
                 }
             }
-            1 if Self::ready(shell, BROWSER, "Dweb Browser") && Self::front(shell, BROWSER) => {
+            1 if Self::ready(shell, BROWSER, "Jixo Browser") && Self::front(shell, BROWSER) => {
                 if !raise_test_window(shell, BROWSER) {
                     self.fail("Could not raise the isolated browser window for pointer testing");
                     return;
@@ -669,7 +774,7 @@ impl Driver {
                 }
                 advanced = true;
             }
-            3 if Self::ready(shell, DESK, "Dweb 桌面") && Self::front(shell, DESK) => {
+            3 if Self::ready(shell, DESK, "Jixo 桌面") && Self::front(shell, DESK) => {
                 if !raise_test_window(shell, DESK) {
                     self.fail("Could not raise Desk before opening its app tile");
                     return;
@@ -900,15 +1005,43 @@ impl Driver {
                             };
                             self.titlebar_geometry.set(Some(before));
                             alpha.window.activate();
-                            if native_key_chord(VK_LWIN, VK_LEFT) {
-                                self.report(
-                                    "Windows acceptance sent the native Win+Left snap chord",
-                                );
-                                self.titlebar_control_stage.set(7);
+                            self.snap_activation_requested_at.set(Some(Instant::now()));
+                            self.titlebar_control_stage.set(7);
+                            self.report(
+                                "Windows acceptance requested ALPHA activation before the native snap chord",
+                            );
+                        }
+                        7 if native_window_is_foreground(shell, ALPHA) => {
+                            self.report(&format!(
+                                "Windows snap target became foreground before input: {}",
+                                native_window_diagnostic(shell, ALPHA)
+                            ));
+                            let inserted_events = native_key_chord(VK_LWIN, VK_LEFT);
+                            if inserted_events == 4 {
+                                self.report(&format!(
+                                    "Windows acceptance sent the native Win+Left snap chord (SendInput accepted {inserted_events}/4 events)"
+                                ));
+                                self.snap_started_at.set(Some(Instant::now()));
+                                self.snap_diagnostic_at.set(None);
+                                self.titlebar_control_stage.set(8);
                             } else {
-                                self.fail("Could not inject the Windows snap keyboard chord");
+                                self.fail(&format!(
+                                    "Could not inject the Windows snap keyboard chord (SendInput accepted {inserted_events}/4 events); {}",
+                                    native_window_diagnostic(shell, ALPHA)
+                                ));
                                 return;
                             }
+                        }
+                        7 if self
+                            .snap_activation_requested_at
+                            .get()
+                            .is_some_and(|at| at.elapsed() >= Duration::from_secs(2)) =>
+                        {
+                            self.fail(&format!(
+                                "ALPHA did not become the foreground window before snap input: {}",
+                                native_window_diagnostic(shell, ALPHA)
+                            ));
+                            return;
                         }
                         6 if self.polls.get() == 60 => {
                             self.report(&format!(
@@ -918,28 +1051,42 @@ impl Driver {
                                 titlebar_airspace_is_clear(shell, ALPHA)
                             ));
                         }
-                        7 if self.titlebar_geometry.get().is_some_and(|before| {
-                            surface_geometry(shell, ALPHA).is_some_and(|after| {
-                                after.window_width < before.window_width * 85 / 100
-                                    && titlebar_airspace_is_clear(shell, ALPHA)
-                            })
-                        }) =>
+                        8 if self.titlebar_geometry.get().is_some()
+                            && native_window_is_left_snapped(shell, ALPHA)
+                            && titlebar_airspace_is_clear(shell, ALPHA) =>
                         {
-                            self.report(
-                                "Windows snap changed the native window and retained the CEF viewport below the titlebar",
-                            );
+                            self.report(&format!(
+                                "Windows snap changed the native window and retained the CEF viewport below the titlebar: before={:?}, after={:?}, {}",
+                                self.titlebar_geometry.get(),
+                                surface_geometry(shell, ALPHA),
+                                native_window_diagnostic(shell, ALPHA),
+                            ));
                             self.report(
                                 "NSH entered fullscreen from snapped ALPHA and retained CEF viewport geometry",
                             );
                             alpha.toggle_fullscreen();
-                            self.titlebar_control_stage.set(8);
-                        }
-                        8 if alpha.window.is_fullscreen() != 0 => {
-                            self.report("NSH entered fullscreen for the owning ALPHA window");
-                            alpha.toggle_fullscreen();
                             self.titlebar_control_stage.set(9);
                         }
-                        9 if alpha.window.is_fullscreen() == 0
+                        8 if self
+                            .snap_diagnostic_at
+                            .get()
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) =>
+                        {
+                            self.report(&format!(
+                                "Windows snap still pending after {:?}: before={:?}, current={:?}, {}",
+                                self.snap_started_at.get().map(|at| at.elapsed()),
+                                self.titlebar_geometry.get(),
+                                surface_geometry(shell, ALPHA),
+                                native_window_diagnostic(shell, ALPHA),
+                            ));
+                            self.snap_diagnostic_at.set(Some(Instant::now()));
+                        }
+                        9 if alpha.window.is_fullscreen() != 0 => {
+                            self.report("NSH entered fullscreen for the owning ALPHA window");
+                            alpha.toggle_fullscreen();
+                            self.titlebar_control_stage.set(10);
+                        }
+                        10 if alpha.window.is_fullscreen() == 0
                             && titlebar_airspace_is_clear(shell, ALPHA) =>
                         {
                             self.report(
@@ -950,7 +1097,7 @@ impl Driver {
                                     self.report(
                                         "Windows acceptance clicked the NSH maximize caption control",
                                     );
-                                    self.titlebar_control_stage.set(10);
+                                    self.titlebar_control_stage.set(11);
                                 }
                                 Some(false) => {
                                     self.fail("Could not click the NSH maximize caption control");
@@ -959,12 +1106,12 @@ impl Driver {
                                 None => {}
                             }
                         }
-                        10 if alpha.window.is_maximized() != 0 => {
+                        11 if alpha.window.is_maximized() != 0 => {
                             self.report(
                                 "Windows NSH maximize caption control maximized the owning window",
                             );
                             match self.click_titlebar_control(shell, ALPHA, 69.0) {
-                                Some(true) => self.titlebar_control_stage.set(11),
+                                Some(true) => self.titlebar_control_stage.set(12),
                                 Some(false) => {
                                     self.fail("Could not click the NSH restore caption control");
                                     return;
@@ -972,13 +1119,13 @@ impl Driver {
                                 None => {}
                             }
                         }
-                        11 if alpha.window.is_maximized() == 0 => {
+                        12 if alpha.window.is_maximized() == 0 => {
                             match self.click_titlebar_control(shell, ALPHA, 115.0) {
                                 Some(true) => {
                                     self.report(
                                         "Windows acceptance clicked the NSH minimize caption control",
                                     );
-                                    self.titlebar_control_stage.set(12);
+                                    self.titlebar_control_stage.set(13);
                                 }
                                 Some(false) => {
                                     self.fail("Could not click the NSH minimize caption control");
@@ -987,12 +1134,12 @@ impl Driver {
                                 None => {}
                             }
                         }
-                        12 if alpha.window.is_minimized() != 0 => {
+                        13 if alpha.window.is_minimized() != 0 => {
                             self.report(
                                 "Windows NSH minimize caption control minimized the owning window",
                             );
                             match self.press_taskbar(shell, ALPHA, false) {
-                                Some(true) => self.titlebar_control_stage.set(13),
+                                Some(true) => self.titlebar_control_stage.set(14),
                                 Some(false) => {
                                     self.fail(
                                         "Could not restore ALPHA after the titlebar minimize test",
@@ -1002,7 +1149,7 @@ impl Driver {
                                 None => {}
                             }
                         }
-                        13 if alpha.window.is_minimized() == 0 && Self::front(shell, ALPHA) => {
+                        14 if alpha.window.is_minimized() == 0 && Self::front(shell, ALPHA) => {
                             self.report(
                                 "Windows acceptance restored the titlebar-minimized window through its native taskbar entry",
                             );
@@ -1284,6 +1431,15 @@ impl Driver {
             let polls = self.polls.get() + 1;
             self.polls.set(polls);
             if polls > 120 {
+                if stage == 5 && self.titlebar_control_stage.get() == 8 {
+                    self.report(&format!(
+                        "Windows snap final failure state after {:?}: before={:?}, current={:?}, {}",
+                        self.snap_started_at.get().map(|at| at.elapsed()),
+                        self.titlebar_geometry.get(),
+                        surface_geometry(shell, ALPHA),
+                        native_window_diagnostic(shell, ALPHA),
+                    ));
+                }
                 let active = shell
                     .active()
                     .map(|tab| (tab.surface.key.clone(), tab.title));
@@ -1329,5 +1485,63 @@ pub(super) fn shutdown_complete(options: &super::LaunchOptions) {
         if let Ok(mut log) = OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(log, "CEF shutdown completed");
         }
+    }
+}
+
+#[cfg(test)]
+mod snap_geometry_tests {
+    use super::{RECT, rect_matches_left_half_snap};
+
+    fn work_area() -> RECT {
+        RECT {
+            left: 0,
+            top: 0,
+            right: 2880,
+            bottom: 1746,
+        }
+    }
+
+    #[test]
+    fn accepts_left_half_snap_with_invisible_resize_frame() {
+        let snapped = RECT {
+            left: -8,
+            top: 0,
+            right: 1448,
+            bottom: 1754,
+        };
+        assert!(rect_matches_left_half_snap(snapped, work_area()));
+    }
+
+    #[test]
+    fn rejects_an_unsnapped_narrow_window() {
+        let unsnapped = RECT {
+            left: 64,
+            top: 216,
+            right: 1205,
+            bottom: 1001,
+        };
+        assert!(!rect_matches_left_half_snap(unsnapped, work_area()));
+    }
+
+    #[test]
+    fn rejects_a_right_half_snap() {
+        let right_half = RECT {
+            left: 1432,
+            top: 0,
+            right: 2888,
+            bottom: 1754,
+        };
+        assert!(!rect_matches_left_half_snap(right_half, work_area()));
+    }
+
+    #[test]
+    fn rejects_a_window_that_does_not_cover_the_work_area_height() {
+        let short = RECT {
+            left: -8,
+            top: 80,
+            right: 1448,
+            bottom: 1674,
+        };
+        assert!(!rect_matches_left_half_snap(short, work_area()));
     }
 }

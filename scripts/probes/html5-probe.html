@@ -582,7 +582,7 @@ async function runCase(item) {
   }
   const response = await fetch(root + "/results", { method: "POST", body: JSON.stringify(report) });
   if (!response.ok) throw new Error("Result upload rejected");
-  requestAnimationFrame(() => requestAnimationFrame(() => document.title = "fde2e-renderer-ready"));
+  requestAnimationFrame(() => requestAnimationFrame(() => document.title = "jixo-renderer-ready"));
   document.querySelector("#status").textContent = "Completed " + results.length + " tests.";
 })();
 </script>

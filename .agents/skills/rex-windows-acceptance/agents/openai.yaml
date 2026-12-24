@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rex Windows Acceptance"
+  short_description: "Reuse the signed-in Windows Rex desktop for GUI tests"
+  default_prompt: "Use $rex-windows-acceptance to build, test, or launch this project through the existing Windows Rex session."

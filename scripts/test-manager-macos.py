@@ -68,11 +68,11 @@ def native_run(command, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Jixo Browser.app"))
     parser.add_argument("--native", action="store_true", help="select real files through macOS Accessibility")
     args = parser.parse_args()
-    app = args.app.resolve() / "Contents/MacOS/Fde2e Browser"
-    options = {"dir": Path.home(), "prefix": "fde2e-native-"} if args.native else {"prefix": "fde2e-manager-"}
+    app = args.app.resolve() / "Contents/MacOS/Jixo Browser"
+    options = {"dir": Path.home(), "prefix": "jixo-native-"} if args.native else {"prefix": "jixo-manager-"}
     with tempfile.TemporaryDirectory(**options) as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Start)
     ) as server:

@@ -8,7 +8,7 @@
 
 | 项目 | 字节 | MiB |
 | --- | ---: | ---: |
-| 整个 Fde2e Browser.app | 364,393,402 | **347.51** |
+| 整个 Jixo Browser.app | 364,393,402 | **347.51** |
 | 其中的 Chromium Embedded Framework.framework | 354,951,266 | 338.51 |
 | 其中的 Rust 主程序 | 2,221,296 | 2.12 |
 | 其中的 4 个 Helper 应用 | 1,914,650 | 1.83 |

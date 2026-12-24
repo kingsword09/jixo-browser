@@ -244,7 +244,7 @@ def distribution(app, executable, framework):
 
 
 def one(executable, tabs, cef):
-    with tempfile.TemporaryDirectory(prefix="fde2e-timing-") as temp, (
+    with tempfile.TemporaryDirectory(prefix="jixo-timing-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     ) as server:
         root = Path(temp) / "profile"
@@ -317,7 +317,7 @@ def one(executable, tabs, cef):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Jixo Browser.app"))
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("dist/performance.json"))
     args = parser.parse_args()

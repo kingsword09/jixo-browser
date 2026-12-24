@@ -1,7 +1,7 @@
 //! The fixture checks both DOM storage and cookies on a single loopback origin.
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use cef::*;
-use fde2e_browser::profile::ProfileName;
+use jixo_browser::profile::ProfileName;
 use std::path::Path;
 
 impl Driver {
@@ -72,7 +72,7 @@ impl Driver {
                 shell.perform(Action::New);
             }
             4 if loaded
-                && title == "Dweb Browser"
+                && title == "Jixo Browser"
                 && count == 4
                 && *profile == private
                 && saved() == Some(true) =>
@@ -91,7 +91,7 @@ impl Driver {
                 shell.perform(Action::NewPrivate);
             }
             7 if loaded
-                && title == "Dweb Browser"
+                && title == "Jixo Browser"
                 && count == 6
                 && profile.is_private()
                 && *profile != private
@@ -130,7 +130,7 @@ impl Driver {
             11 if loaded && title == "scope-read-named" && *profile == named => {
                 shell.perform(Action::NewNormal);
             }
-            12 if loaded && title == "Dweb Browser" && profile == normal => {
+            12 if loaded && title == "Jixo Browser" && profile == normal => {
                 shell.navigate(&url("read-normal"));
             }
             13 if loaded && title == "scope-read-normal" && profile == normal && count == 6 => {

@@ -5,7 +5,7 @@ import ApplicationServices
 
 guard CommandLine.arguments.count == 2, let pid = pid_t(CommandLine.arguments[1]),
       pid > 0, let app = NSRunningApplication(processIdentifier: pid),
-      app.bundleIdentifier == "org.fde2e.browser", app.isActive, AXIsProcessTrusted() else { exit(2) }
+      app.bundleIdentifier == "com.jixoai.browser", app.isActive, AXIsProcessTrusted() else { exit(2) }
 
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     var result: CFTypeRef?
@@ -15,7 +15,7 @@ func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
 
 let target = AXUIElementCreateApplication(pid)
 guard let items = attribute(target, kAXWindowsAttribute) as? [AXUIElement],
-      let window = items.first(where: { attribute($0, kAXTitleAttribute) as? String == "Fde2e motion fixture" }),
+      let window = items.first(where: { attribute($0, kAXTitleAttribute) as? String == "Jixo motion fixture" }),
       let initial = attribute(window, kAXSizeAttribute) else { exit(3) }
 var size = CGSize.zero
 guard AXValueGetValue(initial as! AXValue, .cgSize, &size), size.width >= 1000 else { exit(4) }

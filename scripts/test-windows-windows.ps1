@@ -1,11 +1,16 @@
 param(
-    [string]$App = 'dist\Fde2e Browser Windows x64\Fde2e Browser.exe'
+    [string]$App = 'dist\Jixo Browser Windows x64\Jixo Browser.exe'
 )
 
 $ErrorActionPreference = 'Stop'
-Set-Location (Split-Path -Parent $PSScriptRoot)
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
 
-$appPath = [System.IO.Path]::GetFullPath($App)
+$appPath = if ([System.IO.Path]::IsPathRooted($App)) {
+    [System.IO.Path]::GetFullPath($App)
+} else {
+    [System.IO.Path]::GetFullPath((Join-Path $repoRoot $App))
+}
 if (-not (Test-Path -LiteralPath $appPath -PathType Leaf)) {
     throw "Windows application was not found at $appPath"
 }
@@ -17,7 +22,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-public static class Fde2eAcceptanceWindows {
+public static class JixoAcceptanceWindows {
     public delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
 
     [DllImport("user32.dll")]
@@ -45,8 +50,8 @@ public static class Fde2eAcceptanceWindows {
 }
 '@
 
-if ([Fde2eAcceptanceWindows]::CountVisibleTitle('Dweb 桌面') -ne 0) {
-    throw 'Close the existing Dweb Browser before running the isolated Windows acceptance.'
+if ([JixoAcceptanceWindows]::CountVisibleTitle('Jixo 桌面') -ne 0) {
+    throw 'Close the existing Jixo Browser before running the isolated Windows acceptance.'
 }
 
 function Invoke-WindowsBrowser {
@@ -112,7 +117,7 @@ font:inherit;color:inherit;width:90%;height:45vh}strong{font:300 100px system-ui
     )
 }
 
-$root = Join-Path ([System.IO.Path]::GetTempPath()) ('fde2e-windows-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ('jixo-windows-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root
 $serverJob = $null
 $launcherProcess = $null
@@ -123,6 +128,8 @@ $logLineCount = 0
 $output = [System.Collections.Generic.List[string]]::new()
 $started = [System.Diagnostics.Stopwatch]::StartNew()
 $keepArtifacts = $false
+$previousStartupTrace = [Environment]::GetEnvironmentVariable('JIXO_STARTUP_TRACE', 'Process')
+$env:JIXO_STARTUP_TRACE = '1'
 try {
     New-AppFixture (Get-Item -LiteralPath $root) 'alpha' '拾光笔记' '<textarea placeholder="记点什么…"></textarea>' '#f8f5eb'
     New-AppFixture (Get-Item -LiteralPath $root) 'beta' '晴雨' '<strong>26°</strong><p>晴朗，微风</p>' '#d5ebff'
@@ -175,7 +182,7 @@ try {
     while (-not $finished) {
         $processes = @(Get-Process -Name $applicationName -ErrorAction SilentlyContinue)
         if (-not $browserProcess) {
-            $visible = $processes | Where-Object MainWindowTitle -EQ 'Dweb 桌面' | Select-Object -First 1
+            $visible = $processes | Where-Object MainWindowTitle -EQ 'Jixo 桌面' | Select-Object -First 1
             if ($visible) {
                 $browserProcessId = $visible.Id
                 $browserProcess = Get-Process -Id $browserProcessId
@@ -193,7 +200,7 @@ try {
                     $duplicateChecked = $true
                     Invoke-WindowsBrowser $appPath @()
                     Start-Sleep -Milliseconds 350
-                    $deskCount = [Fde2eAcceptanceWindows]::CountVisibleTitle('Dweb 桌面')
+                    $deskCount = [JixoAcceptanceWindows]::CountVisibleTitle('Jixo 桌面')
                     if ($deskCount -ne 1) {
                         throw "A second launch left $deskCount visible Desk windows"
                     }
@@ -303,7 +310,44 @@ try {
     Write-Output 'Windows x64 acceptance passed with one Desk window, five app entries, taskbar switching, workspace restore and single-instance startup.'
     Write-Output "NSH immediate hidden-host cleanup confirmed ($immediateHostDisposals)."
     Write-Output "NSH hidden host disposal after CEF close confirmed ($disposedHostCount)."
+} catch {
+    $keepArtifacts = $true
+    if (Test-Path -LiteralPath $root -PathType Container) {
+        Write-Output "Windows acceptance artifacts retained at $root"
+        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name -in @('chrome_debug.log', 'windows-acceptance.log', 'startup-trace.jsonl')) {
+                Write-Output "=== $($_.FullName) ==="
+                if ($_.Name -eq 'startup-trace.jsonl') {
+                    Get-Content -LiteralPath $_.FullName | ForEach-Object {
+                        try { $_ | ConvertFrom-Json } catch { $null }
+                    } | Where-Object {
+                        $_.event -in @(
+                            'windows.dpi.awareness',
+                            'nsh.component.window',
+                            'nsh.component.prop',
+                            'nsh.viewport.scale',
+                            'nsh.viewport.placed',
+                            'native.browser.placed',
+                            'page.load.start',
+                            'page.load.end',
+                            'page.load.error'
+                        )
+                    } | Select-Object -First 20 | ForEach-Object {
+                        "{0} {1}" -f $_.event, ($_.details | ConvertTo-Json -Compress)
+                    }
+                } else {
+                    Get-Content -LiteralPath $_.FullName -Tail 120
+                }
+            }
+        }
+    }
+    throw
 } finally {
+    if ($null -eq $previousStartupTrace) {
+        Remove-Item Env:JIXO_STARTUP_TRACE -ErrorAction SilentlyContinue
+    } else {
+        $env:JIXO_STARTUP_TRACE = $previousStartupTrace
+    }
     if ($launcherProcess -and $launcherProcess.HasExited -and $launcherProcess.ExitCode -ne 0 -and -not $finished) {
         $keepArtifacts = $true
         Write-Output "Windows acceptance artifacts retained at $root"
@@ -333,7 +377,7 @@ try {
         $resolvedTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
         $resolvedRoot = [System.IO.Path]::GetFullPath($root)
         if (-not $resolvedRoot.StartsWith($resolvedTemp, [System.StringComparison]::OrdinalIgnoreCase) -or
-            -not [System.IO.Path]::GetFileName($resolvedRoot).StartsWith('fde2e-windows-', [System.StringComparison]::OrdinalIgnoreCase)) {
+            -not [System.IO.Path]::GetFileName($resolvedRoot).StartsWith('jixo-windows-', [System.StringComparison]::OrdinalIgnoreCase)) {
             throw 'Refusing to remove a temporary directory outside the test root.'
         }
         $removed = $false

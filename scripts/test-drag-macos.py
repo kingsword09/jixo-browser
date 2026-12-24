@@ -18,11 +18,11 @@ benchmark = runpy.run_path(str(BASE / "measure-windows-macos.py"))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Fde2e Browser.app"))
+    parser.add_argument("app", nargs="?", type=Path, default=Path("dist/Jixo Browser.app"))
     app = parser.parse_args().app.resolve()
-    executable = app / "Contents/MacOS/Fde2e Browser"
+    executable = app / "Contents/MacOS/Jixo Browser"
     subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
-    with tempfile.TemporaryDirectory(prefix="fde2e-drag-") as temp, (
+    with tempfile.TemporaryDirectory(prefix="jixo-drag-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), windows["Start"])
     ) as server:
         root = Path(temp).resolve()

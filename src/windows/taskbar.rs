@@ -1,7 +1,7 @@
 //! A floating Windows switcher drawn by the shared NSH taskbar root.
 
 use super::{Action, Shell, windows::Surface};
-use fde2e_browser::{
+use jixo_browser::{
     modules::{BROWSER, DESK, JMM},
     taskbar::{Frame, GRIP, WIDTH, stack_height},
     ui::{
@@ -47,8 +47,8 @@ use windows_sys::Win32::{
     },
 };
 
-const HOST_CLASS: &str = "Fde2eNshTaskbarWindow";
-const TITLE: &str = "Dweb 任务栏";
+const HOST_CLASS: &str = "JixoNshTaskbarWindow";
+const TITLE: &str = "Jixo 任务栏";
 const DRAG_TIMER: usize = 1;
 const DRAG_POLL_MS: u32 = 16;
 

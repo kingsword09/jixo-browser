@@ -2,7 +2,7 @@
 //! same UI thread and presents each browser in its native viewport.
 use crate::engine::cef::diagnostics;
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     LaunchOptions, SMOKE_TITLE,
     engine::cef::pump::{ExternalMessagePump, PumpAction},
     modules,
@@ -23,8 +23,14 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0},
     System::LibraryLoader::GetModuleHandleW,
     System::Threading::{
-        CreateMutexW, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW, ReleaseMutex, WaitForSingleObject,
+        CreateMutexW, GetCurrentProcess, GetCurrentThreadId, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, ReleaseMutex,
+        WaitForSingleObject,
+    },
+    UI::HiDpi::{
+        AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        GetAwarenessFromDpiAwarenessContext, GetDpiAwarenessContextForProcess,
+        GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
     },
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GWL_EXSTYLE,
@@ -47,7 +53,7 @@ thread_local! {
     static LOOP_STOP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
-const PUMP_CLASS: &str = "Fde2eCefPumpWindow";
+const PUMP_CLASS: &str = "JixoCefPumpWindow";
 const WM_CEF_PUMP: u32 = WM_APP + 1;
 const WM_CEF_SCHEDULE: u32 = WM_APP + 2;
 const WM_CEF_CANCEL: u32 = WM_APP + 3;
@@ -331,8 +337,50 @@ fn run_with_arguments(
     sandbox_info: *mut std::ffi::c_void,
     arguments: Vec<String>,
 ) -> Result<i32, String> {
+    let (
+        process_dpi_request_succeeded,
+        process_dpi_last_error,
+        process_dpi_level,
+        process_is_per_monitor_v2,
+        thread_dpi_request_succeeded,
+        thread_dpi_last_error,
+        thread_dpi_level,
+        thread_is_per_monitor_v2,
+    ) = unsafe {
+        let process_enabled =
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0;
+        let process_last_error = if process_enabled { 0 } else { GetLastError() };
+        let process_context = GetDpiAwarenessContextForProcess(GetCurrentProcess());
+        let process_awareness = GetAwarenessFromDpiAwarenessContext(process_context);
+        let process_per_monitor_v2 = AreDpiAwarenessContextsEqual(
+            process_context,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        ) != 0;
+        let previous_thread_context =
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let thread_enabled = !previous_thread_context.is_null();
+        let thread_last_error = if thread_enabled { 0 } else { GetLastError() };
+        let thread_context = GetThreadDpiAwarenessContext();
+        let thread_awareness = GetAwarenessFromDpiAwarenessContext(thread_context);
+        let thread_per_monitor_v2 = AreDpiAwarenessContextsEqual(
+            thread_context,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        ) != 0;
+        (
+            process_enabled,
+            process_last_error,
+            process_awareness,
+            process_per_monitor_v2,
+            thread_enabled,
+            thread_last_error,
+            thread_awareness,
+            thread_per_monitor_v2,
+        )
+    };
     // CEF re-launches this executable for renderer and utility processes.
-    // They must be dispatched before taking the browser's single-instance lock.
+    // Establish DPI awareness before dispatch because CEF may set its own
+    // awareness context while initializing a browser or subprocess process.
+    // Subprocesses must still be dispatched before taking the instance lock.
     let subprocess = arguments
         .iter()
         .any(|argument| argument.starts_with("--type="));
@@ -388,6 +436,19 @@ fn run_with_arguments(
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
     diagnostics::initialize(&options.data_dir);
     diagnostics::record(
+        "windows.dpi.awareness",
+        json!({
+            "process_request_succeeded": process_dpi_request_succeeded,
+            "process_effective_awareness": process_dpi_level,
+            "process_effective_per_monitor_v2": process_is_per_monitor_v2,
+            "process_last_error": process_dpi_last_error,
+            "thread_request_succeeded": thread_dpi_request_succeeded,
+            "thread_effective_awareness": thread_dpi_level,
+            "thread_effective_per_monitor_v2": thread_is_per_monitor_v2,
+            "thread_last_error": thread_dpi_last_error,
+        }),
+    );
+    diagnostics::record(
         "startup.options",
         json!({"url": diagnostics::safe_url(options.start_url()), "smoke": options.smoke, "windows_test": options.windows_test, "auto_deelevated": auto_deelevated}),
     );
@@ -397,7 +458,7 @@ fn run_with_arguments(
         return Err("The Windows CEF runtime did not provide an API hash.".into());
     }
     let hash = unsafe { std::ffi::CStr::from_ptr(api_hash) }.to_bytes();
-    if hash != fde2e_browser::WINDOWS_CEF_API_HASH {
+    if hash != jixo_browser::WINDOWS_CEF_API_HASH {
         return Err("The bundled CEF runtime has an incompatible Windows ABI.".into());
     }
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -462,7 +523,7 @@ fn run_with_arguments(
     Ok(0)
 }
 
-const INSTANCE_MUTEX: &str = "Local\\Fde2eBrowser.Windows.x64.SingleInstance";
+const INSTANCE_MUTEX: &str = "Local\\JixoBrowser.Windows.x64.SingleInstance";
 
 struct SingleInstance {
     handle: windows_sys::Win32::Foundation::HANDLE,
@@ -606,7 +667,7 @@ pub unsafe extern "C" fn RunWinMain(
     match run_with_arguments(args, sandbox_info, arguments) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("Fde2e Browser: {error}");
+            eprintln!("Jixo Browser: {error}");
             1
         }
     }
@@ -667,7 +728,7 @@ wrap_app! {
                         Some(&CefString::from("MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")),
                     );
                 }
-                if std::env::var_os("FDE2E_CEF_DISABLE_GPU").is_some() {
+                if std::env::var_os("JIXO_CEF_DISABLE_GPU").is_some() {
                     command_line.append_switch(Some(&CefString::from("disable-gpu")));
                 }
             }
@@ -699,7 +760,7 @@ wrap_browser_process_handler! {
 }
 
 wrap_client! {
-    struct DesktopClient { library: std::sync::Arc<fde2e_browser::library::Library> }
+    struct DesktopClient { library: std::sync::Arc<jixo_browser::library::Library> }
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(WindowLifetime::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplay::new()) }

@@ -2,7 +2,7 @@
 
 - 状态：Proposed
 - 关联 Issue：[kingsword09/jixo-browser#1](https://github.com/kingsword09/jixo-browser/issues/1)
-- 适用项目：`fde2e-browser`，后续名称迁移为 `jixo-browser`
+- 适用项目：`jixo-browser`
 - 讨论范围：PLAOC 应用之间的控制消息、二进制数据、流式传输和共享内存
 
 ## 摘要

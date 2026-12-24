@@ -2,8 +2,8 @@
 //! on the UI thread. No DownloadItem reference survives its callback.
 use super::{Action, Page, Shell, current};
 use cef::*;
-use fde2e_browser::library::Library;
-use fde2e_browser::library::downloads::{Control, Status};
+use jixo_browser::library::Library;
+use jixo_browser::library::downloads::{Control, Status};
 use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
@@ -91,10 +91,7 @@ fn destination(shell: &Shell, source: &str, name: &str) -> Option<(PathBuf, bool
             "/attachment" => "fixture.bin",
             "/cancel-attachment" => "cancel.bin",
             "/dialog-attachment" => {
-                return Some((
-                    shell.options.data_dir.join("fde2e-dialog-fixture.bin"),
-                    true,
-                ));
+                return Some((shell.options.data_dir.join("jixo-dialog-fixture.bin"), true));
             }
             _ => return None,
         };

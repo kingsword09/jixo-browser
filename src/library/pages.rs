@@ -32,7 +32,7 @@ impl Library {
             include_str!("../../assets/pages.css")
         );
         if page == Page::Home {
-            write!(html,r#"<main class="home"><div class="hero">{}</div><h1>Dweb Browser</h1><div class="shortcuts">"#,include_str!("../../assets/dweb.svg")).unwrap();
+            write!(html,r#"<main class="home"><div class="hero">{}</div><h1>Jixo Browser</h1><div class="shortcuts">"#,include_str!("../../assets/dweb.svg")).unwrap();
             for (p, icon) in SHORTCUTS {
                 write!(html,r#"<a href="{}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{}"/></svg>{}</a>"#,self.document(p.address()),icon,p.name()).unwrap();
             }

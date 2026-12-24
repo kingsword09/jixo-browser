@@ -1,6 +1,6 @@
 # Intel Mac 桌面与独立应用窗口验收
 
-2026 年 12 月 15 日在 Intel iMac18,3、macOS 13.7.8 上测试本地签名的 Rust 与官方 CEF 156.0.35 应用。参考实现固定在 [DWeb Browser 的 Desk 源码](https://github.com/BioforestChain/dweb_browser/tree/c3ea988e886b1944ade56017cb9bfc6a48862033/next/kmp/browser/src/commonMain/kotlin/org/dweb_browser/browser/desk)。
+2026 年 12 月 15 日在 Intel iMac18,3、macOS 13.7.8 上测试本地签名的 Rust 与官方 CEF 156.0.35 应用。Desk 参考源码固定在上游 BioforestChain 仓库的 [`next/kmp/browser/.../desk`](https://github.com/BioforestChain/dweb_browser/tree/c3ea988e886b1944ade56017cb9bfc6a48862033/next/kmp/browser/src/commonMain/kotlin/org/dweb_browser/browser/desk)。
 
 ![CEF 应用的桌面和四个运行标记](evidence/macos-x64-desk.png)
 

@@ -1,7 +1,7 @@
 //! Host entry points for web.browser.dweb and dns.std.dweb.
 use super::{Action, Shell, current};
 use cef::*;
-use fde2e_browser::{
+use jixo_browser::{
     apps::Entry,
     browser_link::Target,
     bundle::Bundle,
@@ -43,7 +43,7 @@ impl Shell {
         let Some(address) = link.destination(provider) else {
             return false;
         };
-        if address.starts_with(fde2e_browser::modules::MANAGER)
+        if address.starts_with(jixo_browser::modules::MANAGER)
             && std::rc::Rc::ptr_eq(&tab.session, &self.normal)
         {
             return self.open_manager(&address);

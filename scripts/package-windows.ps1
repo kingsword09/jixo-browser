@@ -11,14 +11,14 @@ $archive = Join-Path $cache $archiveName
 $archiveMetadata = Join-Path $official 'archive.json'
 $dist = Join-Path $PWD 'dist'
 $staging = Join-Path $dist ('.windows-package-' + [guid]::NewGuid().ToString('N'))
-$published = Join-Path $dist 'Fde2e Browser Windows x64'
+$published = Join-Path $dist 'Jixo Browser Windows x64'
 
 New-Item -ItemType Directory -Path $cache -Force | Out-Null
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
 if (-not (Test-Path -LiteralPath $archiveMetadata -PathType Leaf)) {
-    if ($env:FDE2E_CEF_ARCHIVE) {
-        $archive = [System.IO.Path]::GetFullPath($env:FDE2E_CEF_ARCHIVE)
+    if ($env:JIXO_CEF_ARCHIVE) {
+        $archive = [System.IO.Path]::GetFullPath($env:JIXO_CEF_ARCHIVE)
     } elseif (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
         $url = "https://cef-builds.spotifycdn.com/$archiveName"
         & curl.exe --fail --show-error --silent --location --retry 3 --output $archive $url
@@ -82,16 +82,33 @@ foreach ($line in $environmentLines) {
     }
 }
 
+$toolchainFile = Join-Path $PWD 'rust-toolchain.toml'
+$toolchainMatch = [regex]::Match(
+    (Get-Content -LiteralPath $toolchainFile -Raw),
+    '(?m)^\s*channel\s*=\s*"([^"]+)"'
+)
+$toolchain = $toolchainMatch.Groups[1].Value
+if ([string]::IsNullOrWhiteSpace($toolchain)) {
+    throw "Could not read the Rust toolchain channel from $toolchainFile"
+}
+$rustup = Get-Command rustup.exe -ErrorAction Stop
+$rustc = & $rustup.Source which rustc --toolchain $toolchain
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rustc)) {
+    throw "Could not resolve rustc for the pinned toolchain $toolchain"
+}
+$env:RUSTC = $rustc.Trim()
+
 $env:CEF_PATH = $official
-$env:FDE2E_CEF_WINDOWS_LIB_DIR = $release
-$env:FDE2E_CEF_WINDOWS_BOOTSTRAP = '1'
-Write-Output "Building $target with the pinned CEF 156.0.31 bootstrap runtime."
-cargo build --locked --release --target $target --lib
+$env:JIXO_CEF_WINDOWS_LIB_DIR = $release
+$env:JIXO_CEF_WINDOWS_BOOTSTRAP = '1'
+Write-Output "Building $target with Rust $toolchain and the pinned CEF 156.0.31 bootstrap runtime."
+& $rustup.Source run $toolchain cargo build --locked --release --target $target --lib
 if ($LASTEXITCODE -ne 0) { throw "Cargo build failed with exit code $LASTEXITCODE" }
 
-$metadata = cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json
+$metadataJson = & $rustup.Source run $toolchain cargo metadata --locked --format-version 1 --no-deps
 if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed.' }
-$library = Join-Path $metadata.target_directory "$target\release\fde2e_browser.dll"
+$metadata = $metadataJson | ConvertFrom-Json
+$library = Join-Path $metadata.target_directory "$target\release\jixo_browser.dll"
 if (-not (Test-Path -LiteralPath $library -PathType Leaf)) {
     throw "The release library was not produced at $library"
 }
@@ -102,8 +119,79 @@ if ($LASTEXITCODE -ne 0 -or -not ($exports | Select-String -SimpleMatch 'RunWinM
 
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
-    Copy-Item -LiteralPath (Join-Path $release 'bootstrap.exe') -Destination (Join-Path $staging 'Fde2e Browser.exe')
-    Copy-Item -LiteralPath $library -Destination (Join-Path $staging 'Fde2e Browser.dll')
+    $bootstrap = Join-Path $staging 'Jixo Browser.exe'
+    $manifest = Join-Path $staging '.jixo-browser.manifest'
+    $manifestTool = Get-Command mt.exe -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $release 'bootstrap.exe') -Destination $bootstrap
+
+    & $manifestTool.Source "-inputresource:$bootstrap;#1" "-out:$manifest"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+        throw 'Could not extract the CEF bootstrap application manifest.'
+    }
+    [xml]$applicationManifest = Get-Content -LiteralPath $manifest -Raw
+    $namespaces = [System.Xml.XmlNamespaceManager]::new($applicationManifest.NameTable)
+    $namespaces.AddNamespace('asm', 'urn:schemas-microsoft-com:asm.v1')
+    $namespaces.AddNamespace('asmv3', 'urn:schemas-microsoft-com:asm.v3')
+    $identity = $applicationManifest.SelectSingleNode(
+        '/asm:assembly/asm:assemblyIdentity',
+        $namespaces
+    )
+    if (-not $identity) {
+        $identity = $applicationManifest.CreateElement(
+            'assemblyIdentity',
+            'urn:schemas-microsoft-com:asm.v1'
+        )
+        $identity.SetAttribute('type', 'win32')
+        $identity.SetAttribute('name', 'com.jixoai.browser')
+        $identity.SetAttribute('version', '0.1.0.0')
+        $identity.SetAttribute('processorArchitecture', 'amd64')
+        [void]$applicationManifest.DocumentElement.InsertBefore(
+            $identity,
+            $applicationManifest.DocumentElement.FirstChild
+        )
+    }
+    $application = $applicationManifest.SelectSingleNode(
+        '/asm:assembly/asmv3:application',
+        $namespaces
+    )
+    if (-not $application) {
+        $application = $applicationManifest.CreateElement('application', 'urn:schemas-microsoft-com:asm.v3')
+        [void]$applicationManifest.DocumentElement.AppendChild($application)
+    }
+    $windowsSettings = $application.SelectSingleNode('asmv3:windowsSettings', $namespaces)
+    if (-not $windowsSettings) {
+        $windowsSettings = $applicationManifest.CreateElement('windowsSettings', 'urn:schemas-microsoft-com:asm.v3')
+        [void]$application.AppendChild($windowsSettings)
+    }
+    foreach ($setting in @(
+        @{ Name = 'dpiAware'; Namespace = 'http://schemas.microsoft.com/SMI/2005/WindowsSettings'; Value = 'true/pm' },
+        @{ Name = 'dpiAwareness'; Namespace = 'http://schemas.microsoft.com/SMI/2016/WindowsSettings'; Value = 'PerMonitorV2,PerMonitor' }
+    )) {
+        $element = $windowsSettings.SelectSingleNode("*[local-name()='$($setting.Name)']")
+        if (-not $element) {
+            $element = $applicationManifest.CreateElement($setting.Name, $setting.Namespace)
+            [void]$windowsSettings.AppendChild($element)
+        }
+        $element.InnerText = $setting.Value
+    }
+    $applicationManifest.Save($manifest)
+    $validationArguments = @('-manifest', $manifest, '-validate_manifest')
+    & $manifestTool.Source @validationArguments
+    if ($LASTEXITCODE -ne 0) {
+        throw 'The Windows bootstrap manifest did not pass manifest validation.'
+    }
+    $manifestArguments = @(
+        '-manifest',
+        $manifest,
+        "-outputresource:$bootstrap;#1"
+    )
+    & $manifestTool.Source @manifestArguments
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not apply the Per-Monitor V2 manifest to the Windows bootstrap.'
+    }
+    Remove-Item -LiteralPath $manifest -Force
+
+    Copy-Item -LiteralPath $library -Destination (Join-Path $staging 'Jixo Browser.dll')
     Get-ChildItem -LiteralPath $release -File | Where-Object {
         $_.Extension -notin @('.lib', '.pdb', '.exp', '.obj', '.ilk')
     } | Copy-Item -Destination $staging
@@ -114,9 +202,9 @@ try {
         Copy-Item -LiteralPath $credits -Destination (Join-Path $staging 'CEF-CREDITS.html')
     }
     @'
-Fde2e Browser Windows x64
+Jixo Browser Windows x64
 
-Run Fde2e Browser.exe. Keep its matching DLL, CEF runtime files, resource packs and locales folder together.
+Run Jixo Browser.exe. Keep its matching DLL, CEF runtime files, resource packs and locales folder together.
 The official CEF GUI bootstrap supplies the sandbox information without opening a console window.
 '@ | Set-Content -LiteralPath (Join-Path $staging 'README.txt') -Encoding utf8
 

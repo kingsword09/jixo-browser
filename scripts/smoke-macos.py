@@ -35,7 +35,7 @@ fetch("https://dns.std.dweb/query?app_id=web.browser.dweb")
             path = urlsplit(self.path).path
             if path == "/routes/start":
                 page = b"""<!doctype html><meta charset=utf-8>
-<a id="open" style="position:fixed;inset:0">Open in DWeb Browser</a>
+<a id="open" style="position:fixed;inset:0">Open in Jixo Browser</a>
 <script>
 const openLink = suffix => "dweb://openinbrowser?url=" + encodeURIComponent(location.origin + "/routes/" + suffix);
 document.getElementById('open').href = openLink("second?arg=a%2Bb&value=42#keep");
@@ -146,15 +146,15 @@ requestAnimationFrame(() => document.title = reloaded ? 'nav-reloaded' : 'nav-se
                 pass
         elif self.path == "/":
             self.server.page_requested.set()
-            page = b"""<!doctype html><meta charset=utf-8><title>Fde2e acceptance</title>
-<h1>Fde2e browser acceptance</h1>
+            page = b"""<!doctype html><meta charset=utf-8><title>Jixo acceptance</title>
+<h1>Jixo browser acceptance</h1>
 <script>
 const bytes = new Uint8Array([19, 23]);
 if (bytes[0] + bytes[1] === 42) {
   requestAnimationFrame(() => requestAnimationFrame(async () => {
     const response = await fetch('/verified');
     if (response.ok && await response.text() === 'ok') {
-      document.title = 'fde2e-renderer-ready';
+      document.title = 'jixo-renderer-ready';
     }
   }));
 }
@@ -191,7 +191,7 @@ def observe_renderer(browser_pid):
         pid, parent, command = fields
         if (
             parent == str(browser_pid)
-            and "Fde2e Browser Helper (Renderer)" in command
+            and "Jixo Browser Helper (Renderer)" in command
             and "--type=renderer" in command
             and "--no-sandbox" not in command
             and sandbox.sandbox_check(int(pid), None, 0) == 1
@@ -216,7 +216,7 @@ def verify_library(profile, port):
         assert pathlib.Path(rows[0][3]).resolve() == (profile / "fixture.bin").resolve(), rows
         assert (profile / "fixture.bin").read_bytes() == ATTACHMENT
         assert not (profile / "cancel.bin").exists()
-        assert not (profile / "fde2e-dialog-fixture.bin").exists()
+        assert not (profile / "jixo-dialog-fixture.bin").exists()
         print(f"Download verified, {len(ATTACHMENT)} bytes match, second transfer canceled.")
     finally:
         db.close()
@@ -260,7 +260,7 @@ def verify_profiles(profile, port, visits):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Fde2e Browser.app"))
+    parser.add_argument("app", nargs="?", type=pathlib.Path, default=pathlib.Path("dist/Jixo Browser.app"))
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--navigation", action="store_true")
     group.add_argument("--profiles", action="store_true")
@@ -280,8 +280,8 @@ def main():
     elif args.modules:
         page, mode = "modules", "--modules-test"
     app = args.app.resolve()
-    executable = app / "Contents/MacOS/Fde2e Browser"
-    with tempfile.TemporaryDirectory(prefix="fde2e-smoke-") as temp, (
+    executable = app / "Contents/MacOS/Jixo Browser"
+    with tempfile.TemporaryDirectory(prefix="jixo-smoke-") as temp, (
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     ) as server:
         server.visits = []
@@ -389,7 +389,7 @@ def main():
     if args.modules:
         print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: DWeb module lookup, origin isolation and launch.")
     elif args.routes:
-        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: DWeb browser deep links, tab selection and history.")
+        print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: browser DWeb deep links, tab selection and history.")
     elif args.javascript:
         print(f"macOS {'x64' if platform.machine() == 'x86_64' else platform.machine()} acceptance passed: document-start scripts, awaited JS, message ports and view disposal.")
     elif args.profiles:

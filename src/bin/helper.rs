@@ -4,7 +4,7 @@
 ))]
 fn run() -> Result<i32, Box<dyn std::error::Error>> {
     use cef::sys::{CEF_API_VERSION_LAST, cef_app_t, cef_main_args_t};
-    use fde2e_browser::MAC_CEF_API_HASH;
+    use jixo_browser::MAC_CEF_API_HASH;
     use libloading::Library;
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::os::unix::ffi::OsStrExt;

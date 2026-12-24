@@ -24,7 +24,7 @@ def samples():
 
 class ProcessTests(unittest.TestCase):
     def test_shared_helper_executable(self):
-        prefix = "/path/Fde2e Browser Helper --type="
+        prefix = "/path/Jixo Browser Helper --type="
         self.assertEqual(role(prefix + "renderer"), "renderer")
         self.assertEqual(role(prefix + "gpu-process --other-flag"), "gpu")
         for name, expected in [("network.mojom.NetworkService", "network"),
