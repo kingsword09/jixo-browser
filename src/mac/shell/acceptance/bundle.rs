@@ -269,8 +269,6 @@ impl Driver {
                 && tab.title == "Jixo Browser"
                 && tab.session.profile == shell.normal.profile =>
             {
-                // Navigate the same URL in the ordinary browser, which has
-                // only a local denial handler for this application host.
                 shell.navigate(&(bundle.origin() + "second.html"));
             }
             25 if ready

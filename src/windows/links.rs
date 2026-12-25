@@ -1,4 +1,3 @@
-//! Host entry points for web.browser.dweb and dns.std.dweb.
 use super::{Action, Shell, current};
 use cef::*;
 use jixo_browser::{
@@ -107,8 +106,6 @@ impl Shell {
             self.activate();
             return true;
         }
-        // Multiple open requests during asynchronous CEF context creation
-        // correspond to a single pending instance.
         if self.opening.borrow().contains_key(&profile) {
             return true;
         }
@@ -135,8 +132,6 @@ impl Shell {
             .is_some()
     }
 
-    /// Intercept only top-level loads from a verified application profile.
-    /// Returning true cancels CEF's inherited-context navigation or popup.
     pub(in crate::windows) fn intercept_app(&self, id: i32, raw: &str, interactive: bool) -> bool {
         let Some(session) = self.session_for(id) else {
             return false;
@@ -150,8 +145,6 @@ impl Shell {
                 true
             }
             Some(AppTarget::Deny) => {
-                // A new-window DWeb link can reach the popup callback without
-                // going through on_before_browse on its opener.
                 if interactive && raw.starts_with("dweb:") {
                     self.clicked_link(id, raw);
                 }
@@ -197,8 +190,6 @@ wrap_task! {
     }
 }
 
-// No CEF views or UI-owned state cross the thread boundary. Each activation
-// loads the pinned revision, rechecks its digest and inflates only that ZIP.
 wrap_task! {
     struct LoadApp { entry: Entry, launching:bool }
     impl Task {

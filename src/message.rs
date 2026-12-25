@@ -1,5 +1,3 @@
-//! The host uses scoped handles. Only renderer-side integer IDs cross the
-//! per-document object boundary.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise native manifest selection and the entire in-window application lifecycle."""
-
 import argparse
 import hashlib
 import http.server

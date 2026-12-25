@@ -1,5 +1,3 @@
-// Resize only the foreground benchmark window owned by this launch. The
-// accessibility calls exercise AppKit window layout without moving the pointer.
 import AppKit
 import ApplicationServices
 

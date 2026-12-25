@@ -35,8 +35,6 @@ if (-not (Test-Path -LiteralPath $archiveMetadata -PathType Leaf)) {
     & tar.exe -xjf $archive -C $cache
     if ($LASTEXITCODE -ne 0) { throw "CEF extraction failed with exit code $LASTEXITCODE" }
 
-    # cef-dll-sys expects download-cef's layout and archive descriptor even
-    # when CEF_PATH points at an already verified, locally unpacked archive.
     Get-ChildItem (Join-Path $official 'Release') -File -Filter '*.dll' |
         Copy-Item -Destination $official -Force
     Get-ChildItem (Join-Path $official 'Resources') -Force |

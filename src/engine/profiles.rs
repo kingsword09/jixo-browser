@@ -1,5 +1,3 @@
-//! Engine-neutral profile session planning, origin ownership, library storage
-//! selection, and pending-profile coalescing.
 use crate::{
     LaunchOptions,
     apps::Catalog,
@@ -14,15 +12,11 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-/// Describes one HTTPS application origin that must be registered on an engine
-/// storage context. When `bundle` is `None`, the origin is reserved and must
-/// return a local 404 denial rather than falling back to network DNS.
 pub struct OriginRegistration {
     pub host: String,
     pub bundle: Option<Arc<Bundle>>,
 }
 
-/// Pure core data owned by an active profile session regardless of WebView engine.
 pub struct ProfileSessionCore {
     pub profile: ProfileName,
     pub library: Arc<Library>,
@@ -30,7 +24,6 @@ pub struct ProfileSessionCore {
     registry: Arc<Mutex<Registry>>,
 }
 
-/// Result of planning a profile session before binding it to an engine context.
 pub struct ProfileSessionPlan {
     pub core: ProfileSessionCore,
     pub bundle_origins: Vec<OriginRegistration>,
@@ -115,7 +108,6 @@ impl ProfileSessionCore {
     }
 }
 
-/// Generate a fresh private profile derived from `base`.
 pub fn next_private_profile(base: &ProfileName) -> Option<ProfileName> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).ok()?;
@@ -123,9 +115,6 @@ pub fn next_private_profile(base: &ProfileName) -> Option<ProfileName> {
     base.private(&id)
 }
 
-/// Engine-neutral queue for profiles whose native storage context initializes
-/// asynchronously. Multiple open requests for the same profile coalesce into
-/// one pending entry and drain in FIFO order once ready.
 pub struct PendingProfile<C> {
     pub context: C,
     pub urls: Vec<String>,
@@ -303,7 +292,6 @@ mod tests {
         catalog.insert(entry_a.app().id.clone(), entry_a.clone());
         catalog.insert(entry_b.app().id.clone(), entry_b.clone());
 
-        // Normal launch profile reserves both origins without bundle handles.
         let normal =
             ProfileSessionCore::plan(options.profile.clone(), &options, &catalog, None).unwrap();
         assert_eq!(normal.bundle_origins.len(), 2);
@@ -311,7 +299,6 @@ mod tests {
         assert!(normal.core.registry().contains("alpha.demo.dweb"));
         assert!(normal.core.registry().contains("beta.demo.dweb"));
 
-        // Alpha's profile receives only alpha's bundle and isolates beta.
         let alpha_profile = entry_a.profile(&options.profile);
         std::fs::create_dir_all(alpha_profile.library_dir(&dir).unwrap()).unwrap();
         let alpha =
@@ -344,7 +331,6 @@ mod tests {
             vec!["www.alpha.demo.dweb"]
         );
 
-        // Missing verified assets for an owning app profile fails planning.
         assert!(ProfileSessionCore::plan(alpha_profile, &options, &catalog, None).is_err());
 
         let _ = std::fs::remove_dir_all(dir);

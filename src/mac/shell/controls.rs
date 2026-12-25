@@ -1,7 +1,3 @@
-//! Host-side bridge connecting the shared NSH UI shell (`src/ui/`) and the
-//! macOS `Surface` state, replacing CEF Views `Panel` / `Textfield` / `Button`
-//! / `MenuModel`.
-
 use super::{Action, Shell, Surface};
 use cef::*;
 use jixo_browser::{
@@ -18,8 +14,6 @@ use nsh_engine::HostChannel;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Compatibility wrapper around the shared NSH address-editor state so host
-/// logic and acceptance helpers can read/set/focus text without CEF Views.
 #[derive(Clone)]
 pub(super) struct AddressField {
     model: Rc<RefCell<ChromeStripModel>>,
@@ -96,8 +90,6 @@ impl Controls {
         let key_cmd = surface_key.clone();
         channel.handle(CMD_CHROME_ACTION, move |call| {
             if let Ok(cmd) = serde_json::from_value::<UiCommand>(call.data().clone()) {
-                // `HostChannel::handle` executes on the NSH engine thread; hop
-                // onto the CEF UI / AppKit main thread before touching Shell.
                 Action::Ui(key_cmd.clone(), cmd).later();
             }
             call.resolve(serde_json::json!(true));

@@ -1,20 +1,13 @@
-//! Taskbar geometry in logical points (AppKit points, Windows DIPs). Work
-//! areas can have negative origins.
 pub const WIDTH: f64 = 64.0;
 pub const ROW: f64 = 51.0;
 pub const GRIP: f64 = 23.0;
 pub const FOOT: f64 = 52.0;
 const MARGIN: f64 = 12.0;
 
-/// The height a bar needs to list `rows` applications, grip and Desk
-/// button included.
 pub fn stack_height(rows: usize) -> f64 {
     GRIP + FOOT + ROW * rows as f64
 }
 
-/// Which of the five tile tints an installed application gets. It depends
-/// only on the application's key, so the tile keeps its colour across
-/// launches and on every platform.
 pub fn tint(key: &str) -> usize {
     usize::from(
         key.bytes()

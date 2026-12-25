@@ -1,5 +1,3 @@
-//! Engine-neutral document-scoped DWebView message channel bridge.
-//! The retained renderer object never appears as a property on window.
 use crate::{
     engine::javascript::{ERR_DOCUMENT_REPLACED, ERR_VIEW_CLOSED, ScriptEngine},
     message::{Command, Reply, Scope},
@@ -27,8 +25,6 @@ struct Document<E: ScriptEngine> {
 impl<E: ScriptEngine> Drop for Document<E> {
     fn drop(&mut self) {
         if self.engine.lifecycle().is_current(self.generation) {
-            // Dispose only locally retained ports. Transferred ports have left
-            // the map and their lifetime belongs to the receiving document.
             self.engine
                 .release_object(&self.object, Some(DISPOSE_PORTS_FUNCTION));
         }
@@ -228,7 +224,6 @@ mod tests {
         });
         let ports = bridge.borrow_mut().take().unwrap();
 
-        // Start a deferred call, then advance document generation before reply arrives.
         let reply_slot = Rc::new(RefCell::new(None));
         let capture = Rc::clone(&reply_slot);
         ports.run(Command::Create, move |reply| {
@@ -242,7 +237,6 @@ mod tests {
             Some(Err("Document replaced".into()))
         );
 
-        // Subsequent calls fail immediately without reaching the engine.
         let after_slot = Rc::new(RefCell::new(None));
         let capture = Rc::clone(&after_slot);
         ports.run(Command::Create, move |reply| {
@@ -254,7 +248,6 @@ mod tests {
         );
         assert_eq!(engine.state.borrow().calls.len(), 1);
 
-        // Dropping a stale bridge must not release objects in the new document.
         drop(ports);
         assert!(engine.state.borrow().releases.is_empty());
     }
@@ -274,7 +267,6 @@ mod tests {
             outcome_slot.borrow().as_ref().and_then(|o| o.as_deref()),
             Some("Document replaced")
         );
-        // Never constructed Document, so release_object is not called.
         assert!(engine.state.borrow().releases.is_empty());
     }
 

@@ -1,5 +1,3 @@
-//! A floating Windows switcher drawn by the shared NSH taskbar root.
-
 use super::{Action, Shell, windows::Surface};
 use jixo_browser::{
     modules::{BROWSER, DESK, JMM},
@@ -55,10 +53,7 @@ const DRAG_POLL_MS: u32 = 16;
 type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> isize;
 
 thread_local! {
-    /// The live bar, for the two window procedures that serve it: neither
-    /// window keeps a raw pointer into it.
     static BAR: RefCell<Weak<Taskbar>> = const { RefCell::new(Weak::new()) };
-    /// The procedure NSH had on its view before the host subclassed it.
     static VIEW_PROC: Cell<isize> = const { Cell::new(0) };
 }
 
@@ -67,7 +62,6 @@ fn bar() -> Option<Rc<Taskbar>> {
 }
 
 struct State {
-    /// Applications in the order they first ran, oldest first as on macOS.
     order: RefCell<Vec<String>>,
     items: RefCell<Vec<TaskbarItem>>,
     hidden: RefCell<Vec<Weak<Surface>>>,
@@ -79,14 +73,10 @@ pub(super) struct Taskbar {
     app_view: Rc<AppView>,
     state: Rc<State>,
     last_sent: RefCell<Option<TaskbarSnapshot>>,
-    /// The controls the shared root last reported, in its own points.
     reported: RefCell<Option<TaskbarLayout>>,
     desk: Cell<HWND>,
-    /// The cursor's offset from the window's origin while the grip is held.
     drag: Cell<Option<POINT>>,
-    /// The last press on the grip: its point in view pixels and its time.
     press: Cell<Option<(i32, i32, i32)>>,
-    /// A press on the grip is down and its release has not arrived yet.
     down: Cell<bool>,
     folded: Cell<bool>,
     laid_out: Cell<bool>,
@@ -98,17 +88,14 @@ pub(super) struct Status {
     pub topmost: bool,
     pub no_activate: bool,
     pub tool_window: bool,
-    /// Whether the bar's window holds the keyboard focus.
     pub keyboard: bool,
     pub bounds: cef::Rect,
-    /// Pixels per point of the bar's monitor.
     pub scale: f64,
     pub items: Vec<String>,
     pub hidden: usize,
     pub nsh_views: usize,
 }
 
-/// The work area of the monitor nearest `anchor`, in pixels.
 fn work_area(anchor: HWND) -> Option<RECT> {
     let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
@@ -158,7 +145,6 @@ impl Taskbar {
         if hwnd.is_null() {
             return None;
         }
-        // A window without a frame is rounded by Windows 11 only when it asks.
         unsafe {
             let preference = DWMWCP_ROUND;
             DwmSetWindowAttribute(
@@ -198,8 +184,6 @@ impl Taskbar {
             }
             call.resolve(serde_json::json!(true));
         });
-        // The root paints a solid appearance-following background: an
-        // embedded view cannot show what is behind its host window.
         app_view.load(taskbar_root(initial.clone(), false));
         let view = app_view.hwnd().0;
         unsafe {
@@ -280,11 +264,7 @@ impl Taskbar {
         }
     }
 
-    /// Docks the bar through `Frame::dock`: on the edge its centre is nearest
-    /// and as high as the user left it. The bar opens on the monitor of the
-    /// Desk window and follows itself from then on.
     fn layout(&self) {
-        // A bar under the pointer stays there until the grip is released.
         if self.drag.get().is_some() {
             return;
         }
@@ -324,9 +304,6 @@ impl Taskbar {
                 MoveWindow(self.app_view.hwnd().0, 0, 0, width, height, 1);
             }
         }
-        // Browser windows may enter the topmost band during restore and
-        // native-window acceptance. Reassert the switcher's position even
-        // when its geometry did not change.
         unsafe {
             SetWindowPos(
                 self.hwnd,
@@ -363,8 +340,6 @@ impl Taskbar {
             .cloned()
     }
 
-    /// Where a native press selects `key`, or the Desk button, on screen: the
-    /// centre of a laid-out control the root reported.
     fn press_point(&self, key: &str) -> Option<(i32, i32)> {
         let (x, y) = {
             let layout = self.current_layout()?;
@@ -391,7 +366,6 @@ impl Taskbar {
         self.to_screen(x, y)
     }
 
-    /// The centre of a control of the root, in screen pixels.
     fn to_screen(&self, x: f64, y: f64) -> Option<(i32, i32)> {
         let view = self.app_view.hwnd().0;
         if view.is_null() || unsafe { IsWindow(view) } == 0 {
@@ -405,8 +379,6 @@ impl Taskbar {
         (unsafe { ClientToScreen(view, &mut point) } != 0).then_some((point.x, point.y))
     }
 
-    /// The grip in points: what the root reported, or the top of the bar
-    /// until its first report.
     fn grip_rect(&self) -> (f64, f64, f64, f64) {
         let reported = self.reported.borrow();
         reported
@@ -422,9 +394,6 @@ impl Taskbar {
             })
     }
 
-    /// Presses on the grip stay with the host and never reach the root: a
-    /// press drags, and a second press within the double-click time folds.
-    /// Returns whether the message was consumed; `lparam` is a view point.
     fn grip_press(&self, message: u32, lparam: isize) -> bool {
         match message {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -445,8 +414,6 @@ impl Taskbar {
                 self.pressed(x as i32, y as i32);
                 true
             }
-            // A `WS_EX_NOACTIVATE` window is never the foreground window, so
-            // it holds no capture beyond itself: the drag follows the timer.
             WM_MOUSEMOVE if self.drag.get().is_some() => {
                 self.follow();
                 true
@@ -501,7 +468,6 @@ impl Taskbar {
         }
         let (x, y) = (cursor.x - offset.x, cursor.y - offset.y);
         let current = self.rect();
-        // A held grip that did not move leaves the window alone.
         if (current.left, current.top) == (x, y) {
             return;
         }
@@ -518,8 +484,6 @@ impl Taskbar {
         }
     }
 
-    /// Each timer tick while the grip is held: follow the cursor, and dock
-    /// once the button is up.
     fn drag_tick(&self) {
         if self.drag.get().is_none()
             || (unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } as u16 & 0x8000) == 0
@@ -530,7 +494,6 @@ impl Taskbar {
         }
     }
 
-    /// Ends a drag, if any, and docks the bar.
     fn end_drag(&self) {
         self.down.set(false);
         if self.drag.take().is_some() {
@@ -555,16 +518,12 @@ impl Drop for Taskbar {
     }
 }
 
-/// The NSH view of the bar with the host's grip handling in front of it.
 unsafe extern "system" fn view_proc(
     hwnd: HWND,
     message: u32,
     wparam: usize,
     lparam: isize,
 ) -> isize {
-    // The shared root gives its view the keyboard on a press. A
-    // non-activating panel on macOS never becomes key; here the press hands
-    // the keyboard back to the window that had it.
     let press = matches!(
         message,
         WM_LBUTTONDOWN
@@ -656,7 +615,6 @@ unsafe extern "system" fn host_window_proc(
             }
             0
         }
-        // The bar keeps its place and its size in points at the new scale.
         WM_DPICHANGED => {
             if let Some(bar) = bar() {
                 bar.layout();
@@ -670,7 +628,6 @@ unsafe extern "system" fn host_window_proc(
 fn register_host_class() {
     let class_name = wide(HOST_CLASS);
     let class = WNDCLASSW {
-        // A frameless window has no system shadow of its own.
         style: CS_DROPSHADOW,
         lpfnWndProc: Some(host_window_proc),
         hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
@@ -680,7 +637,6 @@ fn register_host_class() {
     unsafe { RegisterClassW(&class) };
 }
 
-/// The screen point of a control the root reported, for native presses.
 pub(super) fn press_point(shell: &Shell, key: &str) -> Option<(i32, i32)> {
     shell
         .taskbar
@@ -690,7 +646,6 @@ pub(super) fn press_point(shell: &Shell, key: &str) -> Option<(i32, i32)> {
         .press_point(key)
 }
 
-/// The work area of the bar's monitor, in points.
 pub(super) fn work_area_of(shell: &Shell) -> Option<cef::Rect> {
     let taskbar = shell.taskbar.borrow();
     let bar = taskbar.as_ref().map(Rc::clone)?;
@@ -810,7 +765,6 @@ pub(super) fn sync(shell: &Shell) {
     }
 }
 
-/// Keeps the bounds the root reported, for native presses and the grip.
 pub(super) fn apply_layout(shell: &Shell, layout: TaskbarLayout) {
     if let Some(bar) = shell.taskbar.borrow().as_ref().map(Rc::clone) {
         bar.apply_layout(layout);

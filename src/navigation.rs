@@ -10,8 +10,6 @@ pub enum AppTarget {
     Deny,
 }
 
-/// An installed or previewed module currently owns exactly one HTTPS host.
-/// Ordinary pages never inherit its request context during top-level navigation.
 pub fn app_target(host: &str, raw: &str) -> AppTarget {
     use crate::{
         library::DOMAIN,
@@ -81,7 +79,6 @@ pub fn resolve_with(input: &str, provider: Provider) -> Option<String> {
     {
         return Some(url.into());
     }
-    // Local protocols and malformed explicit URLs must not become search terms.
     if Url::parse(input).is_ok() {
         return None;
     }

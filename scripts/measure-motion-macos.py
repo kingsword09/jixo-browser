@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Compare foreground CEF frame cadence during deterministic native resizes."""
-
 import argparse
 import hashlib
 import http.server
@@ -88,8 +86,6 @@ def summarize(result):
     if (result["visible"] != "visible" or len(sizes) < 90 or result["final"] != 1100
             or min(w for _, w in sizes) > 715 or max(w for _, w in sizes) < 1085):
         raise ValueError(f"Incomplete resize sweep, {len(sizes)} events, final width {result['final']}")
-    # Use actual callback wall times, clipped to the viewport changes. Exclude
-    # helper startup and shutdown intervals. Retain each callback interval.
     active = [now for _, now in frames if sizes[0][0] <= now <= sizes[-1][0]]
     gaps = [b-a for a, b in zip(active, active[1:])]
     if len(gaps) < 30 or sum(gaps) < 3200 or min(gaps) < 0:

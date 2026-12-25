@@ -1,4 +1,3 @@
-//! Shared CEF resource pipeline adapter backed by `engine::local`.
 use super::diagnostics;
 use crate::{
     bundle::Bundle,
@@ -65,8 +64,6 @@ wrap_scheme_handler_factory! {
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
             let request = request?;
-            // Reserve the selected application origin in every context. A
-            // browser tab has no asset handle and must never fall back to DNS.
             Some(document(respond_bundle(
                 self.bundle.as_deref(),
                 &CefString::from(&request.method()).to_string(),
@@ -77,9 +74,6 @@ wrap_scheme_handler_factory! {
     }
 }
 
-// CEF's stream loader seeks and fixes the length to the requested interval
-// before consulting response_headers. Only for this context's verified www
-// host, capture Range per request and let Rust resolve it against the real size.
 pub fn range_request(bundle: &Arc<Bundle>, request: &Request) -> Option<ResourceRequestHandler> {
     let header = |name: &str| {
         CefString::from(&request.header_by_name(Some(&CefString::from(name)))).to_string()
@@ -227,7 +221,6 @@ wrap_resource_handler! {
                 if let Some(charset) = self.response.charset() {
                     response.set_charset(Some(&CefString::from(charset)));
                 }
-                // The CEF MIME metadata alone is not exposed in Fetch.headers.
                 for (name, value) in self.response.headers() {
                     response.set_header_by_name(
                         Some(&CefString::from(name)),
@@ -255,7 +248,6 @@ wrap_resource_handler! {
             if length == 0 {
                 return 0;
             }
-            // CEF provides a writable buffer of capacity bytes for this callback.
             unsafe {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, length);
             }

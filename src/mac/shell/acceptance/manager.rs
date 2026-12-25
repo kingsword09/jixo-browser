@@ -1,5 +1,3 @@
-//! Run only in a newly-created, test-only profile. The first chooser is a
-//! real AppKit panel. Subsequent selections originate from the local fixture.
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::current;
 use cef::*;
@@ -29,7 +27,6 @@ fn drive_picker(root: Option<&std::path::Path>) -> bool {
                 println!("Native fixture directory requested");
                 return true;
             }
-            // This is the package chooser owned by this temporary process.
             unsafe {
                 panel.cancel(None);
             }

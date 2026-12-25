@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Use native mouse events to drag only a foreground, disposable notes fixture."""
-
 import argparse
 import http.server
 from pathlib import Path

@@ -1,10 +1,3 @@
-//! Windows NSH desktop-window bridge and CEF native component host.
-//!
-//! NSH owns every visible top-level window, including hidden-titlebar non-client
-//! layout, caption buttons, drag/resize hit testing and fullscreen transitions.
-//! This module only keeps the CEF child HWND attached to the viewport and
-//! bridges surface lifecycle commands through the NSH host channel.
-
 use super::{Action, Controls, Shell, current};
 use crate::engine::cef::diagnostics;
 use cef::*;
@@ -43,7 +36,6 @@ use windows_sys::Win32::{
 };
 
 thread_local! {
-    /// Visible NSH window HWNDs are learned when NSH adopts the CEF container.
     static HOSTS: RefCell<std::collections::HashMap<isize, Weak<Surface>>> = RefCell::default();
 }
 
@@ -229,9 +221,6 @@ impl NativeComponent for CefViewComponent {
             return;
         };
         if let Some(placement) = at {
-            // NSH already adopts, positions, clips and regions this HWND.
-            // `window_placed` is a notification only. The CEF child is sized
-            // from the adopted container's client area below.
             surface.window.set_placement_scale(placement.scale);
             let client = surface.window.client_size();
             let owner = unsafe { GetParent(self.container) };
@@ -309,8 +298,6 @@ impl HostWindow {
             return;
         }
         if !self.post_action("close_approved") {
-            // Keep approval pending when the host channel is unavailable so a
-            // later lifecycle callback can retry the approval.
             self.close_approval_sent.set(false);
         }
     }
@@ -322,8 +309,6 @@ impl HostWindow {
         self.visible.set(false);
     }
 
-    /// Allow the CEF close callback to issue the next NSH close request after
-    /// a prior request entered the deferred `can_close_in` path.
     pub fn retry_close_after_deferred_cef_close(&self) {
         if !self.closed.get() && !self.close_approval_sent.get() {
             self.close_request_sent.set(false);
@@ -691,8 +676,6 @@ impl Surface {
                     .collect()
             })
             .unwrap_or_default();
-        // Release the tabs borrow before any Win32 or CEF call. These calls
-        // may synchronously re-enter Shell and borrow the tab set again.
         for (browser, visible) in views {
             self.sync_browser_view(&browser, visible);
         }
@@ -764,13 +747,6 @@ impl Surface {
         }
     }
     pub fn stop_nsh(&self, remaining_surfaces: usize) {
-        // `window_gone` runs as a Shell UI action on the CEF UI thread. NSH's
-        // stop closes its visible AppWindow instances, but AppView::stop does
-        // not destroy the parent=None engine host HWND. Destroy that hidden
-        // host behind NSH's dispatcher stop message while sibling surfaces
-        // remain alive. For the final surface, queue it until the last CEF
-        // browser closes so NSH's thread-wide window counter cannot post
-        // WM_QUIT before CEF shutdown completes.
         self.app_view.stop();
         let already_disposed = self.hidden_host_disposed.replace(true);
         let hwnd = self.app_view.hwnd().0;
@@ -835,8 +811,6 @@ mod lifecycle_tests {
             close_action(true, false, request_sent, false),
             CloseAction::Noop
         );
-        // CEF completion resets the request gate, allowing the continuation
-        // to send a fresh request which can then be approved.
         request_sent = false;
         assert_eq!(
             close_action(true, false, request_sent, false),

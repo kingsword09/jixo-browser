@@ -1,4 +1,3 @@
-// Retained by the host as an opaque per-document object. No window property.
 (() => {
   const ports = new Map();
   let next = 1;
@@ -34,8 +33,6 @@
   async function read(entry) {
     if (entry.waiting) throw new Error("A read is already pending");
     if (entry.queue.length) return encode(entry.queue.shift());
-    // Only start a port when the host first reads it. A fresh port can be
-    // transferred with its browser-owned queue intact.
     const event = await new Promise((resolve, reject) => {
       function finish(value, error) {
         clearTimeout(timer);

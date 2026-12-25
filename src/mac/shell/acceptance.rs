@@ -1,5 +1,3 @@
-//! Runs only with the isolated loopback navigation fixture. No debugging port,
-//! web-exposed host commands or global macOS input permissions are required.
 mod bundle;
 pub(super) mod javascript;
 mod manager;
@@ -34,8 +32,6 @@ fn click(browser: &Browser, x: i32, y: i32) {
     }
 }
 
-// Resolve the actual target in the rendered document after two animation
-// frames. Title notification alone is too early to dispatch a mouse event.
 fn click_local_link(
     shell: &Shell,
     browser: &Browser,
@@ -94,7 +90,6 @@ fn cancel_fixture_dialog() -> bool {
                 .to_string()
                 .starts_with("jixo-dialog-fixture")
         {
-            // The disposable test process owns this panel. AppKit accepts nil as sender.
             unsafe {
                 panel.cancel(None);
             }
@@ -223,7 +218,6 @@ impl Driver {
                 && title == "nav-retained"
                 && browser.can_go_back() != 0 =>
             {
-                // The entire loopback page is a target=_blank anchor.
                 click(&browser, 32, 32);
                 self.advance();
             }

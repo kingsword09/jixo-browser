@@ -1,5 +1,3 @@
-// AppKit-only control. Match the two tested frame sizes and live window
-// counts. This disposable process has no browser, network or persistent data.
 import AppKit
 
 let app = NSApplication.shared

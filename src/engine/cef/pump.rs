@@ -1,29 +1,15 @@
-//! Shared CEF external message pump scheduler (`Settings { external_message_pump: 1 }`).
-//!
-//! `BrowserProcessHandler::on_schedule_message_pump_work` may fire from any CEF
-//! thread and can even re-enter synchronously while `cef::do_message_loop_work()`
-//! is executing on the UI/main thread. This state machine coalesces concurrent
-//! and overlapping requests into deterministic native scheduling actions.
-
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
 
-/// Upper bound matching Chromium/CEF's `kMaxTimerDelay` so timers never wait
-/// indefinitely when Chromium asks for a long idle pause.
 pub const MAX_DELAY_MS: u64 = 1000 / 30;
 
-/// What the platform host loop should do after recording a pump event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PumpAction {
-    /// No new dispatch or timer change is required.
     Noop,
-    /// Schedule immediate work on the main/UI thread (`delay_ms <= 0`).
     DispatchImmediate,
-    /// Schedule (or reschedule) a main/UI-thread timer for `Duration`.
     ScheduleTimer(Duration),
-    /// Cancel any outstanding timer because pumping stopped.
     CancelAll,
 }
 
@@ -36,7 +22,6 @@ struct PumpState {
     deferred_delay_ms: Option<i64>,
 }
 
-/// Thread-safe external message pump coordinator shared by macOS and Windows hosts.
 pub struct ExternalMessagePump {
     state: Mutex<PumpState>,
 }
@@ -57,7 +42,6 @@ impl ExternalMessagePump {
         }
     }
 
-    /// Record a request from `BrowserProcessHandler::on_schedule_message_pump_work`.
     pub fn schedule(&self, delay_ms: i64) -> PumpAction {
         self.schedule_at(delay_ms, Instant::now())
     }
@@ -68,8 +52,6 @@ impl ExternalMessagePump {
             return PumpAction::Noop;
         }
         if state.in_work {
-            // Defer rescheduling until the current `do_message_loop_work` returns
-            // so we never re-enter CEF synchronously or spin tightly.
             state.deferred_delay_ms = Some(match state.deferred_delay_ms {
                 Some(prev) => prev.min(delay_ms),
                 None => delay_ms,
@@ -79,8 +61,6 @@ impl ExternalMessagePump {
         Self::plan_locked(&mut state, delay_ms, now)
     }
 
-    /// Enter a main-thread work turn triggered by either immediate dispatch or timer.
-    /// Returns `false` if pumping is inactive or already executing (`in_work`).
     pub fn begin_work(&self, from_timer: bool) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !state.active || state.in_work {
@@ -93,8 +73,6 @@ impl ExternalMessagePump {
         true
     }
 
-    /// Finish a main-thread work turn after `cef::do_message_loop_work()` returns
-    /// and compute the next scheduling action (if any).
     pub fn end_work(&self) -> PumpAction {
         self.end_work_at(Instant::now())
     }
@@ -114,7 +92,6 @@ impl ExternalMessagePump {
         PumpAction::Noop
     }
 
-    /// Disable future pump scheduling prior to `cef::shutdown()`.
     pub fn stop(&self) -> PumpAction {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.active = false;
@@ -138,12 +115,10 @@ impl ExternalMessagePump {
                 return PumpAction::Noop;
             }
             state.immediate_queued = true;
-            // Clear any slower timer since immediate work will supersede it.
             state.timer_deadline = None;
             return PumpAction::DispatchImmediate;
         }
         if state.immediate_queued {
-            // An immediate dispatch is already pending, which is strictly earlier.
             return PumpAction::Noop;
         }
         let clamped = (delay_ms as u64).clamp(1, MAX_DELAY_MS);
@@ -174,7 +149,6 @@ mod tests {
 
         assert!(pump.begin_work(false));
         assert!(!pump.begin_work(false));
-        // Re-entrant requests during work are deferred and folded to minimum delay.
         assert_eq!(pump.schedule_at(25, t0), PumpAction::Noop);
         assert_eq!(pump.schedule_at(0, t0), PumpAction::Noop);
         assert_eq!(pump.end_work_at(t0), PumpAction::DispatchImmediate);
@@ -189,14 +163,11 @@ mod tests {
             pump.schedule_at(500, t0),
             PumpAction::ScheduleTimer(Duration::from_millis(MAX_DELAY_MS))
         );
-        // Slower timer is ignored.
         assert_eq!(pump.schedule_at(100, t0), PumpAction::Noop);
-        // Earlier timer tightens deadline.
         assert_eq!(
             pump.schedule_at(8, t0),
             PumpAction::ScheduleTimer(Duration::from_millis(8))
         );
-        // Immediate request overrides pending timer.
         assert_eq!(pump.schedule_at(0, t0), PumpAction::DispatchImmediate);
 
         assert!(pump.begin_work(false));

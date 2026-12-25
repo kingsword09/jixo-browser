@@ -1,5 +1,3 @@
-// Test-only. Restrict capture to the supplied fixture process on the main
-// display. Read WindowServer timestamps only. No image data leaves the stream.
 import AppKit
 import ScreenCaptureKit
 

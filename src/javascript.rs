@@ -1,4 +1,3 @@
-//! Host-side result contract used by DWebViewEngine.desktop.kt.
 use serde_json::Value;
 
 pub type Outcome = Result<String, String>;

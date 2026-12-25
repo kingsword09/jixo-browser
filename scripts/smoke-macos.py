@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Verify a sandboxed CEF renderer, its page frames and orderly host exit."""
-
 import argparse
 import base64
 import hashlib
@@ -161,7 +159,6 @@ if (bytes[0] + bytes[1] === 42) {
 </script>"""
             self.respond(200, "text/html", page)
         elif self.path == "/verified":
-            # Keep the renderer alive long enough for the host process check.
             self.server.renderer_ready.set()
             if self.server.renderer_observed.wait(5):
                 self.respond(200, "text/plain", b"ok")
@@ -224,7 +221,6 @@ def verify_library(profile, port):
 
 def verify_routes(profile, port, visits):
     expected = ["/routes/start", "/routes/second?arg=a%2Bb&value=42", "/routes/third", "/routes/fourth"]
-    # Back may hit the in-memory page cache or issue one more request.
     assert visits[-2:] == ["/routes/private", "/routes/inherited"], visits
     assert visits[:-2] in (expected, expected + ["/routes/third"]), visits
     db = sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True)

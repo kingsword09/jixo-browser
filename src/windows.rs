@@ -1,5 +1,3 @@
-//! NSH owns the visible desktop windows. The Windows host pumps CEF on the
-//! same UI thread and presents each browser in its native viewport.
 use crate::engine::cef::diagnostics;
 use cef::*;
 use jixo_browser::{
@@ -377,10 +375,6 @@ fn run_with_arguments(
             thread_per_monitor_v2,
         )
     };
-    // CEF re-launches this executable for renderer and utility processes.
-    // Establish DPI awareness before dispatch because CEF may set its own
-    // awareness context while initializing a browser or subprocess process.
-    // Subprocesses must still be dispatched before taking the instance lock.
     let subprocess = arguments
         .iter()
         .any(|argument| argument.starts_with("--type="));
@@ -409,9 +403,6 @@ fn run_with_arguments(
     let Some(_instance_guard) = SingleInstance::acquire(&arguments)? else {
         return Ok(0);
     };
-    // A second ordinary launch must reach the application mutex before CEF
-    // initializes. CEF can otherwise fail its own process startup first and
-    // prevent us from activating the already-running browser window.
     let process_code = cef::execute_process(Some(args.as_main_args()), None, sandbox_info.cast());
     if process_code >= 0 {
         let code = u8::try_from(process_code).unwrap_or(1);
@@ -496,9 +487,6 @@ fn run_with_arguments(
         sandbox_info.cast(),
     ) == 0
     {
-        // CEF may request a browser-process restart while acquiring the
-        // profile lock. Match the native CEF entry-point contract and return
-        // its requested exit code to the process that launched this copy.
         let code = cef::get_exit_code();
         diagnostics::record("cef.initialize.exit", json!({"code": code}));
         eprintln!("CEF initialization requested process exit {code}");
@@ -547,10 +535,6 @@ impl SingleInstance {
             }));
         }
 
-        // CEF's first GUI process may return an auto-deelevation exit code and
-        // immediately relaunch this entry point with this switch. Give its
-        // parent a brief handoff window to release the mutex before treating
-        // the relaunch as a second user launch.
         let relaunch = arguments
             .iter()
             .any(|argument| argument == "--do-not-de-elevate");
@@ -644,13 +628,6 @@ fn activate_running_instance() {
     }
 }
 
-/// Called by CEF's official Windows GUI bootstrap after it has prepared the
-/// sandbox and loaded the matching CEF runtime.
-///
-/// # Safety
-///
-/// The official CEF bootstrap must provide the process instance and a null or
-/// valid sandbox-info pointer that remains alive for this process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn RunWinMain(
     _instance: windows_sys::Win32::Foundation::HINSTANCE,
@@ -659,9 +636,6 @@ pub unsafe extern "C" fn RunWinMain(
     sandbox_info: *mut std::ffi::c_void,
     _version_info: *const std::ffi::c_void,
 ) -> i32 {
-    // The GUI bootstrap invokes this function from the application's own
-    // process, so Rust's Windows argument decoder sees the complete command
-    // line, including arguments preserved across CEF elevation restarts.
     let arguments = std::env::args().skip(1).collect();
     let args = cef::args::Args::new();
     match run_with_arguments(args, sandbox_info, arguments) {
@@ -679,8 +653,6 @@ fn user_arguments(arguments: Vec<String>) -> impl Iterator<Item = String> {
             argument.as_str(),
             "--no-sandbox"
                 | "--disable-gpu"
-                // The official bootstrap adds this Chromium process switch
-                // while preparing a sandboxed browser process.
                 | "--disable-background-networking"
                 | "--host-resolver-rules"
                 | "--do-not-de-elevate"

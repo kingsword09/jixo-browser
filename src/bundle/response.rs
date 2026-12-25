@@ -1,5 +1,3 @@
-//! Single byte-range reads use indices into the verified immutable asset.
-//! All end offsets here are exclusive, including for ranges ending at EOF.
 use std::{ops::Range, sync::Arc};
 
 #[derive(Clone)]

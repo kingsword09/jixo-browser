@@ -1,5 +1,3 @@
-//! Desktop resources are local to the ordinary profile. App manifests supply
-//! escaped text only. Their markup, URLs and scripts never enter the launcher.
 use super::{BROWSER, BUILT_INS, JMM, Registry, Response, escape, json_response};
 use serde_json::Value;
 use std::fmt::Write;
@@ -75,7 +73,10 @@ impl Registry {
             )
             .unwrap();
         }
-        include_str!("../../assets/desk.html").replace("<!--grid-->", &grid)
+        include_str!("../../assets/desk.html").replace(
+            r#"<div class="grid"></div>"#,
+            &format!(r#"<div class="grid">{grid}</div>"#),
+        )
     }
 }
 

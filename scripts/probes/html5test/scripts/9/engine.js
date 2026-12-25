@@ -20,7 +20,6 @@ Test9 = (function () {
 
     var testsuite = [
 
-        /* doctype */
 
         function (results) {
             results.addItem({
@@ -30,7 +29,6 @@ Test9 = (function () {
         },
 
 
-        /* tokenizer */
 
         function (results) {
             var result = true;
@@ -104,7 +102,6 @@ Test9 = (function () {
         },
 
 
-        /* tree builder */
 
         function (results) {
             var result = true;
@@ -172,7 +169,6 @@ Test9 = (function () {
         },
 
 
-        /* svg in html */
 
         function (results) {
             var e = document.createElement('div');
@@ -186,7 +182,6 @@ Test9 = (function () {
         },
 
 
-        /* svg in html */
 
         function (results) {
             var e = document.createElement('div');
@@ -199,7 +194,6 @@ Test9 = (function () {
             });
         },
 
-        /* dataset */
 
         function (results) {
             var element = document.createElement('div');
@@ -211,7 +205,6 @@ Test9 = (function () {
             });
         },
 
-        /* mathml support */
 
         function (results) {
             var element = document.createElement('div');
@@ -228,7 +221,6 @@ Test9 = (function () {
         },
 
 
-        /* section, nav, article, header and footer */
 
         function (results) {
             var elements = 'section nav article aside header footer'.split(' ');
@@ -259,7 +251,6 @@ Test9 = (function () {
         },
 
 
-        /* main, figure and figcaption */
 
         function (results) {
             var elements = 'main figure figcaption'.split(' ');
@@ -289,7 +280,6 @@ Test9 = (function () {
         },
 
 
-        /* ol grouping */
 
         function (results) {
             results.addItem({
@@ -300,7 +290,6 @@ Test9 = (function () {
         },
 
 
-        /* a download */
 
         function (results) {
             results.addItem({
@@ -310,7 +299,6 @@ Test9 = (function () {
         },
 
 
-        /* a ping */
 
         function (results) {
             results.addItem({
@@ -320,7 +308,6 @@ Test9 = (function () {
         },
 
 
-        /* a relList */
 
         function (results) {
             results.addItem({
@@ -330,7 +317,6 @@ Test9 = (function () {
         },
 
 
-        /* mark element */
 
         function (results) {
             var passed = false;
@@ -355,7 +341,6 @@ Test9 = (function () {
         },
 
 
-        /* ruby, rt, rp element */
 
         function (results) {
             var container = document.createElement('div');
@@ -385,7 +370,6 @@ Test9 = (function () {
         },
 
 
-        /* time element */
 
         function (results) {
             var passed = false;
@@ -407,7 +391,6 @@ Test9 = (function () {
         },
 
 
-        /* data element */
 
         function (results) {
             var passed = false;
@@ -429,7 +412,6 @@ Test9 = (function () {
         },
 
 
-        /* wbr element */
 
         function (results) {
             var passed = false;
@@ -451,7 +433,6 @@ Test9 = (function () {
         },
 
 
-        /* details element */
 
         function (results) {
             var passed = false;
@@ -477,7 +458,6 @@ Test9 = (function () {
         },
 
 
-        /* summary element */
 
         function (results) {
             var passed = false;
@@ -501,7 +481,6 @@ Test9 = (function () {
             });
         },
 
-        /* dialog element */
 
         function (results) {
             var passed = false;
@@ -523,7 +502,6 @@ Test9 = (function () {
         },
 
 
-        /* hidden attribute */
 
         function (results) {
             results.addItem({
@@ -532,7 +510,6 @@ Test9 = (function () {
             });
         },
 
-        /* translate attribute */
 
         function (results) {
             results.addItem({
@@ -541,7 +518,6 @@ Test9 = (function () {
             });
         },
 
-        /* accessKey attribute */
 
         function (results) {
             results.addItem({
@@ -550,7 +526,6 @@ Test9 = (function () {
             });
         },
 
-        /* accessKeyLabel attribute */
 
         function (results) {
             results.addItem({
@@ -559,7 +534,6 @@ Test9 = (function () {
             });
         },
 
-        /* outerHTML property */
 
         function (results) {
             results.addItem({
@@ -569,7 +543,6 @@ Test9 = (function () {
         },
 
 
-        /* insertAdjacentHTML property */
 
         function (results) {
             results.addItem({
@@ -579,7 +552,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=text */
 
         function (results) {
             var element = createInput('text');
@@ -596,7 +568,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=search */
 
         function (results) {
             var element = createInput('search');
@@ -608,7 +579,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=tel */
 
         function (results) {
             var element = createInput('tel');
@@ -620,7 +590,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=url */
 
         function (results) {
             var element = createInput('url');
@@ -648,7 +617,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=email */
 
         function (results) {
             var element = createInput('email');
@@ -676,7 +644,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=date, month, week, time, datetime and datetime-local */
 
         function (results) {
             var types = ['date', 'month', 'week', 'time', 'datetime', 'datetime-local'];
@@ -695,7 +662,7 @@ Test9 = (function () {
 
                 results.addItem({
                     key: 'form.' + types[t] + '.ui',
-                    passed: minimal && sanitization 	// Testing UI reliably is not possible, so we assume if sanitization is support we also have a UI and use the blacklist to make corrections
+                    passed: minimal && sanitization
                 });
 
                 results.addItem({
@@ -743,7 +710,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=number, range */
 
         function (results) {
             var types = ['number', 'range'];
@@ -775,7 +741,7 @@ Test9 = (function () {
 
                 results.addItem({
                     key: 'form.' + types[t] + '.ui',
-                    passed: minimal && sanitization		// Testing UI reliably is not possible, so we assume if sanitization is support we also have a UI and use the blacklist to make corrections
+                    passed: minimal && sanitization
                 });
 
                 results.addItem({
@@ -823,7 +789,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=color */
 
         function (results) {
             var element = createInput('color');
@@ -838,7 +803,7 @@ Test9 = (function () {
 
             results.addItem({
                 key: 'form.color.ui',
-                passed: sanitization		// Testing UI reliably is not possible, so we assume if sanitization is support we also have a UI and use the blacklist to make corrections
+                passed: sanitization
             });
 
             results.addItem({
@@ -848,7 +813,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=checkbox */
 
         function (results) {
             var element = createInput('checkbox');
@@ -865,7 +829,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=image */
 
         function (results) {
             var element = createInput('image');
@@ -897,7 +860,6 @@ Test9 = (function () {
         },
 
 
-        /* input type=file */
 
         function (results) {
             var element = createInput('file');
@@ -914,7 +876,6 @@ Test9 = (function () {
         },
 
 
-        /* textarea */
 
         function (results) {
             var element = document.createElement('textarea');
@@ -947,7 +908,6 @@ Test9 = (function () {
         },
 
 
-        /* select */
 
         function (results) {
             var element = document.createElement('select');
@@ -970,7 +930,6 @@ Test9 = (function () {
         },
 
 
-        /* fieldset */
 
         function (results) {
             var element = document.createElement('fieldset');
@@ -998,7 +957,6 @@ Test9 = (function () {
         },
 
 
-        /* datalist */
 
         function (results) {
             var passed = false;
@@ -1027,7 +985,6 @@ Test9 = (function () {
         },
 
 
-        /* keygen */
 
         function (results) {
             var element = document.createElement('div');
@@ -1056,7 +1013,6 @@ Test9 = (function () {
         },
 
 
-        /* output */
 
         function (results) {
             var passed = false;
@@ -1078,7 +1034,6 @@ Test9 = (function () {
         },
 
 
-        /* progress */
 
         function (results) {
             var passed = false;
@@ -1100,7 +1055,6 @@ Test9 = (function () {
         },
 
 
-        /* meter */
 
         function (results) {
             var passed = false;
@@ -1122,7 +1076,6 @@ Test9 = (function () {
         },
 
 
-        /* pattern and required properties */
 
         function (results) {
             var element = document.createElement('input');
@@ -1138,7 +1091,6 @@ Test9 = (function () {
         },
 
 
-        /* control property on labels */
 
         function (results) {
             var field = document.createElement('input');
@@ -1159,7 +1111,6 @@ Test9 = (function () {
         },
 
 
-        /* form attribute on input */
 
         function (results) {
             var element = document.createElement('div');
@@ -1175,7 +1126,6 @@ Test9 = (function () {
         },
 
 
-        /* formAction, formEnctype, formMethod, formNoValidate and formTarget properties */
 
         function (results) {
             var props = 'formAction formEnctype formMethod formNoValidate formTarget'.split(' ');
@@ -1191,7 +1141,6 @@ Test9 = (function () {
         },
 
 
-        /* labels property on input */
 
         function (results) {
             var element = document.createElement('input');
@@ -1212,7 +1161,6 @@ Test9 = (function () {
         },
 
 
-        /* autofocus */
 
         function (results) {
             var element = document.createElement('input');
@@ -1224,7 +1172,6 @@ Test9 = (function () {
         },
 
 
-        /* autocomplete, placeholder, multiple and dirName properties */
 
         function (results) {
             var element = document.createElement('input');
@@ -1241,16 +1188,11 @@ Test9 = (function () {
         },
 
 
-        /* valid, invalid, optional, required, in-range, out-of-range, read-write and read-only css selectors */
 
         function (results) {
             var selectors = "valid invalid optional required in-range out-of-range read-write read-only".split(" ");
             var passed = [NO | UNKNOWN, NO | UNKNOWN, NO | UNKNOWN, NO | UNKNOWN, NO | UNKNOWN, NO | UNKNOWN, NO | UNKNOWN, NO | UNKNOWN];
 
-			/*  At this time we are not testing enabled, disabled, checked and indeterminate,
-				because these selectors are part of the CSS 3 Selector specification and
-				universally implemented, see http://www.css3.info/selectors-test/
-			*/
 
             if ('querySelector' in document) {
                 var element = document.createElement('input');
@@ -1353,7 +1295,6 @@ Test9 = (function () {
         },
 
 
-        /* oninput, onchange and oninvalid events */
 
         function (results) {
             var inputItem = results.addItem({
@@ -1422,7 +1363,6 @@ Test9 = (function () {
         },
 
 
-        /* checkValidity property */
 
         function (results) {
             results.addItem({
@@ -1431,7 +1371,6 @@ Test9 = (function () {
             });
         },
 
-        /* reportValidity property */
 
         function (results) {
             results.addItem({
@@ -1441,7 +1380,6 @@ Test9 = (function () {
         },
 
 
-        /* noValidate property */
 
         function (results) {
             results.addItem({
@@ -1451,7 +1389,6 @@ Test9 = (function () {
         },
 
 
-        /* microdata */
 
         function (results) {
             var container = document.createElement('div');
@@ -1462,13 +1399,10 @@ Test9 = (function () {
             var property = document.getElementById('microdataProperty');
             var passed = true;
 
-            // Check the element that contains the property
             passed = passed && !!('itemValue' in property) && property.itemValue == 'Elizabeth';
 
-            // Check the element that is the item
             passed = passed && !!('properties' in item) && item.properties['name'][0].itemValue == 'Elizabeth';
 
-            // Check the getItems method
             if (!!document.getItems) {
                 var user = document.getItems('http://example.net/user')[0];
                 passed = passed && user.properties['name'][0].itemValue == 'Elizabeth';
@@ -1483,7 +1417,6 @@ Test9 = (function () {
         },
 
 
-        /* geolocation */
 
         function (results) {
             results.addItem({
@@ -1493,7 +1426,6 @@ Test9 = (function () {
         },
 
 
-        /* device orientation */
 
         function (results) {
             results.addItem({
@@ -1503,7 +1435,6 @@ Test9 = (function () {
         },
 
 
-        /* device motion */
 
         function (results) {
             results.addItem({
@@ -1513,7 +1444,6 @@ Test9 = (function () {
         },
 
 
-        /* generic sensor api */
 
         function (results) {
             results.addItem({
@@ -1560,7 +1490,6 @@ Test9 = (function () {
         },
 
 
-        /* web bluetooth */
 
         function (results) {
             results.addItem({
@@ -1570,7 +1499,6 @@ Test9 = (function () {
         },
 
 
-        /* web usb */
 
         function (results) {
             results.addItem({
@@ -1580,7 +1508,6 @@ Test9 = (function () {
         },
 
 
-        /* web nfc */
 
         function (results) {
             results.addItem({
@@ -1590,7 +1517,6 @@ Test9 = (function () {
         },
 
 
-        /* fullscreen */
 
         function (results) {
             results.addItem({
@@ -1600,7 +1526,6 @@ Test9 = (function () {
         },
 
 
-        /* notifications */
 
         function (results) {
             results.addItem({
@@ -1610,7 +1535,6 @@ Test9 = (function () {
         },
 
 
-        /* getUserMedia */
 
         function (results) {
             results.addItem({
@@ -1620,7 +1544,6 @@ Test9 = (function () {
         },
 
 
-        /* getDisplayMedia */
 
         function (results) {
             results.addItem({
@@ -1630,7 +1553,6 @@ Test9 = (function () {
         },
 
 
-        /* enumerateDevices */
 
         function (results) {
             results.addItem({
@@ -1640,7 +1562,6 @@ Test9 = (function () {
         },
 
 
-        /* getGamepads */
 
         function (results) {
             results.addItem({
@@ -1650,7 +1571,6 @@ Test9 = (function () {
         },
 
 
-        /* pointerLock */
 
         function (results) {
             results.addItem({
@@ -1660,7 +1580,6 @@ Test9 = (function () {
         },
 
 
-        /* pointerevents */
 
         function (results) {
             results.addItem({
@@ -1670,7 +1589,6 @@ Test9 = (function () {
         },
 
 
-        /* beacon */
 
         function (results) {
             results.addItem({
@@ -1680,7 +1598,6 @@ Test9 = (function () {
         },
 
 
-        /* eventSource */
 
         function (results) {
             results.addItem({
@@ -1690,7 +1607,6 @@ Test9 = (function () {
         },
 
 
-        /* fetch */
 
         function (results) {
             results.addItem({
@@ -1700,7 +1616,6 @@ Test9 = (function () {
         },
 
 
-        /* xmlhttprequest upload */
 
         function (results) {
             results.addItem({
@@ -1710,7 +1625,6 @@ Test9 = (function () {
         },
 
 
-        /* xmlhttprequest response text */
 
         function (results) {
             var item = results.addItem({
@@ -1732,7 +1646,7 @@ Test9 = (function () {
                     passed = false;
 
                     try {
-                        passed = !!(this.responseText); // && this.responseText == '<title>&amp;&<</title>');
+                        passed = !!(this.responseText);
                     } catch (e) {
                     }
 
@@ -1754,7 +1668,6 @@ Test9 = (function () {
         },
 
 
-        /* xmlhttprequest response document */
 
         function (results) {
             var item = results.addItem({
@@ -1798,7 +1711,6 @@ Test9 = (function () {
         },
 
 
-        /* xmlhttprequest response array */
 
         function (results) {
             var item = results.addItem({
@@ -1842,7 +1754,6 @@ Test9 = (function () {
         },
 
 
-        /* xmlhttprequest response blob */
 
         function (results) {
             var item = results.addItem({
@@ -1886,7 +1797,6 @@ Test9 = (function () {
         },
 
 
-        /* websockets */
 
         function (results) {
             var websocket = window.WebSocket || window.MozWebSocket;
@@ -1900,7 +1810,6 @@ Test9 = (function () {
         },
 
 
-        /* binary websockets */
 
         function (results) {
             var passed = false;
@@ -1925,7 +1834,6 @@ Test9 = (function () {
         },
 
 
-        /* WebRTC */
 
         function (results) {
             results.addItem({
@@ -1935,7 +1843,6 @@ Test9 = (function () {
         },
 
 
-        /* ObjectRTC */
 
         function (results) {
             results.addItem({
@@ -1945,7 +1852,6 @@ Test9 = (function () {
         },
 
 
-        /* Datachannel */
 
         function (results) {
             var passed = false;
@@ -1963,7 +1869,6 @@ Test9 = (function () {
         },
 
 
-        /* MediaRecorder */
 
         function (results) {
             results.addItem({
@@ -1974,7 +1879,6 @@ Test9 = (function () {
 
 
 
-        /* Draggable */
 
         function (results) {
             results.addItem({
@@ -1984,7 +1888,6 @@ Test9 = (function () {
         },
 
 
-        /* Dropzone */
 
         function (results) {
             var element = document.createElement('div');
@@ -1996,14 +1899,10 @@ Test9 = (function () {
         },
 
 
-        /* Drag and drop events */
 
         function (results) {
             var passed = 'draggable' in document.createElement('div')
 
-			/* We need to check if the draggable attribute is supported, because older versions of IE do
-			   support the incompatible versions of the events below. IE 9 and up do support the HTML5
-			   events in combination with the draggable attribute */
 
 
             results.addItem({
@@ -2043,7 +1942,6 @@ Test9 = (function () {
         },
 
 
-        /* contentEditable */
 
         function (results) {
             results.addItem({
@@ -2053,7 +1951,6 @@ Test9 = (function () {
         },
 
 
-        /* isContentEditable */
 
         function (results) {
             results.addItem({
@@ -2063,7 +1960,6 @@ Test9 = (function () {
         },
 
 
-        /* designMode */
 
         function (results) {
             results.addItem({
@@ -2073,7 +1969,6 @@ Test9 = (function () {
         },
 
 
-        /* execCommand and queryCommand API */
 
         function (results) {
             results.addItem({
@@ -2108,7 +2003,6 @@ Test9 = (function () {
         },
 
 
-        /* read-write and read-only selectors */
 
         function (results) {
             var selectors = "read-write read-only".split(" ");
@@ -2159,7 +2053,6 @@ Test9 = (function () {
         },
 
 
-        /* ClipboardEvent */
 
         function (results) {
             results.addItem({
@@ -2169,7 +2062,6 @@ Test9 = (function () {
         },
 
 
-        /* spellcheck */
 
         function (results) {
             results.addItem({
@@ -2179,7 +2071,6 @@ Test9 = (function () {
         },
 
 
-        /* link rel=dns-prefetch */
 
         function (results) {
             var link = document.createElement('link');
@@ -2191,7 +2082,6 @@ Test9 = (function () {
         },
 
 
-        /* link rel=prefetch */
 
         function (results) {
             var link = document.createElement('link');
@@ -2203,7 +2093,6 @@ Test9 = (function () {
         },
 
 
-        /* link rel=preconnect */
 
         function (results) {
             var link = document.createElement('link');
@@ -2215,7 +2104,6 @@ Test9 = (function () {
         },
 
 
-        /* link rel=preload */
 
         function (results) {
             var link = document.createElement('link');
@@ -2227,7 +2115,6 @@ Test9 = (function () {
         },
 
 
-        /* webassembly */
 
         function (results) {
             results.addItem({
@@ -2237,7 +2124,6 @@ Test9 = (function () {
         },
 
 
-        /* font loader */
 
         function (results) {
             results.addItem({
@@ -2247,7 +2133,6 @@ Test9 = (function () {
         },
 
 
-        /* performance timing */
 
         function (results) {
             results.addItem({
@@ -2257,7 +2142,6 @@ Test9 = (function () {
         },
 
 
-        /* performance observer */
 
         function (results) {
             results.addItem({
@@ -2267,7 +2151,6 @@ Test9 = (function () {
         },
 
 
-        /* webworker */
 
         function (results) {
             results.addItem({
@@ -2277,7 +2160,6 @@ Test9 = (function () {
         },
 
 
-        /* sharedworker */
 
         function (results) {
             results.addItem({
@@ -2287,7 +2169,6 @@ Test9 = (function () {
         },
 
 
-        /* requestIdleCallback */
 
         function (results) {
             results.addItem({
@@ -2297,7 +2178,6 @@ Test9 = (function () {
         },
 
 
-        /* crypto */
 
         function (results) {
             var passed = NO;
@@ -2315,7 +2195,6 @@ Test9 = (function () {
         },
 
 
-        /* csp 1.0 */
 
         function (results) {
             var passed = false;
@@ -2357,7 +2236,6 @@ Test9 = (function () {
         },
 
 
-        /* csp 1.1 */
 
         function (results) {
             results.addItem({
@@ -2367,7 +2245,6 @@ Test9 = (function () {
         },
 
 
-        /* cors */
 
         function (results) {
             results.addItem({
@@ -2377,7 +2254,6 @@ Test9 = (function () {
         },
 
 
-        /* subresource integrity */
 
         function (results) {
             results.addItem({
@@ -2387,7 +2263,6 @@ Test9 = (function () {
         },
 
 
-        /* postMessage */
 
         function (results) {
             results.addItem({
@@ -2397,7 +2272,6 @@ Test9 = (function () {
         },
 
 
-        /* web authentication */
 
         function (results) {
             results.addItem({
@@ -2407,7 +2281,6 @@ Test9 = (function () {
         },
 
 
-        /* credential management */
 
         function (results) {
             results.addItem({
@@ -2417,7 +2290,6 @@ Test9 = (function () {
         },
 
 
-        /* sandboxed iframe */
 
         function (results) {
             results.addItem({
@@ -2427,7 +2299,6 @@ Test9 = (function () {
         },
 
 
-        /* srcdoc iframe */
 
         function (results) {
             results.addItem({
@@ -2437,7 +2308,6 @@ Test9 = (function () {
         },
 
 
-        /* web payments */
 
         function (results) {
             results.addItem({
@@ -2447,7 +2317,6 @@ Test9 = (function () {
         },
 
 
-        /* history */
 
         function (results) {
             results.addItem({
@@ -2457,7 +2326,6 @@ Test9 = (function () {
         },
 
 
-        /* video element */
 
         function (results) {
             var element = document.createElement('video');
@@ -2468,7 +2336,6 @@ Test9 = (function () {
             });
 
 
-            /* audioTracks property */
 
             results.addItem({
                 key: 'video.audiotracks',
@@ -2476,7 +2343,6 @@ Test9 = (function () {
             });
 
 
-            /* videoTracks property */
 
             results.addItem({
                 key: 'video.videotracks',
@@ -2484,7 +2350,6 @@ Test9 = (function () {
             });
 
 
-            /* subtitles */
 
             results.addItem({
                 key: 'video.subtitle',
@@ -2492,7 +2357,6 @@ Test9 = (function () {
             });
 
 
-            /* poster */
 
             results.addItem({
                 key: 'video.poster',
@@ -2501,77 +2365,65 @@ Test9 = (function () {
         },
 
 
-        /* video codecs */
 
         function (results) {
             var element = document.createElement('video');
 
-            /* mpeg-4 codec */
 
             results.addItem({
                 key: 'video.codecs.mp4.mpeg4',
                 passed: !!element.canPlayType && (canPlayType(element, 'video/mp4; codecs="mp4v.20.8"') || canPlayType(element, 'video/mp4; codecs="mp4v.20.9"') || canPlayType(element, 'video/mp4; codecs="mp4v.20.240"'))
             });
 
-            /* h.264 codec */
 
-            /* I added a workaround for IE9, which only detects H.264 if you also provide an audio codec. Bug filed @ connect.microsoft.com */
 
             results.addItem({
                 key: 'video.codecs.mp4.h264',
                 passed: !!element.canPlayType && (canPlayType(element, 'video/mp4; codecs="avc1.42E01E"') || canPlayType(element, 'video/mp4; codecs="avc1.4D401E"') || canPlayType(element, 'video/mp4; codecs="avc1.64001E"') || canPlayType(element, 'video/mp4; codecs="avc1.64002A"') || canPlayType(element, 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'))
             });
 
-            /* h.265 codec */
 
             results.addItem({
                 key: 'video.codecs.mp4.h265',
                 passed: !!element.canPlayType && (canPlayType(element, 'video/mp4; codecs="hvc1.1.L0.0"') || canPlayType(element, 'video/mp4; codecs="hev1.1.L0.0"') || canPlayType(element, 'video/mp4; codecs="hvc1.1.6.L93.90"') || canPlayType(element, 'video/mp4; codecs="hev1.1.6.L123.B0"') || canPlayType(element, 'video/mp4; codecs="hvc1.1.6.L123.B0"') || canPlayType(element, 'video/mp4; codecs="hev1.1.6.L150.B0"') || canPlayType(element, 'video/mp4; codecs="hev1.1.6.L153.B0"') || canPlayType(element, 'video/mp4; codecs="hvc1.1.6.L150.B0"') || canPlayType(element, 'video/mp4; codecs="hvc1.1.6.L153.B0"'))
             });
 
-            /* h.266 codec */
 
             results.addItem({
                 key: 'video.codecs.mp4.h266',
                 passed: !!element.canPlayType && (canPlayType(element, 'video/mp4; codecs="vvc1.1.L0.CA"') || canPlayType(element, 'video/mp4; codecs="vvi1.1.L0.CA"') || canPlayType(element, 'video/mp4; codecs="vvci.1.L0.CA"') || canPlayType(element, 'video/mp4; codecs="vvc1.1.L0.CQA"') || canPlayType(element, 'video/mp4; codecs="vvc1.1.L1.CQA"') || canPlayType(element, 'video/mp4; codecs="vvc1.1.L51.CQA"'))
             });
 
-            /* evc codec */
 
             results.addItem({
                 key: 'video.codecs.mp4.evc',
                 passed: !!element.canPlayType && (canPlayType(element, 'video/mp4; codecs="evc1.vprf0.vlev123"') || canPlayType(element, 'video/mp4; codecs="evc1.vprf1.vlev153"'))
             });
 
-            /* theora codec */
 
             results.addItem({
                 key: 'video.codecs.ogg.theora',
                 passed: !!element.canPlayType && canPlayType(element, 'video/ogg; codecs="theora"')
             });
 
-            /* vp8 in webm codec */
 
             results.addItem({
                 key: 'video.codecs.webm.vp8',
                 passed: !!element.canPlayType && canPlayType(element, 'video/webm; codecs="vp8"')
             });
 
-            /* vp9 in webm codec */
 
             results.addItem({
                 key: 'video.codecs.webm.vp9',
                 passed: !!element.canPlayType && canPlayType(element, 'video/webm; codecs="vp9"')
             });
 
-            /* av1 in webm codec */
 
             results.addItem({
                 key: 'video.codecs.webm.av1',
                 passed: !!element.canPlayType && (canPlayType(element, 'video/webm; codecs="av01.0.01M.08"') || canPlayType(element, 'video/webm; codecs="av01.0.04M.08"') || canPlayType(element, 'video/webm; codecs="av01.0.05M.08"'))
             });
 
-            /* does codec detection work properly? */
 
             var passed = true;
 
@@ -2609,7 +2461,6 @@ Test9 = (function () {
         },
 
 
-        /* audio element */
 
         function (results) {
             var element = document.createElement('audio');
@@ -2619,14 +2470,12 @@ Test9 = (function () {
                 passed: !!element.canPlayType
             });
 
-            /* loop property */
 
             results.addItem({
                 key: 'audio.loop',
                 passed: 'loop' in element
             });
 
-            /* preload property */
 
             results.addItem({
                 key: 'audio.preload',
@@ -2635,26 +2484,21 @@ Test9 = (function () {
         },
 
 
-        /* audio codecs */
 
         function (results) {
             var element = document.createElement('audio');
 
-            /* pcm codec */
 
             results.addItem({
                 key: 'audio.codecs.pcm',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/wav; codecs="1"') || canPlayType(element, 'audio/wave; codecs="1"'))
             });
 
-            /* mp3 codec */
 
             var r = false;
             if (element.canPlayType) {
                 var t = element.canPlayType('audio/mpeg');
                 if (t == 'maybe') {
-                    // We need to check if the browser really supports playing MP3s by loading one and seeing if the
-                    // loadedmetadata event is triggered... but for now assume it does support it...
                     r = true;
                 } else if (t == 'probably') {
                     r = true;
@@ -2666,91 +2510,78 @@ Test9 = (function () {
                 passed: r
             });
 
-            /* aac codec */
 
             results.addItem({
                 key: 'audio.codecs.aac',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/aac') || canPlayType(element, 'audio/x-aac'))
             });
 
-            /* aac-lc codec (m4a) */
 
             results.addItem({
                 key: 'audio.codecs.m4a.aac',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/m4a; codecs="mp4a.40.2"') || canPlayType(element, 'audio/x-m4a; codecs="mp4a.40.2"'))
             });
 
-            /* aac codec (mp4) */
 
             results.addItem({
                 key: 'audio.codecs.mp4.aac',
                 passed: !!element.canPlayType && canPlayType(element, 'audio/mp4; codecs="mp4a.40.2"')
             });
 
-            /* ac3 codec */
 
             results.addItem({
                 key: 'audio.codecs.mp4.ac3',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/mp4; codecs="ac-3"') || canPlayType(element, 'audio/mp4; codecs="mp4a.a5"'))
             });
 
-            /* enhanced ac3 codec */
 
             results.addItem({
                 key: 'audio.codecs.mp4.ec3',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/mp4; codecs="ec-3"') || canPlayType(element, 'audio/mp4; codecs="mp4a.a6"') || canPlayType(element, 'audio/mp4; codecs="ec+3"'))
             });
 
-            /* ac4 codec */
 
             results.addItem({
                 key: 'audio.codecs.mp4.ac4',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/mp4; codecs="ac-4"') || canPlayType(element, 'audio/mp4; codecs="ac-4.02.02.00"'))
             });
 
-            /* mpeg-h codec */
 
             results.addItem({
                 key: 'audio.codecs.mp4.mhm_x',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/mp4; codecs="mhm1.0x0C"') || canPlayType(element, 'audio/mp4; codecs="mhm1.0x0D"') || canPlayType(element, 'audio/mp4; codecs="mhm2.0x0C"') || canPlayType(element, 'audio/mp4; codecs="mhm2.0x0D"'))
             });
 
-            /* flac codec */
 
             results.addItem({
                 key: 'audio.codecs.flac',
                 passed: !!element.canPlayType && (canPlayType(element, 'audio/flac') || canPlayType(element, 'audio/mp4; codecs="flac"'))
             });
 
-            /* ogg vorbis codec */
 
             results.addItem({
                 key: 'audio.codecs.ogg.vorbis',
                 passed: !!element.canPlayType && canPlayType(element, 'audio/ogg; codecs="vorbis"')
             });
 
-            /* ogg opus codec */
 
             results.addItem({
                 key: 'audio.codecs.ogg.opus',
                 passed: !!element.canPlayType && canPlayType(element, 'audio/ogg; codecs="opus"')
             });
 
-            /* ogg flac codec */
 
             results.addItem({
                 key: 'audio.codecs.ogg.flac',
                 passed: !!element.canPlayType && canPlayType(element, 'audio/ogg; codecs="flac"')
             });
 
-            /* webm vorbis codec */
 
             results.addItem({
                 key: 'audio.codecs.webm.vorbis',
                 passed: !!element.canPlayType && canPlayType(element, 'audio/webm; codecs="vorbis"')
             });
 
-            /* webm opus codec */
 
             results.addItem({
                 key: 'audio.codecs.webm.opus',
@@ -2760,7 +2591,6 @@ Test9 = (function () {
 
 
 
-        /* webaudio */
 
         function (results) {
             results.addItem({
@@ -2770,7 +2600,6 @@ Test9 = (function () {
         },
 
 
-        /* speech recognition */
 
         function (results) {
             results.addItem({
@@ -2780,7 +2609,6 @@ Test9 = (function () {
         },
 
 
-        /* speech synthesis */
 
         function (results) {
             var speechSynthesis = window.speechSynthesis || window.webkitSpeechSynthesis || window.mozSpeechSynthesis || window.oSpeechSynthesis || window.msSpeechSynthesis;
@@ -2814,33 +2642,28 @@ Test9 = (function () {
         },
 
 
-        /* streaming */
 
         function (results) {
             var element = document.createElement('video');
 
-            /* mediasource */
 
             results.addItem({
                 key: 'streaming.mediasource',
                 passed: 'MediaSource' in window ? YES : 'WebKitMediaSource' in window || 'mozMediaSource' in window || 'msMediaSource' in window ? YES | PREFIX : NO
             });
 
-            /* eme */
 
             results.addItem({
                 key: 'streaming.eme',
                 passed: 'setMediaKeys' in element ? YES : 'webkitAddKey' in element || 'webkitSetMediaKeys' in element || 'mozSetMediaKeys' in element || 'msSetMediaKeys' in element ? YES | PREFIX : NO
             });
 
-            /* dash streaming */
 
             results.addItem({
                 key: 'streaming.type.dash',
                 passed: !!element.canPlayType && element.canPlayType('application/dash+xml') != ''
             });
 
-            /* hls streaming */
 
             results.addItem({
                 key: 'streaming.type.hls',
@@ -2849,60 +2672,51 @@ Test9 = (function () {
         },
 
 
-        /* streaming video codecs */
 
         function (results) {
 
-            /* mpeg-4 in mp4 codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.mp4.mpeg4',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('video/mp4; codecs="mp4v.20.8"')
             });
 
-            /* h.264 in mp4 codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.mp4.h264',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"')
             });
 
-            /* h.265 in mp4 codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.mp4.h265',
                 passed: 'MediaSource' in window && (MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.L0.0"') || MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.L0.0"'))
             });
 
-            /* h.264 in ts codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.ts.h264',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('video/mp2t; codecs="avc1.42E01E"')
             });
 
-            /* h.265 in ts codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.ts.h265',
                 passed: 'MediaSource' in window && (MediaSource.isTypeSupported('video/mp2t; codecs="hvc1.1.L0.0"') || MediaSource.isTypeSupported('video/mp2t; codecs="hev1.1.L0.0"'))
             });
 
-            /* theora codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.ogg.theora',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('video/ogg; codecs="theora"')
             });
 
-            /* vp8 in webm codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.webm.vp8',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('video/webm; codecs="vp8"')
             });
 
-            /* vp9 in webm codec */
 
             results.addItem({
                 key: 'streaming.video.codecs.webm.vp9',
@@ -2916,81 +2730,69 @@ Test9 = (function () {
         },
 
 
-        /* streaming audio codecs */
 
         function (results) {
 
-            /* aac codec in mp4 */
 
             results.addItem({
                 key: 'streaming.audio.codecs.mp4.aac',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"')
             });
 
-            /* ac3 codec in mp4 */
 
             results.addItem({
                 key: 'streaming.audio.codecs.mp4.ac3',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/mp4; codecs="ac-3"')
             });
 
-            /* enhanced ac3 codec in mp4 */
 
             results.addItem({
                 key: 'streaming.audio.codecs.mp4.ec3',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/mp4; codecs="ec-3"')
             });
 
-            /* aac codec in mp4 */
 
             results.addItem({
                 key: 'streaming.audio.codecs.ts.aac',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/mp2t; codecs="mp4a.40.2"')
             });
 
-            /* ac3 codec in mp4 */
 
             results.addItem({
                 key: 'streaming.audio.codecs.ts.ac3',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/mp2t; codecs="ac-3"')
             });
 
-            /* enhanced ac3 codec in mp4 */
 
             results.addItem({
                 key: 'streaming.audio.codecs.ts.ec3',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/mp2t; codecs="ec-3"')
             });
 
-            /* vorbis in ogg codec */
 
             results.addItem({
                 key: 'streaming.audio.codecs.ogg.vorbis',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/ogg; codecs="vorbis"')
             });
 
-            /* opus in ogg codec */
 
             results.addItem({
                 key: 'streaming.audio.codecs.ogg.opus',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/ogg; codecs="opus"')
             });
 
-            /* flac in ogg codec */
 
             results.addItem({
                 key: 'streaming.audio.codecs.ogg.flac',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/ogg; codecs="flac"')
             });
 
-            /* vorbis in webm codec */
 
             results.addItem({
                 key: 'streaming.audio.codecs.webm.vorbis',
                 passed: 'MediaSource' in window && MediaSource.isTypeSupported('audio/webm; codecs="vorbis"')
             });
 
-            /* opus in webm codec */
 
             results.addItem({
                 key: 'streaming.audio.codecs.webm.opus',
@@ -2999,7 +2801,6 @@ Test9 = (function () {
         },
 
 
-        /* picture element */
 
         function (results) {
             results.addItem({
@@ -3009,7 +2810,6 @@ Test9 = (function () {
         },
 
 
-        /* srcset attribute */
 
         function (results) {
             results.addItem({
@@ -3019,7 +2819,6 @@ Test9 = (function () {
         },
 
 
-        /* sizes attribute */
 
         function (results) {
             results.addItem({
@@ -3029,7 +2828,6 @@ Test9 = (function () {
         },
 
 
-        /* svg as image */
 
         function (results) {
             var item = results.addItem({
@@ -3054,7 +2852,6 @@ Test9 = (function () {
         },
 
 
-        /* svg rendering */
 
         function (results) {
             var element = document.createElement('div');
@@ -3071,7 +2868,6 @@ Test9 = (function () {
         },
 
 
-        /* svg foreign object */
 
         function (results) {
             results.addItem({
@@ -3081,7 +2877,6 @@ Test9 = (function () {
         },
 
 
-        /* svg filters */
 
         function (results) {
             results.addItem({
@@ -3091,7 +2886,6 @@ Test9 = (function () {
         },
 
 
-        /* canvas element and 2d context */
 
         function (results) {
             var canvas = document.createElement('canvas');
@@ -3103,12 +2897,10 @@ Test9 = (function () {
         },
 
 
-        /* canvas drawing functions */
 
         function (results) {
             var canvas = document.createElement('canvas');
 
-            /* text support */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3124,7 +2916,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* ellipse support */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3140,7 +2931,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* dashed support */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3156,7 +2946,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* focusring support */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3172,7 +2961,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* hittest support */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3190,7 +2978,6 @@ Test9 = (function () {
         },
 
 
-        /* path support */
 
         function (results) {
             results.addItem({
@@ -3200,7 +2987,6 @@ Test9 = (function () {
         },
 
 
-        /* blending support */
 
         function (results) {
             var canvas = document.createElement('canvas');
@@ -3234,12 +3020,10 @@ Test9 = (function () {
         },
 
 
-        /* export to image format */
 
         function (results) {
             var canvas = document.createElement('canvas');
 
-            /* export to png */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3255,7 +3039,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* export to jpeg */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3271,7 +3054,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* export to jpeg xr */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3287,7 +3069,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* export to webp */
 
             var passed = false;
             if (canvas.getContext) {
@@ -3305,12 +3086,10 @@ Test9 = (function () {
         },
 
 
-        /* new image formats */
 
         function (results) {
             var image;
 
-            /* webp support */
 
             var webp = results.addItem({
                 key: 'canvas.webpLoad',
@@ -3330,7 +3109,6 @@ Test9 = (function () {
                 webp.stopBackground();
             };
 
-            /* jxl support */
 
             var jxl = results.addItem({
                 key: 'canvas.jxl',
@@ -3350,7 +3128,6 @@ Test9 = (function () {
                 jxl.stopBackground();
             };
 
-            /* avif support */
 
             var avif = results.addItem({
                 key: 'canvas.avif',
@@ -3370,7 +3147,6 @@ Test9 = (function () {
                 avif.stopBackground();
             };
 
-            /* heic support */
 
             var heic = results.addItem({
                 key: 'canvas.heic',
@@ -3392,12 +3168,10 @@ Test9 = (function () {
         },
 
 
-        /* offscreen */
 
         function (results) {
             var canvas = document.createElement('canvas');
 
-            /* bitmap */
 
             results.addItem({
                 key: 'offscreen.context',
@@ -3409,7 +3183,6 @@ Test9 = (function () {
                 passed: 'ImageBitmap' in window
             });
 
-            /* offscreen canvas */
 
             var passed;
 
@@ -3450,7 +3223,6 @@ Test9 = (function () {
         },
 
 
-        /* webgl */
 
         function (results) {
             var element = document.createElement('canvas');
@@ -3478,7 +3250,6 @@ Test9 = (function () {
         },
 
 
-        /* webgl2 */
 
         function (results) {
             var element = document.createElement('canvas');
@@ -3505,7 +3276,6 @@ Test9 = (function () {
         },
 
 
-        /* webgpu */
 
         function (results) {
             var element = document.createElement('canvas');
@@ -3532,7 +3302,6 @@ Test9 = (function () {
         },
 
 
-        /* webvr */
 
         function (results) {
             results.addItem({
@@ -3541,7 +3310,6 @@ Test9 = (function () {
             });
         },
 
-        /* webxr */
 
         function (results) {
             results.addItem({
@@ -3551,7 +3319,6 @@ Test9 = (function () {
         },
 
 
-        /* animation api */
 
         function (results) {
             results.addItem({
@@ -3561,7 +3328,6 @@ Test9 = (function () {
         },
 
 
-        /* requestAnimationFrame */
 
         function (results) {
             results.addItem({
@@ -3571,7 +3337,6 @@ Test9 = (function () {
         },
 
 
-        /* applicationCache */
 
         function (results) {
             results.addItem({
@@ -3581,7 +3346,6 @@ Test9 = (function () {
         },
 
 
-        /* serviceWorker */
 
         function (results) {
             results.addItem({
@@ -3591,7 +3355,6 @@ Test9 = (function () {
         },
 
 
-        /* serviceWorker */
 
         function (results) {
             results.addItem({
@@ -3601,7 +3364,6 @@ Test9 = (function () {
         },
 
 
-        /* registerProtocolHandler */
 
         function (results) {
             results.addItem({
@@ -3610,7 +3372,6 @@ Test9 = (function () {
             });
         },
 
-        /* session storage */
 
         function (results) {
             results.addItem({
@@ -3621,14 +3382,12 @@ Test9 = (function () {
         },
 
 
-        /* local storage */
 
         function (results) {
             var passed = false;
             try {
                 passed = 'localStorage' in window && window.localStorage != null
             } catch (e) {
-                /* If we get a security exception we know the feature exists, but cookies are disabled */
                 if (e.name == 'NS_ERROR_DOM_SECURITY_ERR' || e.name == 'SecurityError') {
                     passed = YES | DISABLED;
                 }
@@ -3641,7 +3400,6 @@ Test9 = (function () {
         },
 
 
-        /* indexeddb */
 
         function (results) {
             var indexedDB;
@@ -3656,7 +3414,6 @@ Test9 = (function () {
                     log('BUGGY: missing deleteDatabase function on indexedDB');
                 }
             } catch (e) {
-                /* If we get a security exception we know the feature exists, but cookies are disabled */
                 if (e.name == 'NS_ERROR_DOM_SECURITY_ERR' || e.name == 'SecurityError') {
                     passed = YES | DISABLED;
                 }
@@ -3667,7 +3424,6 @@ Test9 = (function () {
                 passed: passed
             });
 
-            /* indexeddb blob and arraybuffer storage */
 
             var blobitem = results.addItem({
                 key: 'storage.indexedDB.blob',
@@ -3740,7 +3496,6 @@ Test9 = (function () {
         },
 
 
-        /* websql */
 
         function (results) {
             results.addItem({
@@ -3750,7 +3505,6 @@ Test9 = (function () {
         },
 
 
-        /* file reader */
 
         function (results) {
             results.addItem({
@@ -3758,28 +3512,24 @@ Test9 = (function () {
                 passed: 'FileReader' in window
             });
 
-            /* file reader as blob */
 
             results.addItem({
                 key: 'files.fileReader.blob',
                 passed: 'Blob' in window
             });
 
-            /* file reader as data url */
 
             results.addItem({
                 key: 'files.fileReader.dataURL',
                 passed: 'FileReader' in window && 'readAsDataURL' in (new FileReader())
             });
 
-            /* file reader as array buffer */
 
             results.addItem({
                 key: 'files.fileReader.arraybuffer',
                 passed: 'FileReader' in window && 'readAsArrayBuffer' in (new FileReader())
             });
 
-            /* file reader as object url */
 
             results.addItem({
                 key: 'files.fileReader.objectURL',
@@ -3788,7 +3538,6 @@ Test9 = (function () {
         },
 
 
-        /* request file system */
 
         function (results) {
             results.addItem({
@@ -3798,7 +3547,6 @@ Test9 = (function () {
         },
 
 
-        /* get file system */
 
         function (results) {
             results.addItem({
@@ -3808,7 +3556,6 @@ Test9 = (function () {
         },
 
 
-        /* readable streams */
 
         function (results) {
             results.addItem({
@@ -3819,7 +3566,6 @@ Test9 = (function () {
         },
 
 
-        /* writeable streams */
 
         function (results) {
             results.addItem({
@@ -3829,7 +3575,6 @@ Test9 = (function () {
         },
 
 
-        /* custom elements */
 
         function (results) {
             results.addItem({
@@ -3839,7 +3584,6 @@ Test9 = (function () {
         },
 
 
-        /* shadow dom */
 
         function (results) {
             results.addItem({
@@ -3849,7 +3593,6 @@ Test9 = (function () {
         },
 
 
-        /* templates */
 
         function (results) {
             var passed = false;
@@ -3866,7 +3609,6 @@ Test9 = (function () {
         },
 
 
-        /* async scripts */
 
         function (results) {
             results.addItem({
@@ -3876,7 +3618,6 @@ Test9 = (function () {
         },
 
 
-        /* deferred scripts */
 
         function (results) {
             results.addItem({
@@ -3886,7 +3627,6 @@ Test9 = (function () {
         },
 
 
-        /* script error reporting */
 
         function (results) {
             results.addItem({
@@ -3897,7 +3637,6 @@ Test9 = (function () {
 
 
 
-        /* base64 encoding and decoding */
 
         function (results) {
             results.addItem({
@@ -3907,7 +3646,6 @@ Test9 = (function () {
         },
 
 
-        /* mutation observer */
 
         function (results) {
             results.addItem({
@@ -3917,7 +3655,6 @@ Test9 = (function () {
         },
 
 
-        /* intersection observer */
 
         function (results) {
             results.addItem({
@@ -3927,7 +3664,6 @@ Test9 = (function () {
         },
 
 
-        /* resize observer */
 
         function (results) {
             results.addItem({
@@ -3937,7 +3673,6 @@ Test9 = (function () {
         },
 
 
-        /* url api */
 
         function (results) {
             results.addItem({
@@ -3947,7 +3682,6 @@ Test9 = (function () {
         },
 
 
-        /* text encoding api */
 
         function (results) {
             results.addItem({
@@ -3957,7 +3691,6 @@ Test9 = (function () {
         },
 
 
-        /* json encoding and decoding */
 
         function (results) {
             results.addItem({
@@ -3967,7 +3700,6 @@ Test9 = (function () {
         },
 
 
-        /* array functions */
 
         function (results) {
             var passed = !!(Array.prototype &&
@@ -3989,7 +3721,6 @@ Test9 = (function () {
         },
 
 
-        /* date functions */
 
         function (results) {
             var canParseISODate = false;
@@ -4012,7 +3743,6 @@ Test9 = (function () {
         },
 
 
-        /* function functions */
 
         function (results) {
             var passed = !!(Function.prototype && Function.prototype.bind);
@@ -4024,7 +3754,6 @@ Test9 = (function () {
         },
 
 
-        /* object functions */
 
         function (results) {
             var passed = !!(Object.keys &&
@@ -4048,7 +3777,6 @@ Test9 = (function () {
         },
 
 
-        /* strict */
 
         function (results) {
             var passed = (function() {'use strict'; return !this; })()
@@ -4060,7 +3788,6 @@ Test9 = (function () {
         },
 
 
-        /* string functions */
 
         function (results) {
             var passed = !!(String.prototype && String.prototype.trim)
@@ -4072,7 +3799,6 @@ Test9 = (function () {
         },
 
 
-        /* internationalisation api */
 
         function (results) {
             results.addItem({
@@ -4082,7 +3808,6 @@ Test9 = (function () {
         },
 
 
-        /* promises */
 
         function (results) {
             var passed = 'Promise' in window ? YES | OLD : NO;
@@ -4107,7 +3832,6 @@ Test9 = (function () {
         },
 
 
-        /* const */
 
         function (results) {
             var passed = YES;
@@ -4125,7 +3849,6 @@ Test9 = (function () {
         },
 
 
-        /* let */
 
         function (results) {
             var passed = YES;
@@ -4143,7 +3866,6 @@ Test9 = (function () {
         },
 
 
-        /* arrow functions */
 
         function (results) {
             var passed = YES;
@@ -4161,7 +3883,6 @@ Test9 = (function () {
         },
 
 
-        /* classes */
 
         function (results) {
             var passed = YES;
@@ -4179,7 +3900,6 @@ Test9 = (function () {
         },
 
 
-        /* generators */
 
         function (results) {
             var passed = YES;
@@ -4197,7 +3917,6 @@ Test9 = (function () {
         },
 
 
-        /* template strings */
 
         function (results) {
             var passed = YES;
@@ -4215,7 +3934,6 @@ Test9 = (function () {
         },
 
 
-        /* destructuring */
 
         function (results) {
             var passed = YES;
@@ -4233,7 +3951,6 @@ Test9 = (function () {
         },
 
 
-        /* spread */
 
         function (results) {
             var passed = YES;
@@ -4251,7 +3968,6 @@ Test9 = (function () {
         },
 
 
-        /* default params */
 
         function (results) {
             var passed = YES;
@@ -4269,7 +3985,6 @@ Test9 = (function () {
         },
 
 
-        /* symbols */
 
         function (results) {
             results.addItem({
@@ -4279,7 +3994,6 @@ Test9 = (function () {
         },
 
 
-        /* collections */
 
         function (results) {
             var passed = typeof Map !== 'undefined' &&
@@ -4294,7 +4008,6 @@ Test9 = (function () {
         },
 
 
-        /* array functions */
 
         function (results) {
             var passed = typeof Array.prototype.find !== 'undefined' &&
@@ -4313,7 +4026,6 @@ Test9 = (function () {
         },
 
 
-        /* string functions */
 
         function (results) {
             var passed = typeof String.fromCodePoint !== 'undefined' &&
@@ -4331,7 +4043,6 @@ Test9 = (function () {
         },
 
 
-        /* number functions */
 
         function (results) {
             var passed = !!(Number.isFinite &&
@@ -4351,7 +4062,6 @@ Test9 = (function () {
         },
 
 
-        /* object functions */
 
         function (results) {
             var passed = !!(Object.assign &&
@@ -4365,7 +4075,6 @@ Test9 = (function () {
         },
 
 
-        /* math functions */
 
         function (results) {
             var passed = !!(Math &&
@@ -4394,7 +4103,6 @@ Test9 = (function () {
         },
 
 
-        /* datatypes */
 
         function (results) {
             results.addItem({
@@ -4472,7 +4180,6 @@ Test9 = (function () {
         },
 
 
-        /* modules */
 
         function (results) {
             var item = results.addItem({
@@ -4505,7 +4212,6 @@ Test9 = (function () {
         },
 
 
-        /* async await api */
 
         function (results) {
             var passed = YES;
@@ -4523,7 +4229,6 @@ Test9 = (function () {
         },
 
 
-        /* page visiblity */
 
         function (results) {
             results.addItem({
@@ -4533,7 +4238,6 @@ Test9 = (function () {
         },
 
 
-        /* selection */
 
         function (results) {
             results.addItem({
@@ -4543,7 +4247,6 @@ Test9 = (function () {
         },
 
 
-        /* scrollIntoView */
 
         function (results) {
             results.addItem({
@@ -4556,7 +4259,6 @@ Test9 = (function () {
 
 
 
-    /* Helper functions */
 
     var isEventSupported = (function () {
         var TAGNAMES = {
@@ -4611,10 +4313,6 @@ Test9 = (function () {
     };
 
     var canPlayType = function (element, type) {
-		/*
-			There is a bug in iOS 4.1 or earlier where probably and maybe are switched around.
-			This bug was reported and fixed in iOS 4.2
-		*/
 
         if (Browsers.isOs('iOS', '<', '4.2'))
             return element.canPlayType(type) == 'probably' || element.canPlayType(type) == 'maybe';
@@ -4659,7 +4357,6 @@ Test9 = (function () {
 
 
 
-    /* Classes */
 
     function List(parent) { this.initialize(parent); }
     List.prototype = {

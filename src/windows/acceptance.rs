@@ -1,4 +1,3 @@
-//! Drives the real Windows CEF windows for the isolated desktop acceptance.
 use super::{Action, HOME, Shell, current};
 use crate::windows::SMOKE_PASSED;
 use cef::*;
@@ -346,9 +345,6 @@ unsafe extern "system" fn find_popup_menu(hwnd: HWND, lparam: LPARAM) -> i32 {
     1
 }
 
-// `TrackPopupMenuEx` runs a modal loop on the UI thread, so a short-lived
-// worker thread finds the `#32768` menu window owned by that thread and clicks
-// its single close item with real pointer input.
 fn click_open_popup_menu(ui_thread: u32) {
     std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -533,10 +529,6 @@ impl Driver {
                 }
                 let native_clicked = native_click(screen_x, screen_y);
                 if native_clicked {
-                    // A foreground transition and the first web-renderer child
-                    // placement can consume the initial click on remote desktops.
-                    // A second real press keeps the test deterministic and the
-                    // application-open route coalesces repeated requests.
                     std::thread::sleep(Duration::from_millis(100));
                     let _ = native_click(screen_x, screen_y);
                 }
@@ -781,9 +773,6 @@ impl Driver {
                 }
                 let desk = shell.surface_for(DESK).unwrap();
                 let hwnd = desk.window.window_handle().0;
-                // A background launch can leave the terminal in front even
-                // after a focus request. Activate Desk with an actual press
-                // on its empty titlebar before clicking into the renderer.
                 if unsafe { GetForegroundWindow() } == hwnd {
                     advanced = self.click_desktop_app(shell, ALPHA);
                 } else if self.polls.get().is_multiple_of(15) {
@@ -835,8 +824,6 @@ impl Driver {
                 && (self.titlebar_icon_checked.get() || Self::front(shell, BETA)) =>
             {
                 if !self.titlebar_icon_checked.get() {
-                    // Capture the Shell activity state before the native
-                    // pointer click. The click may focus ALPHA afterwards.
                     if !raise_test_window(shell, ALPHA) {
                         self.fail("Could not raise ALPHA before titlebar icon testing");
                         return;

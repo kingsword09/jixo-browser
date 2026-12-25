@@ -1,5 +1,3 @@
-// Test helper only. Restrict Accessibility actions to the fresh app process,
-// its manifest sheet and the randomly named directory and files of this run.
 import AppKit
 import ApplicationServices
 
@@ -53,9 +51,6 @@ func item(_ name: String, in sheet: AXUIElement) -> AXUIElement? {
     return nil
 }
 
-// On Ventura a panel may return an AX error even though AXOpen already
-// navigated or dismissed the sheet. Never retry that action on a replacement
-// panel. The test requires a matching CEF path and document after each request.
 var enteredFolder = false
 for _ in 0..<24 {
     if let sheet = chooser() {

@@ -1,4 +1,3 @@
-//! Per-window intent while AppKit owns the animation and reports completion.
 #[derive(Default)]
 pub struct Motion {
     minimize_id: u64,
@@ -37,8 +36,6 @@ impl Motion {
         self.fullscreen.is_some()
     }
 
-    // A style mask can change before the animation finishes. While busy,
-    // toggle the last intent, regardless of the current mask.
     pub fn toggle(&mut self, current: bool) -> Option<bool> {
         if let Some(state) = &mut self.fullscreen {
             state.requested = !state.requested;
@@ -60,7 +57,6 @@ impl Motion {
 
     pub fn native_end(&mut self, current: bool) -> Option<bool> {
         let state = self.fullscreen.take()?;
-        // Do not fight the OS if a Space change was rejected or cancelled.
         if current == state.destination && current != state.requested {
             return self.toggle(current);
         }

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Run the same offline product compatibility suite on each macOS bundle."""
-
 import argparse
 import base64
 from email.parser import BytesParser
@@ -25,7 +23,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def handle(self):
-        # AbortController and canceled media range requests intentionally tear down sockets.
         try:
             super().handle()
         except (ConnectionResetError, BrokenPipeError):

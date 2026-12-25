@@ -1,5 +1,3 @@
-//! Host-only local package management. Navigation requests never perform a
-//! write on the IO thread. The active tab and document must survive dispatch.
 use super::{Shell, current};
 use cef::*;
 use jixo_browser::{
@@ -75,8 +73,6 @@ impl Shell {
                 if let Some(root) = &self.options.manager_test {
                     let count = self.manager.picker_calls.get();
                     self.manager.picker_calls.set(count.saturating_add(1));
-                    // Open and cancel the actual system panel first. Deterministic
-                    // selections exercise the same callback on test-owned files.
                     if self.options.native_picker_test {
                         let name = if count <= 2 {
                             "initial.json"
@@ -186,8 +182,6 @@ impl Shell {
             Err(e) => format!("操作失败。{e}"),
             Ok(entry) => {
                 if let Some(entry) = entry {
-                    // Newly installed origins must be reserved in all live
-                    // contexts, even ones that cannot discover this app.
                     let mut registered = std::collections::HashSet::new();
                     for session in std::iter::once(Rc::clone(&self.normal)).chain(
                         self.tabs
@@ -238,8 +232,6 @@ wrap_run_file_dialog_callback! {
     impl RunFileDialogCallback {
         fn on_file_dialog_dismissed(&self,paths:Option<&mut CefStringList>){
             let Some(shell)=current() else{return;};
-            // CefString::default() converts to a null pointer. The CEF
-            // list API writes through a real cef_string_t out parameter.
             let mut value=CefString::from("");
             let output:*mut cef::sys::cef_string_utf16_t=(&mut value).into();
             let selected=!output.is_null() && paths.is_some_and(|list| string_list_size(Some(list))==1

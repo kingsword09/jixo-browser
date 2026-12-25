@@ -1,11 +1,3 @@
-//! Shared pure-Rust NSH root component for the desktop floating taskbar.
-//!
-//! The vertical dock both desktop hosts show: a grip, one tile per running
-//! application, a separator and the Desk button. Its geometry comes only
-//! from `crate::taskbar`, and after each layout it reports where it drew
-//! the grip, the Desk button and every row, so a host can hit-test its grip
-//! and acceptance suites can press the rendered controls.
-
 use super::model::{
     CMD_TASKBAR_ACTION, CMD_TASKBAR_LAYOUT, EVENT_TASKBAR_STATE, RectSnapshot, TaskbarCommand,
     TaskbarItem, TaskbarLayout, TaskbarRow, TaskbarSnapshot,
@@ -31,8 +23,6 @@ const MARKER: f32 = 4.0;
 const MARKER_HEIGHT: f32 = 16.0;
 const RULE_HEIGHT: f32 = 1.0;
 const RULE_INSET: f32 = 12.0;
-/// Between the rule and the Desk button, as on the native bar (`FOOT - 8`
-/// leaves 4 below the button).
 const RULE_GAP: f32 = 3.0;
 const DESK_BUTTON: f32 = 52.0;
 const DESK_BUTTON_HEIGHT: f32 = 44.0;
@@ -40,8 +30,6 @@ const DESK_BUTTON_HEIGHT: f32 = 44.0;
 const FALLBACK_ACCENT: AdaptiveColor = AdaptiveColor::rgb(0x007aff, 0x0a84ff);
 const INK: AdaptiveColor = AdaptiveColor::rgb(0x000000, 0xffffff);
 
-/// The system colours of the previous native bar, in its order: orange,
-/// indigo, teal, purple and blue.
 const TINTS: [AdaptiveColor; 5] = [
     AdaptiveColor::rgb(0xff9500, 0xff9f0a),
     AdaptiveColor::rgb(0x5856d6, 0x5e5ce6),
@@ -50,24 +38,20 @@ const TINTS: [AdaptiveColor; 5] = [
     AdaptiveColor::rgb(0x007aff, 0x0a84ff),
 ];
 
-/// The bar's own fill where the platform blurs nothing behind it.
 const SURFACE: AdaptiveColor = AdaptiveColor::rgb(0xf3f2ef, 0x202020);
 
 fn accent() -> AdaptiveColor {
     accent_color().unwrap_or(FALLBACK_ACCENT)
 }
 
-/// `separatorColor`: tile borders and the rule above the Desk button.
 fn separator() -> AdaptiveColor {
     AdaptiveColor::new(rgba(0x0000001a), rgba(0xffffff1a))
 }
 
-/// `tertiaryLabelColor`: the grip pill.
 fn tertiary_label() -> AdaptiveColor {
     AdaptiveColor::new(rgba(0x00000040), rgba(0xffffff40))
 }
 
-/// `secondaryLabelColor`: the Desk button while the desktop is not shown.
 fn secondary_label() -> AdaptiveColor {
     AdaptiveColor::new(rgba(0x3c3c4399), rgba(0xebebf599))
 }
@@ -88,7 +72,6 @@ fn post_taskbar(command: TaskbarCommand) {
     }
 }
 
-/// Closes one application from the menu its tile opens.
 fn close_menu(label: &str, key: String, at: Point<Points>) {
     drop(popup_menu_at(
         vec![
@@ -108,15 +91,12 @@ fn rect(bounds: Bounds<Points>, dx: f32, dy: f32) -> RectSnapshot {
     }
 }
 
-/// What the root has laid out. Every layout listener refreshes its part and
-/// publishes the whole report once it differs from the last one sent.
 #[derive(Clone)]
 struct Report {
     size: Signal<(i32, i32)>,
     grip: Signal<RectSnapshot>,
     list: Signal<RectSnapshot>,
     desk: Signal<RectSnapshot>,
-    /// Each row's frame inside the row list.
     rows: Signal<Vec<TaskbarRow>>,
     sent: Signal<TaskbarLayout>,
 }
@@ -249,8 +229,6 @@ pub struct TaskbarRoot;
 #[derive(Clone, PartialEq, Props)]
 pub struct TaskbarRootProps {
     pub initial_json: String,
-    /// The platform blurs what is behind the bar (macOS). Otherwise the root
-    /// paints a solid background that follows the system appearance.
     pub material: bool,
 }
 
@@ -276,7 +254,6 @@ impl Component for TaskbarRoot {
             move |value| {
                 if let Ok(next) = serde_json::from_value::<TaskbarSnapshot>(value.clone()) {
                     state.set(next);
-                    // A row that went away never reports again: drop it here.
                     let keys: Vec<String> =
                         state.get().items.into_iter().map(|item| item.key).collect();
                     let mut rows = report.rows.get();
@@ -296,8 +273,6 @@ impl Component for TaskbarRoot {
             .flex_col()
             .items_center();
         let root = if props.material {
-            // The sidebar material the previous AppKit bar drew, blurring
-            // what is behind the panel (its host makes the panel clear).
             let mut backdrop = MacOsBackdrop::default();
             backdrop.material = MacOsBackdropMaterial::Sidebar;
             backdrop.blending = MacOsBackdropBlending::BehindWindow;
@@ -360,9 +335,6 @@ impl Component for TaskbarRoot {
                     footed.desk.set(rect(*bounds, 0., 0.));
                     footed.publish();
                 })
-                // The rule sits at the top of the footer, under the last
-                // application, as on the native bar: with it the footer is
-                // exactly `FOOT` and every row gets exactly `ROW`.
                 .child(when(
                     move || !state.get().items.is_empty(),
                     move || {
@@ -431,8 +403,6 @@ mod tests {
             AdaptiveColor::rgb(0xffffff, 0x323234)
         );
         assert!((tile_color(modules::JMM).light.a - 0.15).abs() < 1e-6);
-        // Installed applications keep the tint of their key, as on the
-        // native bar, faded to the same 0.24 as its tile.
         let installed = tile_color("clock");
         let tint = TINTS[taskbar::tint("clock")];
         assert!((installed.light.a - 0.24).abs() < 1e-6);

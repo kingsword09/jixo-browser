@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Observe WindowServer frame timestamps across the native fullscreen tests."""
-
 import argparse
 import hashlib
 import http.server

@@ -1,11 +1,9 @@
 var API_BASE = 'https://proxy.corsfix.com/?http://html5test.eu5.net/api'
 
-/* Polyfills */
 
 if (!Function.prototype.bind) {
 	Function.prototype.bind = function (oThis) {
 		if (typeof this !== "function") {
-			// closest thing possible to the ECMAScript 5 internal IsCallable function
 			throw new TypeError("Function.prototype.bind - what is trying to be bound is not callable");
 		}
 
@@ -27,7 +25,7 @@ if (!Function.prototype.bind) {
 }
 
 (function (win, doc) {
-	if (win.addEventListener) return;		//No need to polyfill
+	if (win.addEventListener) return;
 
 	function docHijack(p) { var old = doc[p]; doc[p] = function (v) { return addListen(old(v)) } }
 	function addEvent(on, fn, self) {
@@ -46,9 +44,9 @@ if (!Function.prototype.bind) {
 	}
 
 	addListen([doc, win]);
-	if ('Element' in win) win.Element.prototype.addEventListener = addEvent;			//IE8
-	else {																			//IE < 8
-		doc.attachEvent('onreadystatechange', function () { addListen(doc.all) });		//Make sure we also init at domReady
+	if ('Element' in win) win.Element.prototype.addEventListener = addEvent;
+	else {
+		doc.attachEvent('onreadystatechange', function () { addListen(doc.all) });
 		docHijack('getElementsByTagName');
 		docHijack('getElementById');
 		docHijack('createElement');
@@ -57,7 +55,6 @@ if (!Function.prototype.bind) {
 })(window, document);
 
 
-/* Utility functions */
 
 function loadWhichBrowser(cb) {
 	var callback = cb;
@@ -386,7 +383,6 @@ Calculate.prototype = {
 
 
 
-/* Base UI functions */
 
 var Index = function () { this.initialize.apply(this, arguments) };
 Index.prototype = {

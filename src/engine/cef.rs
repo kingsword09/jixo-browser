@@ -1,4 +1,3 @@
-//! Shared CEF desktop engine adapter used by macOS x64 and Windows x64 hosts.
 pub mod diagnostics;
 pub mod javascript;
 pub mod local;

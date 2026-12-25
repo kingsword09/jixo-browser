@@ -1,4 +1,3 @@
-//! Exercise real CEF top-level windows on the macOS UI loop.
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use crate::mac::shell::{Surface, current};
 use cef::*;
@@ -16,9 +15,6 @@ use objc2_foundation::{
 };
 use std::cell::RefCell;
 
-// Deliver only to this process, at a point of the bar or of the menu the
-// shared root opened. Exercise the same AppKit dispatcher as a user's pointer,
-// without posting system-wide mouse events or moving the pointer.
 fn mouse(window: &NSWindow, kind: NSEventType, point: NSPoint, clicks: isize) -> bool {
     let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
         kind,
@@ -155,7 +151,6 @@ fn bounds(surface: &Surface) -> [i32; 4] {
     [r.x, r.y, r.width, r.height]
 }
 
-// Only the isolated Desk renderer receives this temporary preference.
 fn emulate_motion(browser: &Browser, reduce: bool) -> bool {
     let json = if reduce {
         r#"{"features":[{"name":"prefers-reduced-motion","value":"reduce"}]}"#
@@ -393,7 +388,6 @@ impl Driver {
                 let button = window
                     .standardWindowButton(objc2_app_kit::NSWindowButton::MiniaturizeButton)
                     .unwrap();
-                // Only the temporary process's own standard titlebar control.
                 unsafe {
                     button.performClick(None);
                 }
@@ -751,8 +745,6 @@ impl Driver {
                     _ => None,
                 }
             {
-                // Hold only the next automation action. CEF and the macOS
-                // run loop continue to process input and paint normally.
                 println!("WINDOW_SAMPLE {label} {count}");
                 delay = 5000;
             }

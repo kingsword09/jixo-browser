@@ -1,5 +1,3 @@
-//! Shared CEF UI-thread DWebView JavaScript adapter. CEF owns the protocol
-//! connection. No debugging socket or page-callable native function is needed.
 use crate::{
     engine::javascript::{
         DEFAULT_SCRIPT_TIMEOUT_MS, DocumentLifecycle, ERR_AGENT_DETACHED, ERR_EVALUATION_TIMED_OUT,
@@ -24,7 +22,6 @@ struct Request {
 
 impl Request {
     fn finish(self, result: Outcome) {
-        // No application callback while CEF is dispatching a protocol reply.
         let delivery = Rc::new(RefCell::new(Some((self.done, result))));
         if post_task(ThreadId::UI, Some(&mut Deliver::new(Rc::clone(&delivery)))) == 0 {
             deliver(&delivery);
@@ -94,7 +91,6 @@ wrap_task! {
     }
 }
 
-/// Per-view CEF script handle stored on a browser tab.
 #[derive(Clone, Default)]
 pub struct CefScripts(Rc<State>);
 
@@ -117,8 +113,6 @@ impl CefScripts {
         self.0.lifecycle.document()
     }
 
-    /// Bind this script controller to a concrete CEF `Browser` to obtain an
-    /// engine-neutral `ScriptEngine` implementation.
     pub fn bind(&self, browser: &Browser) -> CefScriptView {
         CefScriptView {
             browser: browser.clone(),
@@ -304,7 +298,6 @@ impl CefScripts {
     }
 }
 
-/// CEF `ScriptEngine` adapter bound to one `Browser` and its `CefScripts` state.
 #[derive(Clone)]
 pub struct CefScriptView {
     browser: Browser,

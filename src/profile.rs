@@ -1,4 +1,3 @@
-//! DWebProfileStore V1 keys are identifiers, never relative filesystem paths.
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};

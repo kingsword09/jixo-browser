@@ -1,5 +1,3 @@
-//! Engine-neutral local resource response planning, HTTP header synthesis,
-//! Range/If-Range normalization, and top-level navigation interception rules.
 use crate::{
     bundle::{Asset, Bundle},
     library::{Change, DOMAIN, Library, ORIGIN},
@@ -18,9 +16,6 @@ pub const LIBRARY_HOST: &str = DOMAIN;
 const BUNDLE_DENIAL_HTML: &[u8] =
     b"<!doctype html><title>DWeb 404</title><p>Application unavailable in this profile.</p>";
 
-/// Prepared local HTTP response ready for any WebView engine adapter
-/// (CEF ResourceHandler, WebView2 WebResourceResponse, WKURLSchemeTask,
-/// Android WebResourceResponse).
 #[derive(Clone)]
 pub struct LocalResourceResponse {
     pub asset: Asset,
@@ -45,7 +40,6 @@ impl LocalResourceResponse {
         }
     }
 
-    /// Synthesize all response headers required by the local resource contract.
     pub fn headers(&self) -> Vec<(&'static str, String)> {
         let mut headers = Vec::with_capacity(9);
         if self.asset.accepts_ranges {
@@ -65,8 +59,6 @@ impl LocalResourceResponse {
     }
 }
 
-/// Resolve an application origin request against an optional verified bundle.
-/// Missing bundles return a local 404 denial so the origin never falls back to DNS.
 pub fn respond_bundle(
     bundle: Option<&Bundle>,
     method: &str,
@@ -81,9 +73,6 @@ pub fn respond_bundle(
     LocalResourceResponse::new(asset, BUNDLE_POLICY)
 }
 
-/// Determine whether a request for a verified bundle carries an explicit `Range`
-/// header that must be normalized by the host. Because we do not publish ETag or
-/// Last-Modified validators, any non-empty `If-Range` selects the full asset.
 pub fn normalize_bundle_range(
     bundle: &Bundle,
     url: &str,
@@ -100,8 +89,6 @@ pub fn normalize_bundle_range(
     })
 }
 
-/// Resolve a request targeting `https://dns.std.dweb/`, `https://jmm.browser.dweb/`,
-/// or `https://desk.browser.dweb/`.
 pub fn respond_module(
     registry: &Arc<Mutex<Registry>>,
     method: &str,
@@ -122,7 +109,6 @@ pub fn respond_module(
     )
 }
 
-/// Resolve a request targeting the internal browser library origin (`https://browser.jixo.invalid/`).
 pub fn respond_library(
     library: &Library,
     is_main_frame: bool,
@@ -148,19 +134,12 @@ pub fn respond_library(
     )
 }
 
-/// Engine-neutral classification of a top-level browse request (`on_before_browse`
-/// or equivalent WebView navigation policy delegate).
 #[derive(Debug, PartialEq, Eq)]
 pub enum NavigationDecision {
-    /// Allow the engine to proceed with loading the target URL.
     Allow,
-    /// Cancel the load with no additional host action.
     Cancel,
-    /// Cancel the load and dispatch a trusted JMM manager click.
     ManagerClick { source: String, target: String },
-    /// Cancel the load and dispatch a trusted `dweb:` link.
     DwebLink { target: String },
-    /// Cancel the load and ask the host to apply a library state change.
     ChangeLibrary(Change),
 }
 
@@ -174,9 +153,6 @@ pub struct BrowseContext<'a> {
     pub is_active_tab: bool,
 }
 
-/// Classify a navigation request using the shared manager, `dweb:`, application
-/// isolation, and browser-library rules. `intercept_app` reports whether the
-/// active application profile intercepted (cancelled) the navigation.
 pub fn classify_navigation(
     library: &Library,
     context: &BrowseContext<'_>,
@@ -302,7 +278,6 @@ mod tests {
         let library = Library::in_memory().unwrap();
         let home_doc = library.document(Page::Home.address());
 
-        // Manager action requires main frame + gesture + no redirect.
         let action_url = format!("{}choose", modules::MANAGER_ACTIONS);
         assert_eq!(
             classify_navigation(
@@ -340,7 +315,6 @@ mod tests {
             NavigationDecision::Cancel
         );
 
-        // DWeb links require trusted main-frame click.
         assert_eq!(
             classify_navigation(
                 &library,
@@ -376,7 +350,6 @@ mod tests {
             NavigationDecision::Cancel
         );
 
-        // App interception cancels ordinary external web loads.
         let mut saw_interactive = None;
         assert_eq!(
             classify_navigation(
@@ -399,7 +372,6 @@ mod tests {
         );
         assert_eq!(saw_interactive, Some(true));
 
-        // Library page loads are allowed on main non-redirect frames, blocked on redirects/subframes.
         assert_eq!(
             classify_navigation(
                 &library,
@@ -433,7 +405,6 @@ mod tests {
             NavigationDecision::Cancel
         );
 
-        // Ordinary web URL passes through when not intercepted.
         assert_eq!(
             classify_navigation(
                 &library,

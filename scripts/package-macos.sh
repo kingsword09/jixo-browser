@@ -26,8 +26,6 @@ case "$host_arch" in
         ;;
 esac
 
-# A partial Rustup installation can leave ~/.cargo/bin/cargo dangling even
-# though the exact toolchain is present. Limit the override to this process.
 channel=$(python3 - <<'PYTHON'
 import re
 import tomllib
@@ -44,8 +42,6 @@ tool_bin="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$toolchain/bin"
 if [[ -x "$tool_bin/cargo" && -x "$tool_bin/rustc" ]]; then
     export PATH="$tool_bin:$PATH"
 elif command -v rustup >/dev/null 2>&1; then
-    # Let Rustup resolve or install the project pin and use its Cargo directory
-    # even if a different Cargo appears first on the login PATH.
     export RUSTUP_TOOLCHAIN="$toolchain"
     rustup show active-toolchain >/dev/null
     cargo_path=$(rustup which cargo)

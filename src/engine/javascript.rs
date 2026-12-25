@@ -1,4 +1,3 @@
-//! Engine-neutral JavaScript execution and document-generation contracts.
 use crate::javascript::{self, Outcome};
 use std::{cell::Cell, rc::Rc};
 
@@ -8,7 +7,6 @@ pub const ERR_DOCUMENT_REPLACED: &str = "Document replaced";
 pub const ERR_EVALUATION_TIMED_OUT: &str = "JavaScript evaluation timed out";
 pub const ERR_AGENT_DETACHED: &str = "JavaScript agent detached";
 
-/// Tracks per-view main-document generations and disposal state across all engines.
 #[derive(Clone, Default, Debug)]
 pub struct DocumentLifecycle(Rc<LifecycleState>);
 
@@ -46,8 +44,6 @@ impl DocumentLifecycle {
     }
 }
 
-/// Engine-neutral contract for document-start scripts, async evaluation, and
-/// opaque per-document renderer objects used by host bridges such as MessagePorts.
 pub trait ScriptEngine: Clone + 'static {
     fn lifecycle(&self) -> &DocumentLifecycle;
 
@@ -59,13 +55,9 @@ pub trait ScriptEngine: Clone + 'static {
 
     fn call_object(&self, object_id: &str, code: &str, done: impl FnOnce(Outcome) + 'static);
 
-    /// Release a retained per-document renderer object, optionally invoking a
-    /// zero-argument cleanup function (for example `"function() { this.dispose(); }"`)
-    /// before releasing the handle.
     fn release_object(&self, object_id: &str, dispose_function: Option<&str>);
 }
 
-/// Wrap an object-bound expression in the shared awaited-JSON contract.
 pub fn object_call_function(code: &str) -> String {
     format!("function() {{ return {}; }}", javascript::expression(code))
 }

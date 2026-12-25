@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Generate a local PLAOC distribution, check rejection paths and run its frontend."""
-
 import argparse
 import hashlib
 import http.server
@@ -54,7 +52,6 @@ def pack(folder, extra=None, assets=EXTRA_ASSETS):
 
 
 def pack_with_cli(folder, assets):
-    """Run the installed upstream packager in a disposable working directory."""
     web = folder / "web"
     shutil.copytree(FIXTURE / "usr/www", web)
     for name, data in assets.items():
@@ -71,7 +68,6 @@ def pack_with_cli(folder, assets):
 
 
 class Installation:
-    """Every command goes through the release executable in a new process."""
 
     def __init__(self, binary, root):
         self.binary = binary
@@ -124,7 +120,6 @@ class Installation:
         old_manifest.write_text(json.dumps(legacy | {"version": "2.0", "bundle_hash": "sha256:" + "0" * 64}))
         self.run(f"--update-manifest={old_manifest}", reject="bundle_hash mismatch")
         assert self.snapshot() == previous
-        # Force an error inside the real write transaction on this throwaway database.
         with sqlite3.connect(self.db) as db:
             db.execute("CREATE TRIGGER reject_write BEFORE INSERT ON applications "
                        "BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END")
@@ -142,7 +137,6 @@ class Installation:
         print("Two installed apps, isolated profiles, rollback and upgrade confirmed after source removal.", flush=True)
 
     def finish(self, launch):
-        # Damage only a fresh temporary installation and verify the real host refuses to serve it.
         with sqlite3.connect(self.db) as db:
             db.execute("UPDATE applications SET archive=zeroblob(length(archive)) WHERE id=?", (APP_ID,))
         corrupt = list(launch)

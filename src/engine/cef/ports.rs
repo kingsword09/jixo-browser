@@ -1,4 +1,3 @@
-//! CEF MessagePort adapter backed by the engine-neutral `PortBridge`.
 use super::javascript::{CefScriptView, CefScripts};
 use crate::{
     engine::ports::PortBridge,

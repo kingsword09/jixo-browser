@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Verify the process accounting without starting a browser."""
-
 from pathlib import Path
 import runpy
 import tempfile

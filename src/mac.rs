@@ -52,8 +52,6 @@ pub(crate) fn stop_message_loop() {
     stop_pump_heartbeat();
     let app = DesktopApplication::shared_application();
     app.stop(None);
-    // Post a benign application-defined event so `NSApplication::run` wakes
-    // immediately from its event wait instead of stalling until the next input.
     if let Some(event) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
         NSEventType::ApplicationDefined,
         NSPoint::new(0.0, 0.0),
@@ -248,7 +246,6 @@ wrap_app! {
             command_line: Option<&mut CommandLine>,
         ) {
             if self.options.smoke && let Some(command_line) = command_line {
-                // The local acceptance profile must never request access to a user's keychain.
                 command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
                 command_line.append_switch(Some(&CefString::from("disable-background-networking")));
                 command_line.append_switch_with_value(
@@ -343,7 +340,6 @@ pub fn run() -> Result<(), String> {
     stop_pump_heartbeat();
     let _ = pump().stop();
     shell::release();
-    // Drain any final CEF tasks before calling shutdown.
     do_message_loop_work();
     drop(app);
     shutdown();

@@ -1,4 +1,3 @@
-//! End-to-end host-to-page exchange. Only called in the loopback JS fixture.
 use crate::mac::shell::{Action, Tab, current, ports::Ports};
 use cef::Browser;
 use jixo_browser::message::{Command, Payload, Port, Reply};

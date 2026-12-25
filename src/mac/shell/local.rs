@@ -1,5 +1,3 @@
-//! macOS host local navigation and visit callbacks backed by `engine::local`
-//! and `engine::cef::local`.
 use super::{Action, current};
 use cef::*;
 use jixo_browser::engine::cef::diagnostics;

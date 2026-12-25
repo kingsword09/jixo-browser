@@ -1,4 +1,3 @@
-//! web.browser.dweb request parsing, shared by window chrome and host routes.
 use crate::{
     library::{Provider, recordable},
     navigation,

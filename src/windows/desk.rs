@@ -1,4 +1,3 @@
-//! Desk renders the searchable catalogue. AppKit owns the running taskbar.
 use super::{HOME, Shell};
 use cef::*;
 use jixo_browser::modules::{BROWSER, DESK, DESKTOP, JMM, MANAGER};

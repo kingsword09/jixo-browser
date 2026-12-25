@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Measure the signed Intel Mac browser while running the desktop acceptance flow."""
-
 import argparse
 import datetime
 import hashlib
@@ -56,8 +54,6 @@ def one(executable):
                         checkpoints.append((phase, int(count)))
                         check(tuple(checkpoints) == STATES[:len(checkpoints)], "Unexpected phase or window count")
                         received = time.monotonic()
-                        # Allow front-window transitions to settle. Hold duration
-                        # in the Rust driver is 5 s, leaving at least 1 s margin.
                         time.sleep(1.05)
                         samples = []
                         for index in range(11):

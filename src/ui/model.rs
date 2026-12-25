@@ -1,37 +1,22 @@
-//! Engine-neutral desktop shell UI state, tab-strip windowing, and HostChannel
-//! message schemas shared across macOS and Windows.
-
 use crate::{library::Page, modules};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
-/// Canonical name of the registered NSH `NativeComponent` that hosts CEF child
-/// browsers inside the shell layout.
 pub const CEF_NATIVE_COMPONENT: &str = "dweb.cef_view";
 
-/// Fixed height (in logical points) of the bottom browser tab strip / address
-/// bar. Matches the `browser-navigation` acceptance specification.
 pub const CHROME_BAR_HEIGHT: i32 = 60;
-/// Logical height reserved for the Windows hidden NSH titlebar.
 pub const WINDOWS_TITLEBAR_HEIGHT: i32 = 40;
 
-/// Host -> NSH UI event names delivered via `HostChannel::send`.
 pub const EVENT_CHROME_STATE: &str = "dweb.chrome.state";
 pub const EVENT_OPEN_MENU: &str = "dweb.chrome.menu";
 pub const EVENT_TASKBAR_STATE: &str = "dweb.taskbar.state";
 
-/// NSH UI -> Host command name delivered via `host_post`.
 pub const CMD_CHROME_ACTION: &str = "dweb.chrome.action";
 pub const CMD_CHROME_LAYOUT: &str = "dweb.chrome.layout";
 pub const CMD_TASKBAR_ACTION: &str = "dweb.taskbar.action";
 pub const CMD_TASKBAR_LAYOUT: &str = "dweb.taskbar.layout";
-/// Host -> NSH command stream for a surface-owned desktop window.
 pub const EVENT_WINDOW_ACTION: &str = "dweb.window.action";
 
-/// The platform host in which the shared shell root is mounted.
-///
-/// Windows uses an NSH-owned desktop window. macOS keeps its existing
-/// AppView-in-NSWindow path and therefore renders the shell directly.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShellHostMode {
     #[default]
@@ -153,17 +138,10 @@ pub enum UiCommand {
     OpenOverflowMenu,
 }
 
-/// Resolve the owning surface for a settings action. The explicit key is
-/// retained in the typed command so a button in an inactive window cannot
-/// accidentally target the globally selected tab.
 pub fn settings_surface_key<'a>(command_key: &'a str, event_surface_key: &str) -> Option<&'a str> {
     (!command_key.is_empty() && command_key == event_surface_key).then_some(command_key)
 }
 
-/// Convert a physical native-component rectangle to logical points.
-///
-/// NSH reports native component placement in physical pixels while the shell
-/// model and CEF content sizing use logical points.
 pub fn physical_to_logical_rect(rect: RectSnapshot, scale: f32) -> RectSnapshot {
     let scale = if scale.is_finite() && scale > 0.0 {
         scale
@@ -242,17 +220,12 @@ pub enum TaskbarCommand {
     Close { key: String },
 }
 
-/// Where the taskbar root laid out one application row, in points from the
-/// root's top-left corner.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskbarRow {
     pub key: String,
     pub rect: RectSnapshot,
 }
 
-/// The controls the taskbar root drew, in points from its top-left corner.
-/// The host hit-tests its grip against `grip`, and acceptance suites press
-/// `desk` and `rows` with native pointer events.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskbarLayout {
     pub width: i32,
@@ -277,11 +250,6 @@ impl TaskbarLayout {
     }
 }
 
-/// Deterministic tab-strip windowing and structural-rebuild tracker.
-///
-/// Matches the `desktop-windows` requirement: resizing width without changing
-/// the visible tab range reuses existing tab controls without incrementing
-/// `rebuilds` or `resize_rebuilds`.
 #[derive(Clone, Debug, Default)]
 pub struct ChromeStripModel {
     items: Vec<TabItem>,
@@ -370,8 +338,6 @@ impl ChromeStripModel {
         self.settings_open = open;
     }
 
-    /// Update the tab list and active tab. Returns `true` when any visible
-    /// chrome state changed and should be sent to NSH.
     pub fn refresh(&mut self, items: Vec<TabItem>, active: Option<i32>, window_width: i32) -> bool {
         self.window_width = window_width.max(430);
         if self.active == active && self.items == items {
@@ -383,7 +349,6 @@ impl ChromeStripModel {
         true
     }
 
-    /// Apply a window width change. Returns `true` if layout/visibility changed.
     pub fn resize(&mut self, window_width: i32) -> bool {
         let width = window_width.max(430);
         self.window_width = width;
@@ -406,8 +371,6 @@ impl ChromeStripModel {
         };
         let start = index.saturating_sub(capacity - 1);
         let range = start..len.min(start + capacity);
-        // Reuse the mounted slice whenever the visible interval stays inside
-        // the previously mounted range across interactive resize steps.
         if !changed && self.mounted.start <= range.start && self.mounted.end >= range.end {
             if self.tab_width == tab_width && self.range == range {
                 return false;
@@ -461,18 +424,10 @@ impl ChromeStripModel {
     }
 }
 
-/// Compute expected host viewport and bottom bar rects from content size so
-/// both macOS and Windows hosts can synchronize native CEF child bounds and
-/// report consistent layout geometry before the first async NSH commit.
 pub fn split_layout(width: i32, height: i32, show_chrome: bool) -> LayoutReport {
     split_layout_with_top_inset(width, height, show_chrome, 0)
 }
 
-/// Compute the shell split while reserving a platform-owned top inset.
-///
-/// Windows desktop surfaces render the NSH hidden titlebar inside the client
-/// area, so the browser viewport starts below that 40pt region. macOS passes
-/// zero because its titlebar is outside the shared shell content.
 pub fn split_layout_with_top_inset(
     width: i32,
     height: i32,
@@ -536,18 +491,15 @@ mod tests {
         assert_eq!(model.resize_rebuilds(), 0);
         assert_eq!(model.visible_tab_count(), 3);
 
-        // Resizing from 1100 -> 1132 preserves the 3-tab visible range.
         assert!(!model.resize(1132) || model.rebuilds() == 1);
         assert_eq!(model.rebuilds(), 1);
         assert_eq!(model.resize_rebuilds(), 0);
 
-        // Shrinking to 520 hides tabs without rebuilding because new range is subset of mounted.
         assert!(model.resize(520));
         assert_eq!(model.rebuilds(), 1);
         assert_eq!(model.resize_rebuilds(), 0);
         assert!(model.visible_tab_count() <= 2);
 
-        // Restoring to 1100 stays within mounted range 0..3 -> still no rebuild!
         assert!(model.resize(1100));
         assert_eq!(model.rebuilds(), 1);
         assert_eq!(model.resize_rebuilds(), 0);
@@ -561,7 +513,6 @@ mod tests {
         assert_eq!(model.rebuilds(), 1);
         assert_eq!(model.visible_tab_count(), 1);
 
-        // Growing to 1100 expands the visible slice beyond previously mounted 5..6.
         assert!(model.resize(1100));
         assert_eq!(model.rebuilds(), 2);
         assert_eq!(model.resize_rebuilds(), 1);

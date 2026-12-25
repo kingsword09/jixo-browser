@@ -3,7 +3,6 @@ use crate::mac::shell::current;
 use cef::*;
 use jixo_browser::modules::DIRECTORY;
 
-// The read happens in the actual document with its normal origin and CSP.
 const QUERY: &str = r#"(async () => {
   if (location.origin !== 'https://dns.std.dweb' || !isSecureContext) throw Error('origin');
   async function get(path, status = 200, method = 'GET') {

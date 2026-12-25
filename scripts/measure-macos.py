@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Measure an Intel macOS product bundle with live, same-origin tabs."""
-
 import argparse
 import ctypes as ct
 import datetime
@@ -40,7 +38,6 @@ def mach_ticks_to_ns(ticks):
 
 
 class Usage(ct.Structure):
-    # sys/resource.h, rusage_info_v2. user and system are Mach absolute time ticks.
     _fields_ = [("uuid", ct.c_uint8 * 16)] + [(name, ct.c_uint64) for name in (
         "user", "system", "pkg_idle_wakeups", "interrupt_wakeups", "pageins",
         "wired", "rss", "footprint", "start", "exit", "child_user", "child_system",
@@ -61,8 +58,6 @@ def processes():
 
 
 def cef_role(command):
-    # The macOS CEF build runs GPU, storage and network services under the
-    # same Helper executable. The basename alone cannot distinguish them.
     kind = re.search(r"(?:^|\s)--type=([^\s]+)", command)
     check(kind is not None, "Missing CEF process type")
     if kind[1] == "utility":
@@ -76,7 +71,6 @@ def process_roles(pid, family, live, cef):
     children = family - {pid}
     check(children, "No child processes")
     if cef:
-        # Only query this run's children. Do not persist arguments, paths or PIDs.
         rows = subprocess.check_output(["ps", "-ww", "-p", ",".join(map(str, sorted(children))),
                                         "-o", "pid=,args="], text=True)
         roles = {int(child): cef_role(command) for child, command in
@@ -106,8 +100,6 @@ def sample(pid, before, cef):
     while added := {p for p, (parent, _) in live.items() if parent in family} - family:
         family.update(added)
     if not cef:
-        # WebKit services may be children of launchd. Limit attribution to newly
-        # started WebKit services with this host's process responsibility.
         responsible = OS.responsibility_get_pid_responsible_for_pid
         owner = responsible(pid)
         check(owner > 0, "No host responsibility information")
@@ -132,7 +124,6 @@ def sample(pid, before, cef):
 
 
 def summarize(samples):
-    """Use the same time window for the complete process family and each role."""
     duration = samples[-1][0] - samples[0][0]
     check(duration > 0, "Invalid interval")
     membership = {key: row.role for key, row in samples[0][1].items()}

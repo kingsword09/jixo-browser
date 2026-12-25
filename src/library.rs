@@ -1,4 +1,3 @@
-//! Profile-local browser data and the addresses understood by our CEF handler.
 pub mod downloads;
 mod pages;
 use downloads::Control;

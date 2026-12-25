@@ -1,9 +1,3 @@
-//! Host-owned macOS `NSWindow` + embedded NSH `AppView` + registered
-//! `"dweb.cef_view"` `NativeComponent` hosting CEF Alloy child browsers.
-//!
-//! Native window ownership stays on the main / CEF UI thread. Never hold a
-//! `RefCell` borrow while AppKit or CEF may synchronously dispatch callbacks.
-
 use super::{Action, Controls, Session, Shell, current};
 use cef::*;
 use jixo_browser::{
@@ -388,11 +382,6 @@ impl Surface {
 
         let host_view = app_view.view();
         host_view.setFrame(content_rect);
-        // Attach the CEF container immediately to the window content view so
-        // synchronous `browser_host_create_browser_sync` has a live NSWindow
-        // ancestor before NSH's first async layout commit. Once NSH mounts the
-        // registered `"dweb.cef_view"` component, `NshView::set_native` adopts
-        // this exact same `container` NSView into the viewport slot.
         host_view.addSubview(&container);
         window.setContentView(Some(&host_view));
 

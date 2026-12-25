@@ -1,5 +1,3 @@
-//! Read the static frontend in a PLAOC/JMM distribution. No archive entry is
-//! extracted to disk and the server program is never served as a web asset.
 mod response;
 use crate::modules;
 use percent_encoding::percent_decode_str;

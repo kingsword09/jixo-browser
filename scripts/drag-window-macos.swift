@@ -1,5 +1,3 @@
-// Test-only. The benchmark checkpoint puts exactly five fixture windows on
-// screen. Never start a gesture if another program occupies the target point.
 import AppKit
 import ApplicationServices
 
@@ -89,8 +87,6 @@ let dy = moved.minY - frame.minY
 let siblingsUnchanged = before.filter({ $0.key != id }) == after.filter({ $0.key != id })
 print("Frame size unchanged", frame.size == moved.size, "Siblings unchanged", siblingsUnchanged)
 print("Titlebar displacement \(dx), \(dy) points")
-// AppKit may consume the first move to start tracking or snap to another
-// window edge. Require substantial displacement along both axes.
 guard (132...280).contains(dx), (120...256).contains(dy), frame.size == moved.size,
       siblingsUnchanged else { fail("Unexpected native frames.") }
 print("Native titlebar drag preserved four sibling frames")

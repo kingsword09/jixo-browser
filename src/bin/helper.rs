@@ -27,7 +27,6 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         .join("../../../Chromium Embedded Framework.framework")
         .canonicalize()?;
 
-    // CEF initializes the macOS sandbox before loading the Chromium framework.
     unsafe {
         let sandbox = Library::new(framework.join("Libraries/libcef_sandbox.dylib"))?;
         let initialize = sandbox

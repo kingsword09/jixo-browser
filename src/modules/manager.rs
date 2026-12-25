@@ -1,5 +1,3 @@
-//! The JMM status and detail surfaces use the session's public catalogue.
-//! Neither local paths nor untrusted manifest markup enter the document.
 use super::{MANAGER, Registry, Response, escape, field, json_response};
 use crate::apps::Review;
 

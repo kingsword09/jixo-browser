@@ -1,5 +1,3 @@
-//! Engine-neutral DWebEngine contracts, runtime capability descriptors, and
-//! platform-independent JavaScript, MessagePort, Profile, and Local Resource cores.
 pub mod capabilities;
 pub mod javascript;
 pub mod local;

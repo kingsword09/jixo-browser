@@ -1,5 +1,3 @@
-//! Per-session DWeb Name System. The dispatcher and CEF resource handler
-//! share the same immutable list of public manifests. No archive data is held here.
 mod desk;
 mod manager;
 use crate::{
@@ -30,8 +28,6 @@ pub struct WebApp {
 
 impl WebApp {
     fn manifest(&self) -> Value {
-        // Static web frontends can be opened, but cannot claim a service,
-        // arbitrary deep link, permission or IPC transport from metadata.
         json!({
             "id":self.id, "mmid":self.id, "name":self.name, "short_name":self.short_name,
             "version":self.version, "categories":["application"], "dweb_deeplinks":[],
@@ -178,8 +174,6 @@ impl Link {
         Self::parse_with(raw, |_| false)
     }
 
-    // Startup arguments arrive before the profile catalogue is available.
-    // discover_apps must resolve this ID before CEF initialization.
     pub(crate) fn launch(raw: &str) -> Option<Self> {
         Self::parse_with(raw, crate::bundle::valid_id)
     }
@@ -238,7 +232,6 @@ impl Link {
         match self {
             Self::Browser(link) => link.destination(provider),
             Self::Open(module) => Some(module.entry.into()),
-            // Opening an app requires a dedicated request context.
             Self::OpenApp(_) => None,
             Self::Inspect(url) => Some(url.to_string()),
         }

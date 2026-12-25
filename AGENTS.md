@@ -10,6 +10,12 @@
 - 已完成的 change 需在验收通过后执行校验与归档，每次验收通过的 change 单独提交。
 - OpenSpec 根目录在 `openspec/`，遵循 `openspec/config.yaml` 的 `spec-driven` schema。
 
+## 原则：禁止写文档和注释
+
+- 除本文件、`openspec/` 与 `.agents/` 下的代理工具文档外，禁止在仓库中新增或保留文档、README、说明、设计稿、验收报告或调研记录。
+- 禁止在源码、脚本、配置、测试和模板中编写注释，包括行注释、块注释与文档注释；行为约束通过清晰的命名、类型、断言和测试表达。
+- `openspec/` 仅保留 OpenSpec change、规格与校验所需文件，`.agents/` 仅保留代理工具文档；提交信息用于记录变更意图、验证结果和必要背景。
+
 ## 原则：架构分层与多引擎边界（`NSH UI + dweb-core + engine adapters`）
 
 - **NSH 只承载跨平台原生 UI 壳层，不替代 DWebEngine**：标签栏、地址栏、菜单、桌面与管理界面归 UI 壳层；网页内核语义、自定义 HTTPS 资源、Profile、Document-start、异步 JS、MessagePort 与下载控制由引擎接口与适配器承载。

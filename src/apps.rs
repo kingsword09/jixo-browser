@@ -1,5 +1,3 @@
-//! A local JMM frontend catalogue. The UI sees metadata only. Verified ZIP
-//! contents are materialized on activation and owned by their CEF context.
 use crate::{
     bundle::{ARCHIVE_LIMIT, Bundle, MIB, Manifest, valid_id},
     modules::WebApp,
@@ -145,7 +143,6 @@ pub fn discover(directory: &Path) -> Result<Catalog> {
     Ok(apps)
 }
 
-// KMP versionHelper.kt compares numeric components, then component count.
 fn version(text: &str) -> Result<Vec<i32>> {
     text.split('.')
         .map(|n| {
@@ -157,8 +154,6 @@ fn version(text: &str) -> Result<Vec<i32>> {
         .collect()
 }
 
-/// A confirmation binds both the selected bytes and the version the user
-/// intends to replace. Reopening the source file must yield the same manifest.
 #[derive(Clone)]
 pub struct Review {
     command: Management,

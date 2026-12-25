@@ -77,7 +77,7 @@ var tests = [
 									}, {
 										id:		'mathml',
 										name: 	'MathML support',
-										value:	2 /* 1 for Content, 1 for Presentation */,
+										value:	2,
 										urls:	[
 													[ 'w3c', 'https://www.w3.org/TR/MathML/' ],
 													[ 'mdn', '/Web/MathML' ]

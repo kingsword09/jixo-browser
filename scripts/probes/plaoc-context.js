@@ -1,4 +1,3 @@
-// Included only in the three packaged top-level test documents.
 window.plaocProbe = (name, report) => {
   const pages = {functional: "/legacy.html", legacy: "/gpu.html", gpu: "/"};
   const measurements = JSON.parse(sessionStorage.getItem("measurements") || "{}");

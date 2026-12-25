@@ -35,11 +35,7 @@ use std::{
 use windows::Surface;
 
 thread_local! {
-    // All CEF callbacks and AppKit events run on the main thread. Clone the Rc
-    // before calling CEF, which can re-enter a delegate synchronously.
     static SHELL: RefCell<Option<Rc<Shell>>> = const { RefCell::new(None) };
-    // AppKit may make a sibling key briefly while leaving a fullscreen Space.
-    // A later click or explicit activation always wins over focus restoration.
     static FOCUS_INTENT: Cell<u64> = const { Cell::new(0) };
     static DEFERRED_ACTIONS: RefCell<VecDeque<Action>> = const { RefCell::new(VecDeque::new()) };
 }
@@ -385,8 +381,6 @@ impl Shell {
         Some(shell)
     }
 
-    /// Register initialization while the browser is blank. The first destination
-    /// may load only after CEF has acknowledged the registration for this view.
     fn open_scripted(&self, address: &str, initializer: &str) -> Option<()> {
         self.open("about:blank")?;
         let tab = self.active()?;

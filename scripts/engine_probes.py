@@ -1,5 +1,3 @@
-"""Shared engine workloads and result checks for HTTP and packaged www pages."""
-
 from collections import Counter
 import datetime
 import hashlib
@@ -33,7 +31,6 @@ LEGACY = (ROOT / "offline-html5test.html").read_bytes()
 
 
 def validate(probe, report, *, count=52):
-    """Reject incomplete reports. A measured feature failure is still data."""
     if not isinstance(report, dict):
         raise ValueError(f"{probe} did not supply a report")
     if probe == "legacy":
@@ -133,7 +130,6 @@ DYNAMIC_CASES = [
 
 
 def application_files(index):
-    """Collect portable workloads using only static files in the www directory."""
     files = {
         "index.html": index.replace(b"./app.js", b"./plaoc-start.js"),
         "plaoc-start.js": (ROOT / "plaoc-start.js").read_bytes(),

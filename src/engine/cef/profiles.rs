@@ -1,5 +1,3 @@
-//! Shared CEF profile session adapter binding `ProfileSessionCore` to a
-//! `cef::RequestContext` and its local scheme handlers.
 use super::local;
 use crate::{
     LaunchOptions,
@@ -80,8 +78,6 @@ impl CefSession {
     }
 }
 
-/// Create a CEF `RequestContext` for `profile` under `data_dir`, attaching the
-/// caller's `RequestContextHandler`.
 pub fn create_request_context(
     profile: &ProfileName,
     data_dir: &Path,

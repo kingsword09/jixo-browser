@@ -1,5 +1,3 @@
-//! Windows host local navigation and visit callbacks backed by `engine::local`
-//! and `engine::cef::local`.
 use super::{Action, current};
 use crate::engine::cef::diagnostics;
 use crate::{

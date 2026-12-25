@@ -1,5 +1,3 @@
-//! macOS taskbar host window for the shared NSH taskbar root.
-
 use super::{Action, Shell, Surface, current};
 use crate::mac::DesktopApplication;
 use jixo_browser::{
@@ -37,7 +35,6 @@ pub(super) struct Bar {
     app_view: Rc<AppView>,
     items: RefCell<Vec<TaskbarItem>>,
     last_sent: RefCell<Option<TaskbarSnapshot>>,
-    /// The controls the shared root last reported, in its own points.
     reported: RefCell<Option<TaskbarLayout>>,
     drag: Cell<Option<NSPoint>>,
     folded: Cell<bool>,
@@ -77,8 +74,6 @@ impl Bar {
         window.setTitlebarAppearsTransparent(true);
         window.setMovable(false);
         window.setHasShadow(true);
-        // The shared root draws a behind-window material: it only shows what
-        // is behind the panel through a window that is not opaque.
         window.setOpaque(false);
         window.setBackgroundColor(Some(&NSColor::clearColor()));
 
@@ -182,7 +177,6 @@ impl Bar {
         self.reported.replace(Some(layout));
     }
 
-    /// The centre of a control the root reported, in the panel's coordinates.
     fn centre(&self, rect: RectSnapshot) -> NSPoint {
         let height = self.window.frame().size.height;
         NSPoint::new(
@@ -191,7 +185,6 @@ impl Bar {
         )
     }
 
-    /// Where a press selects `key`, once the root has reported its row.
     pub(super) fn row_point(&self, key: &str) -> Option<NSPoint> {
         let reported = self.reported.borrow();
         reported
@@ -202,7 +195,6 @@ impl Bar {
             .map(|row| self.centre(row.rect))
     }
 
-    /// Where a press shows the desktop or restores the workspace.
     pub(super) fn desk_point(&self) -> Option<NSPoint> {
         let reported = self.reported.borrow();
         reported.as_ref().map(|layout| self.centre(layout.desk))
@@ -275,7 +267,6 @@ impl Shell {
             return;
         };
         let active = self.active().map(|tab| tab.surface.key.clone());
-        // Applications keep the order of their windows, oldest first.
         let mut items: Vec<(isize, TaskbarItem)> = windows
             .iter()
             .filter(|surface| surface.key != DESK)

@@ -1,5 +1,3 @@
-//! macOS UI-thread profile session management backed by `engine::profiles` and
-//! `engine::cef::profiles`.
 use super::{Shell, current, local};
 use cef::*;
 use jixo_browser::{
@@ -98,8 +96,6 @@ wrap_request_context_handler! {
         }
 
         fn on_request_context_initialized(&self, _context: Option<&mut RequestContext>) {
-            // Initialization may occur synchronously inside create_context.
-            // Finish on the next UI turn after the queue owns the new context.
             post_task(ThreadId::UI, Some(&mut StartViews::new(self.profile.clone())));
         }
     }

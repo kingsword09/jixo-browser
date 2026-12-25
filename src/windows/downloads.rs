@@ -1,5 +1,3 @@
-//! CEF owns the transfer. Only the per-session ID and a control callback live
-//! on the UI thread. No DownloadItem reference survives its callback.
 use super::{Action, Page, Shell, current};
 use cef::*;
 use jixo_browser::library::Library;
@@ -149,7 +147,6 @@ wrap_download_handler! {
             let id=(browser.identifier(),item.id());
             let (library,row,redraw)={
                 let mut live=shell.transfers.active.borrow_mut();
-                // CEF may send the first change before on_before_download.
                 let Some(transfer)=live.get_mut(&id) else {return};
                 let library=Arc::clone(&transfer.library);
                 let row=transfer.row;

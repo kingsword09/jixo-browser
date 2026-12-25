@@ -1,4 +1,3 @@
-//! The fixture checks both DOM storage and cookies on a single loopback origin.
 use super::{Action, Driver, SMOKE_PASSED, Shell, click, command_task};
 use cef::*;
 use jixo_browser::profile::ProfileName;

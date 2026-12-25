@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise the signed app's real CEF and AppKit windows in a throwaway profile."""
-
 import argparse
 import hashlib
 import http.server

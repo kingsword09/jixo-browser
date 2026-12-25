@@ -90,9 +90,6 @@ impl BrowserView {
         }
         let mut bounds = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>() };
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut bounds) };
-        // GetWindowRect and HostWindow::bounds both use physical screen
-        // pixels in a per-monitor-aware process. Keep this coordinate space
-        // intact for native hit testing and geometry comparisons.
         Rect {
             x: bounds.left,
             y: bounds.top,
@@ -626,8 +623,6 @@ impl Shell {
         {
             self.refresh_surface(&surface);
         }
-        // A synchronous drop can invalidate a GPU overlay still on screen.
-        // Leave the hidden view in the hierarchy until the next frames commit.
         self.release_view(id);
     }
 
@@ -681,8 +676,6 @@ impl Shell {
             }
             Action::Detach(id) => self.detach(id),
             Action::CloseDetached(id) => {
-                // Drop the last view reference outside the CEF callback and the
-                // RefCell borrow so destruction can synchronously notify us.
                 let removed = self.tabs.borrow_mut().remove(id);
                 if let Some(tab) = removed {
                     tab.scripts.close();
@@ -899,9 +892,6 @@ impl Shell {
                     if self.can_close_in(key) != 0 {
                         target.window.approve_close();
                     } else {
-                        // CEF may complete asynchronously and call
-                        // Surface::window.close() again from CloseDetached.
-                        // Re-open the request gate for that continuation.
                         target.window.retry_close_after_deferred_cef_close();
                     }
                 }
@@ -1061,8 +1051,6 @@ wrap_life_span_handler! {
                         return 1;
                     }
                 } else if shell.tabs.borrow().get(id).is_some() {
-                    // Alloy's default close action closes the whole window. Detach
-                    // the individual view on the next UI tick after beforeunload.
                     Action::Detach(id).later();
                     return 1;
                 }

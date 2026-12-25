@@ -1,10 +1,3 @@
-//! Shared pure-Rust NSH root component for desktop browser and app windows.
-//!
-//! Owns only native chrome and management UI:
-//! - Flex viewport embedding the host's registered `"dweb.cef_view"` `NativeComponent`
-//! - 60pt bottom tab strip, address editor, navigation buttons (`←`, `→`, `↻`),
-//!   native tab overview and overflow popup menus, and app settings bar.
-
 use super::model::{
     CEF_NATIVE_COMPONENT, CHROME_BAR_HEIGHT, CMD_CHROME_ACTION, CMD_CHROME_LAYOUT, ChromeSnapshot,
     EVENT_CHROME_STATE, EVENT_OPEN_MENU, EVENT_WINDOW_ACTION, LayoutReport, MenuKind, MenuRequest,
@@ -35,8 +28,6 @@ const COLOR_WHITE: u32 = 0xffffff;
 const BROWSER_ICON: &str = include_str!("../../assets/browser-icons/web.browser.dweb.svg");
 const MANAGER_ICON: &str = include_str!("../../assets/browser-icons/jmm.browser.dweb.svg");
 
-/// Installed applications deliberately use their trusted display label's
-/// initial. Manifest icon paths are not read by the titlebar.
 fn installed_icon_initial(surface_key: &str, label: &str) -> char {
     label
         .chars()
@@ -355,7 +346,6 @@ impl Component for BrowserShellRoot {
                         },
                     ))
                     .child(
-                        // Viewport container hosting the registered CEF NativeComponent.
                         view()
                             .flex_1()
                             .w_full()
@@ -741,8 +731,6 @@ impl Component for BrowserShellRoot {
             attributes.title = Some(title.clone());
             attributes.title_bar = Some(title_bar_options);
             attributes.close_on_press = Some(false);
-            // Workspace restoration shows sibling NSH windows before focusing
-            // the remembered owner. Keep those Show requests non-activating.
             attributes.activate = Some(false);
             window()
                 .id(initial.surface_key.clone())
@@ -765,8 +753,6 @@ impl Component for BrowserShellRoot {
                     let event_window = current_window();
                     move |change| {
                         if change.open {
-                            // Keep Show requests non-activating during
-                            // workspace restoration, then focus the new window.
                             event_window.focus();
                         } else {
                             post_cmd(UiCommand::SurfaceClosed {
