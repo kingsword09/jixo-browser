@@ -284,7 +284,7 @@ pub(super) struct Surface {
     _delegate: Retained<HostWindowDelegate>,
     app_view: Rc<AppView>,
     container: Retained<NSView>,
-    component_mounted: Rc<Cell<bool>>,
+    pub(super) component_mounted: Rc<Cell<bool>>,
     closed: Cell<bool>,
     pub controls: Controls,
     pub selected: Cell<Option<i32>>,
@@ -378,7 +378,7 @@ impl Surface {
             tab_width: 220,
             ..Default::default()
         };
-        app_view.load(shell_root(initial_snapshot));
+        app_view.load(shell_root(&app_view.host(), initial_snapshot));
 
         let host_view = app_view.view();
         host_view.setFrame(content_rect);

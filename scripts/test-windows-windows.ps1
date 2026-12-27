@@ -294,12 +294,46 @@ try {
     } | Select-Object -First 1
     $immediateHostDisposals = 0
     $disposedHostCount = 0
+    $lastClose = -1
+    $finalDisposal = -1
+    $loopEnd = -1
+    $createdBrowserCount = 0
+    $beforeCloseBrowserCount = 0
+    $closedBrowserCount = 0
+    $lastBrowserCountAfter = -1
+    $createdSurfaceCount = 0
+    $disposedContainerCount = 0
+    $failedContainerDisposals = 0
     foreach ($traceEvent in $traceEvents) {
+        if ($traceEvent.event -eq 'native.surface.created') {
+            $createdSurfaceCount++
+        }
+        if ($traceEvent.event -eq 'native.container.disposed') {
+            $disposedContainerCount++
+            if (-not $traceEvent.details.destroyed) {
+                $failedContainerDisposals++
+            }
+        }
+        if ($traceEvent.event -eq 'browser.created') {
+            $createdBrowserCount++
+        }
+        if ($traceEvent.event -eq 'browser.before_close') {
+            $beforeCloseBrowserCount++
+            $lastClose = $traceEvent.elapsed_us
+        }
+        if ($traceEvent.event -eq 'browser.closed') {
+            $closedBrowserCount++
+            $lastBrowserCountAfter = [int]$traceEvent.details.state.browser_count_after
+        }
+        if ($traceEvent.event -eq 'native.loop.end') {
+            $loopEnd = $traceEvent.elapsed_us
+        }
         if ($traceEvent.event -eq 'native.nsh_hidden_host.disposed_immediate') {
             $immediateHostDisposals += [int]$traceEvent.details.count
         }
         if ($traceEvent.event -eq 'native.nsh_hidden_hosts.disposed') {
             $disposedHostCount += [int]$traceEvent.details.count
+            $finalDisposal = $traceEvent.elapsed_us
         }
     }
     if (-not $deferredHostDisposal -or $disposedHostCount -lt 1 -or $immediateHostDisposals -lt 1) {
@@ -307,9 +341,29 @@ try {
         Write-Output "Windows acceptance artifacts retained at $root"
         throw "NSH hidden-host cleanup evidence incomplete (immediate $immediateHostDisposals, deferred $disposedHostCount)."
     }
+    if ($lastClose -lt 0 -or $finalDisposal -lt $lastClose -or $loopEnd -lt $finalDisposal) {
+        throw "Unexpected Windows shutdown order (CEF close $lastClose, NSH cleanup $finalDisposal, loop end $loopEnd)."
+    }
+    if ($createdBrowserCount -lt 1 -or
+        $beforeCloseBrowserCount -ne $createdBrowserCount -or
+        $closedBrowserCount -ne $createdBrowserCount -or
+        $lastBrowserCountAfter -ne 0) {
+        $keepArtifacts = $true
+        Write-Output "Windows acceptance artifacts retained at $root"
+        throw "CEF browser lifecycle incomplete (created $createdBrowserCount, before-close $beforeCloseBrowserCount, closed $closedBrowserCount, final count $lastBrowserCountAfter)."
+    }
+    if ($createdSurfaceCount -lt 1 -or
+        $disposedContainerCount -ne $createdSurfaceCount -or
+        $failedContainerDisposals -ne 0) {
+        $keepArtifacts = $true
+        Write-Output "Windows acceptance artifacts retained at $root"
+        throw "Native container lifecycle incomplete (created $createdSurfaceCount, disposed $disposedContainerCount, failed $failedContainerDisposals)."
+    }
     Write-Output 'Windows x64 acceptance passed with one Desk window, five app entries, taskbar switching, workspace restore and single-instance startup.'
     Write-Output "NSH immediate hidden-host cleanup confirmed ($immediateHostDisposals)."
     Write-Output "NSH hidden host disposal after CEF close confirmed ($disposedHostCount)."
+    Write-Output "CEF browser lifecycle confirmed ($createdBrowserCount browsers closed)."
+    Write-Output "CEF container lifecycle confirmed ($disposedContainerCount containers destroyed)."
 } catch {
     $keepArtifacts = $true
     if (Test-Path -LiteralPath $root -PathType Container) {

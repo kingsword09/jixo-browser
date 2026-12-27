@@ -34,7 +34,7 @@ fn mouse(window: &NSWindow, kind: NSEventType, point: NSPoint, clicks: isize) ->
     true
 }
 
-fn press(window: &NSWindow, point: NSPoint) -> bool {
+pub(super) fn press(window: &NSWindow, point: NSPoint) -> bool {
     mouse(window, NSEventType::LeftMouseDown, point, 1)
         && mouse(window, NSEventType::LeftMouseUp, point, 1)
 }
@@ -184,6 +184,7 @@ impl Driver {
         let ready = |key: &str, title: &str| {
             tab(key).is_some_and(|t| {
                 t.title == title
+                    && t.surface.component_mounted.get()
                     && Surface::browser_is_visible(&t.browser)
                     && t.browser.is_loading() == 0
             })

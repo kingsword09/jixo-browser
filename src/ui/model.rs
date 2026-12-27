@@ -7,15 +7,15 @@ pub const CEF_NATIVE_COMPONENT: &str = "dweb.cef_view";
 pub const CHROME_BAR_HEIGHT: i32 = 60;
 pub const WINDOWS_TITLEBAR_HEIGHT: i32 = 40;
 
-pub const EVENT_CHROME_STATE: &str = "dweb.chrome.state";
-pub const EVENT_OPEN_MENU: &str = "dweb.chrome.menu";
+pub const EVENT_CHROME_STATE: &str = "dweb.chrome.v1.state";
+pub const EVENT_OPEN_MENU: &str = "dweb.chrome.v1.menu";
 pub const EVENT_TASKBAR_STATE: &str = "dweb.taskbar.state";
 
-pub const CMD_CHROME_ACTION: &str = "dweb.chrome.action";
-pub const CMD_CHROME_LAYOUT: &str = "dweb.chrome.layout";
+pub const CMD_CHROME_ACTION: &str = "dweb.chrome.v1.action";
+pub const CMD_CHROME_LAYOUT: &str = "dweb.chrome.v1.layout";
 pub const CMD_TASKBAR_ACTION: &str = "dweb.taskbar.action";
 pub const CMD_TASKBAR_LAYOUT: &str = "dweb.taskbar.layout";
-pub const EVENT_WINDOW_ACTION: &str = "dweb.window.action";
+pub const EVENT_WINDOW_ACTION: &str = "dweb.window.v1.action";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShellHostMode {
@@ -568,16 +568,57 @@ mod tests {
     }
 
     #[test]
-    fn ui_command_json_round_trip() {
-        let cmd = UiCommand::SubmitAddress {
-            text: "https://example.org".into(),
-        };
-        let encoded = serde_json::to_value(&cmd).unwrap();
-        let decoded: UiCommand = serde_json::from_value(encoded).unwrap();
-        assert_eq!(decoded, cmd);
+    fn glass_v1_commands_round_trip_through_the_host_schema() {
+        use serde_json::json;
+
+        let mut messages = vec![
+            json!({"action":"select_tab", "id":7}),
+            json!({"action":"close_tab", "id":7}),
+            json!({"action":"address_draft", "text":"搜索"}),
+            json!({"action":"submit_address", "text":"https://example.org"}),
+            json!({"action":"address_focus_changed", "focused":true}),
+            json!({"action":"open_settings", "surface_key":modules::BROWSER}),
+            json!({"action":"close_surface", "surface_key":modules::BROWSER}),
+            json!({"action":"surface_closed", "surface_key":modules::BROWSER}),
+            json!({"action":"surface_state", "surface_key":modules::BROWSER,
+                "focused":true, "visible":true, "minimized":false, "fullscreen":false}),
+        ];
+        for action in [
+            "new_tab",
+            "new_private_tab",
+            "new_normal_tab",
+            "back",
+            "forward",
+            "reload",
+            "edit_address",
+            "cancel_address",
+            "home",
+            "desk",
+            "modules",
+            "manager",
+            "toggle_bookmark",
+            "close_settings",
+            "open_overview_menu",
+            "open_overflow_menu",
+        ] {
+            messages.push(json!({"action": action}));
+        }
+        for page in ["bookmarks", "history", "engines", "downloads"] {
+            assert!(UiCommand::parse_library_page(page).is_some());
+            messages.push(json!({"action":"open_library", "page":page}));
+        }
+        for message in messages {
+            let command: UiCommand = serde_json::from_value(message.clone()).unwrap();
+            assert_eq!(json!(command), message);
+        }
+        assert!(serde_json::from_value::<UiCommand>(json!({"action":"select_tab"})).is_err());
         assert_eq!(
-            UiCommand::parse_library_page("downloads"),
-            Some(Page::Downloads)
+            json!(MenuRequest {
+                kind: MenuKind::Overview,
+                x: None,
+                y: None
+            }),
+            json!({"kind":{"kind":"overview"}, "x":null, "y":null})
         );
     }
 

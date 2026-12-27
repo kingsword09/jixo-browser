@@ -157,6 +157,8 @@ impl Driver {
         match stage {
             1 if title == "nav-first"
                 && count == 1
+                && tab.surface.component_mounted.get()
+                && tab.surface.controls.layout_confirmed(&tab.surface)
                 && tab.surface.browser_is_drawn(&tab.browser) =>
             {
                 let surf = shell.surface();
@@ -175,7 +177,15 @@ impl Driver {
                     return;
                 }
                 self.original.set(id);
-                shell.perform(Action::Select(id));
+                let point = objc2_foundation::NSPoint::new(100.0, f64::from(bar.height) / 2.0);
+                if !surf
+                    .native()
+                    .is_some_and(|window| windows::press(&window, point))
+                {
+                    eprintln!("Could not click the selected browser tab");
+                    Action::Quit.later();
+                    return;
+                }
                 self.advance();
             }
             2 if shell.surface().controls.address.has_focus() => {

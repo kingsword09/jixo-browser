@@ -1,0 +1,16 @@
+{
+  "id": "ai.jixo.browser.chrome",
+  "name": "Jixo Browser",
+  "version": "0.1.0",
+  "build": 1,
+  "theme": "./theme/solid-glass.json",
+  "window": {
+    "titleBar": { "style": "hidden", "controls": "system", "height": 40 },
+    "closeOnPress": false
+  },
+  "capabilities": {
+    "application": true,
+    "windows": true,
+    "host": ["dweb.chrome.v1.action", "dweb.chrome.v1.layout"]
+  }
+}

@@ -27,10 +27,10 @@ use windows_sys::Win32::{
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
         WindowsAndMessaging::{
-            CreateWindowExW, GA_ROOT, GetAncestor, GetClientRect, GetParent, GetWindowRect,
-            IsIconic, IsWindow, IsWindowVisible, IsZoomed, MSG, MoveWindow, SW_HIDE, SW_MINIMIZE,
-            SW_RESTORE, SW_SHOW, SetParent, SetWindowTextW, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN,
-            WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, GA_ROOT, GetAncestor, GetClientRect, GetParent,
+            GetWindowRect, IsIconic, IsWindow, IsWindowVisible, IsZoomed, MSG, MoveWindow, SW_HIDE,
+            SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetParent, SetWindowTextW, ShowWindow, WM_KEYDOWN,
+            WM_SYSKEYDOWN, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
         },
     },
 };
@@ -182,6 +182,16 @@ pub struct NativeWindowHandle(pub *mut c_void);
 struct CefViewComponent {
     container: HWND,
     surface_key: String,
+}
+
+impl Drop for CefViewComponent {
+    fn drop(&mut self) {
+        let destroyed = unsafe { DestroyWindow(self.container) } != 0;
+        diagnostics::record(
+            "native.container.disposed",
+            json!({"surface": self.surface_key, "container": self.container as usize, "destroyed": destroyed}),
+        );
+    }
 }
 
 impl NativeComponent for CefViewComponent {
@@ -445,13 +455,25 @@ impl HostWindow {
         self.post_action("focus");
     }
     pub fn close(&self) {
-        match close_action(
+        let state = close_action(
             self.managed,
             self.closed.get(),
             self.close_request_sent.get(),
             self.close_approval_sent.get(),
-        ) {
-            CloseAction::Request if self.post_action("close_requested") => {
+        );
+        let posted = state == CloseAction::Request && self.post_action("close_requested");
+        diagnostics::record(
+            "native.window.close_request",
+            json!({
+                "managed": self.managed,
+                "closed": self.closed.get(),
+                "already_requested": self.close_request_sent.get(),
+                "already_approved": self.close_approval_sent.get(),
+                "posted": posted,
+            }),
+        );
+        match state {
+            CloseAction::Request if posted => {
                 self.close_request_sent.set(true);
             }
             CloseAction::MarkClosed => self.closed.set(true),
@@ -561,7 +583,14 @@ impl Surface {
                 })
             }),
         );
+        let controls = Controls::new(
+            key,
+            app_view.host(),
+            width,
+            jixo_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT,
+        );
         app_view.load(shell_root_with_mode(
+            &app_view.host(),
             ChromeSnapshot {
                 surface_key: key.to_owned(),
                 show_chrome: key == modules::BROWSER,
@@ -572,12 +601,6 @@ impl Surface {
             key.to_owned(),
             (width, height),
         ));
-        let controls = Controls::new(
-            key,
-            app_view.host(),
-            width,
-            jixo_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT,
-        );
         let surface = Rc::new(Self {
             key: key.to_owned(),
             window: HostWindow {
@@ -653,6 +676,9 @@ impl Surface {
                             "host_client_width": host_client.width,
                             "host_client_height": host_client.height,
                             "visible": visible,
+                            "container_parent": GetParent(self.container) as usize,
+                            "container_visible": IsWindowVisible(self.container) != 0,
+                            "window_visible": IsWindowVisible(owner) != 0,
                             "moved": moved != 0,
                         }),
                     );
@@ -727,9 +753,6 @@ impl Surface {
         self.window.restore();
         self.window.show();
         self.window.activate();
-    }
-    pub fn close(&self) {
-        self.window.close();
     }
     pub fn minimize(&self) {
         if !self.fullscreen() {
@@ -939,8 +962,21 @@ impl Shell {
     }
     pub(super) fn close_all(&self) {
         super::taskbar::quitting(self);
-        for s in self.windows.borrow().values() {
-            s.close();
+        let browsers = self
+            .tabs
+            .borrow()
+            .entries()
+            .iter()
+            .filter_map(|(_, tab)| tab.view.browser())
+            .collect::<Vec<_>>();
+        diagnostics::record(
+            "native.close_all.requested",
+            json!({"browsers": browsers.len(), "surfaces": self.windows.borrow().len()}),
+        );
+        for browser in browsers {
+            if let Some(host) = browser.host() {
+                host.close_browser(1);
+            }
         }
     }
 
@@ -951,12 +987,33 @@ impl Shell {
         }
     }
 
+    pub(super) fn stop_closed_surface(&self, surface: &Rc<Surface>) {
+        if !surface.window.closed.get()
+            || self
+                .browser_surfaces
+                .borrow()
+                .values()
+                .any(|owner| Rc::ptr_eq(owner, surface))
+        {
+            return;
+        }
+        let remaining = self.windows.borrow().len();
+        diagnostics::record(
+            "native.surface.cef_closed",
+            json!({"surface": surface.key, "remaining_surfaces": remaining}),
+        );
+        surface.stop_nsh(remaining);
+    }
+
     pub fn window_gone(&self, key: &str) {
         let s = self.windows.borrow_mut().remove(key);
         let Some(s) = s else { return };
+        diagnostics::record(
+            "native.surface.closed",
+            json!({"surface": key, "remaining": self.windows.borrow().len()}),
+        );
         s.remove_host_mappings();
         super::taskbar::window_gone(self, key);
-        s.stop_nsh(self.windows.borrow().len());
         let ids: Vec<_> = self
             .tabs
             .borrow()
@@ -965,13 +1022,15 @@ impl Shell {
             .filter(|(_, t)| Rc::ptr_eq(&t.surface, &s))
             .map(|(id, _)| *id)
             .collect();
+        self.stop_closed_surface(&s);
         let active = self
             .tabs
             .borrow()
             .active()
             .is_some_and(|id| ids.contains(&id));
         for id in &ids {
-            if let Some(t) = self.tabs.borrow_mut().remove(*id) {
+            let removed = self.tabs.borrow_mut().remove(*id);
+            if let Some(t) = removed {
                 t.scripts.close();
             }
         }
@@ -999,12 +1058,24 @@ impl Shell {
             .filter_map(|(_, t)| t.view.browser())
             .collect();
         for b in bs {
-            if let Some(h) = b.host()
-                && h.is_ready_to_be_closed() == 0
-            {
-                s.closing.set(Some(b.identifier()));
-                if h.try_close_browser() == 0 {
-                    return 0;
+            if let Some(h) = b.host() {
+                let ready = h.is_ready_to_be_closed() != 0;
+                diagnostics::record(
+                    "native.surface.close_readiness",
+                    json!({"surface": key, "browser": b.identifier(), "ready": ready}),
+                );
+                if ready {
+                    h.close_browser(1);
+                } else {
+                    s.closing.set(Some(b.identifier()));
+                    let accepted = h.try_close_browser() != 0;
+                    diagnostics::record(
+                        "native.surface.close_attempt",
+                        json!({"surface": key, "browser": b.identifier(), "accepted": accepted}),
+                    );
+                    if !accepted {
+                        return 0;
+                    }
                 }
             }
         }

@@ -272,6 +272,7 @@ impl Tab {
 
 pub(super) struct Shell {
     pub(super) windows: RefCell<std::collections::HashMap<String, Rc<Surface>>>,
+    browser_surfaces: RefCell<std::collections::HashMap<i32, Rc<Surface>>>,
     pub(super) options: Rc<LaunchOptions>,
     pub(super) tabs: RefCell<TabSet<Tab>>,
     closing: RefCell<std::collections::HashMap<i32, BrowserView>>,
@@ -358,6 +359,7 @@ impl Shell {
                 first.to_string(),
                 surface,
             )])),
+            browser_surfaces: RefCell::default(),
             apps: RefCell::new(options.apps.clone()),
             manager: manager::State::default(),
             options,
@@ -468,6 +470,9 @@ impl Shell {
         };
         surface.sync_browser_view(&browser, true);
         let browser_id = browser.identifier();
+        self.browser_surfaces
+            .borrow_mut()
+            .insert(browser_id, Rc::clone(&surface));
         self.tabs.borrow_mut().insert(
             browser_id,
             Tab {
@@ -603,7 +608,7 @@ impl Shell {
             }
         }
         if sibling.is_none() {
-            if surface.key == modules::BROWSER {
+            if surface.key == modules::BROWSER && !self.quitting.get() {
                 if self.open_in(Rc::clone(&self.normal), HOME).is_none() {
                     FAILED.set(true);
                     self.close_all();
@@ -889,7 +894,12 @@ impl Shell {
                 if settings_surface_key(&surface_key, key).is_some()
                     && let Some(target) = self.surface_for(key)
                 {
-                    if self.can_close_in(key) != 0 {
+                    let approved = self.can_close_in(key) != 0;
+                    diagnostics::record(
+                        "native.surface.close_answer",
+                        json!({"surface": key, "requested_surface": surface_key, "approved": approved}),
+                    );
+                    if approved {
                         target.window.approve_close();
                     } else {
                         target.window.retry_close_after_deferred_cef_close();
@@ -1044,7 +1054,19 @@ wrap_life_span_handler! {
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             if let (Some(shell),Some(browser)) = (current(),browser) {
                 let id=browser.identifier();
-                if shell.tab(id).is_some_and(|t|t.surface.closing.get()==Some(id)) {
+                let tab = shell.tab(id);
+                let closing = tab.as_ref().is_some_and(|t|t.surface.closing.get()==Some(id));
+                let attached = tab.as_ref().is_some_and(|t|t.view.is_attached()!=0);
+                diagnostics::load("browser.do_close", Some(browser), None, json!({
+                    "tab_exists": tab.is_some(),
+                    "surface_closing": closing,
+                    "view_attached": attached,
+                    "quitting": shell.quitting.get(),
+                }));
+                if shell.quitting.get() {
+                    return 0;
+                }
+                if closing {
                     let tab = shell.tabs.borrow().get(id).cloned();
                     if tab.is_some_and(|t| t.view.is_attached()==0) {
                         Action::CloseDetached(id).later();
@@ -1057,9 +1079,20 @@ wrap_life_span_handler! {
             }
             0
         }
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            diagnostics::load("browser.before_close", _browser.as_deref(), None, json!({}));
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            diagnostics::load("browser.before_close", browser.as_deref(), None, json!({
+                "browser_count_before": BROWSERS.get(),
+            }));
             BROWSERS.set(BROWSERS.get().saturating_sub(1));
+            diagnostics::load("browser.closed", browser.as_deref(), None, json!({
+                "browser_count_after": BROWSERS.get(),
+            }));
+            if let (Some(shell), Some(browser)) = (current(), browser) {
+                let owner = shell.browser_surfaces.borrow_mut().remove(&browser.identifier());
+                if let Some(surface) = owner {
+                    shell.stop_closed_surface(&surface);
+                }
+            }
             if BROWSERS.get()==0 { super::stop_message_loop(); }
         }
     }

@@ -299,6 +299,7 @@ pub fn run() -> Result<(), String> {
     std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
     diagnostics::initialize(&options.data_dir);
+    nsh_platform_macos::set_ui_sets(vec![jixo_browser::ui::chrome::chrome_registry()]);
     diagnostics::record(
         "cef.initialize.begin",
         serde_json::json!({"external_pump": true}),

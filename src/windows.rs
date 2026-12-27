@@ -42,13 +42,20 @@ use windows_sys::Win32::{
 #[path = "windows/shell.rs"]
 mod shell;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoopPhase {
+    Running,
+    Finalizing,
+    Finalized,
+}
+
 thread_local! {
     static FAILED: Cell<bool> = const { Cell::new(false) };
     static BROWSERS: Cell<usize> = const { Cell::new(0) };
     static SMOKE_PASSED: Cell<bool> = const { Cell::new(false) };
     static RETIRED_NSH_HOSTS: std::cell::RefCell<Vec<HWND>> = const { std::cell::RefCell::new(Vec::new()) };
     static DEFERRED_NSH_HOSTS: std::cell::RefCell<Vec<HWND>> = const { std::cell::RefCell::new(Vec::new()) };
-    static LOOP_STOP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
+    static LOOP_PHASE: Cell<LoopPhase> = const { Cell::new(LoopPhase::Running) };
 }
 
 const PUMP_CLASS: &str = "JixoCefPumpWindow";
@@ -235,9 +242,10 @@ fn schedule_pump_work(delay_ms: i64) {
 }
 
 pub(crate) fn stop_message_loop() {
-    if LOOP_STOP_SCHEDULED.replace(true) {
+    if LOOP_PHASE.get() != LoopPhase::Running {
         return;
     }
+    LOOP_PHASE.set(LoopPhase::Finalizing);
     shell::stop_nsh_for_exit();
     let _ = pump().stop();
     apply_pump_action(PumpAction::CancelAll);
@@ -256,6 +264,7 @@ fn finalize_message_loop_shutdown() {
         "native.nsh_hidden_hosts.disposed",
         json!({"count": destroyed_nsh_hosts}),
     );
+    LOOP_PHASE.set(LoopPhase::Finalized);
     unsafe { PostQuitMessage(0) };
 }
 
@@ -295,8 +304,27 @@ fn run_message_loop() {
     let mut message = unsafe { std::mem::zeroed::<MSG>() };
     loop {
         let result = unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) };
-        if result <= 0 || message.message == WM_QUIT {
+        if result < 0 {
+            FAILED.set(true);
             break;
+        }
+        if result == 0 || message.message == WM_QUIT {
+            match LOOP_PHASE.get() {
+                LoopPhase::Finalized => break,
+                LoopPhase::Finalizing => continue,
+                LoopPhase::Running if BROWSERS.get() == 0 => stop_message_loop(),
+                LoopPhase::Running => {
+                    diagnostics::record(
+                        "native.quit.deferred",
+                        json!({"browsers": BROWSERS.get()}),
+                    );
+                    if shell::current().is_some() {
+                        shell::Action::Quit.later();
+                    }
+                    schedule_pump_work(0);
+                }
+            }
+            continue;
         }
         if shell::translate_accelerator(&message) {
             continue;
@@ -426,6 +454,7 @@ fn run_with_arguments(
     std::fs::create_dir_all(&cache_dir)
         .map_err(|error| format!("Cannot create the profile directory: {error}"))?;
     diagnostics::initialize(&options.data_dir);
+    nsh_platform_windows::set_ui_sets(vec![jixo_browser::ui::chrome::chrome_registry()]);
     diagnostics::record(
         "windows.dpi.awareness",
         json!({
@@ -629,7 +658,7 @@ fn activate_running_instance() {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn RunWinMain(
+pub extern "C" fn RunWinMain(
     _instance: windows_sys::Win32::Foundation::HINSTANCE,
     _command_line: *mut u16,
     _show_command: i32,
@@ -653,6 +682,7 @@ fn user_arguments(arguments: Vec<String>) -> impl Iterator<Item = String> {
             argument.as_str(),
             "--no-sandbox"
                 | "--disable-gpu"
+                | "--disable-direct-composition"
                 | "--disable-background-networking"
                 | "--host-resolver-rules"
                 | "--do-not-de-elevate"
@@ -702,6 +732,18 @@ wrap_app! {
                 }
                 if std::env::var_os("JIXO_CEF_DISABLE_GPU").is_some() {
                     command_line.append_switch(Some(&CefString::from("disable-gpu")));
+                }
+                if std::env::var_os("JIXO_CEF_DISABLE_DIRECT_COMPOSITION").is_some() {
+                    command_line
+                        .append_switch(Some(&CefString::from("disable-direct-composition")));
+                }
+                if let Some(angle) = std::env::var_os("JIXO_CEF_ANGLE")
+                    && let Some(angle) = angle.to_str()
+                {
+                    command_line.append_switch_with_value(
+                        Some(&CefString::from("use-angle")),
+                        Some(&CefString::from(angle)),
+                    );
                 }
             }
         }

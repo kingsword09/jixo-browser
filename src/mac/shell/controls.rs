@@ -107,6 +107,11 @@ impl Controls {
         self.reported_layout.set(Some(report));
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn layout_confirmed(&self, surface: &Surface) -> bool {
+        self.reported_layout.get() == Some(self.resolved_layout(surface))
+    }
+
     fn resolved_layout(&self, surface: &Surface) -> LayoutReport {
         let (w, h) = surface.content_size();
         let expected =
