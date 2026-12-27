@@ -208,7 +208,12 @@ wrap_task! {
             shell.loading_apps.borrow_mut().remove(&self.id);
             let Some(entry)=shell.apps.borrow().get(&self.id).cloned() else {return;};
             let opened=match &self.result {
-                Ok(assets)=>shell.open_with_assets(entry.profile(&shell.normal.profile),&entry.origin(),Some(Arc::clone(assets))).is_some(),
+                Ok(assets)=>{
+                    if let Some(icon) = assets.icon() {
+                        shell.app_icons.borrow_mut().insert(self.id.clone(), icon.clone());
+                    }
+                    shell.open_with_assets(entry.profile(&shell.normal.profile),&entry.origin(),Some(Arc::clone(assets))).is_some()
+                },
                 Err(e)=>{eprintln!("Cannot open {}: {e}",self.id);false}
             };
             if !opened && self.launching {

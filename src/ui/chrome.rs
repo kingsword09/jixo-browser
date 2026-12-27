@@ -1,5 +1,5 @@
 use super::model::{CMD_CHROME_ACTION, CMD_CHROME_LAYOUT, ChromeSnapshot, ShellHostMode};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::Engine;
 use nsh_core::access::Capabilities;
 use serde::Serialize;
 use serde_json::json;
@@ -31,6 +31,7 @@ pub fn shell_root(channel: &nsh_engine::HostChannel, initial: ChromeSnapshot) ->
         ShellHostMode::Embedded,
         "Jixo Browser",
         (1100, 740),
+        None,
     )
 }
 
@@ -40,6 +41,7 @@ pub fn shell_root_with_mode(
     host_mode: ShellHostMode,
     title: impl Into<String>,
     preferred_size: (i32, i32),
+    icon: Option<&crate::bundle::AppIcon>,
 ) -> nsh_engine::App {
     let config = ShellRootConfig {
         snapshot: initial,
@@ -55,19 +57,21 @@ pub fn shell_root_with_mode(
         unreachable!()
     };
     if config.windows_desktop {
-        let icon = match config.snapshot.surface_key.as_str() {
+        let built_in = match config.snapshot.surface_key.as_str() {
             crate::modules::BROWSER => Some(BROWSER_ICON),
             crate::modules::JMM => Some(MANAGER_ICON),
             _ => None,
         };
-        if let Some(svg) = icon {
-            params.insert(
-                "icon".into(),
-                json!(format!(
+        let icon = crate::bundle::icon_data_uri(icon).or_else(|| {
+            built_in.map(|svg| {
+                format!(
                     "data:image/svg+xml;base64,{}",
-                    STANDARD.encode(svg)
-                )),
-            );
+                    base64::engine::general_purpose::STANDARD.encode(svg)
+                )
+            })
+        });
+        if let Some(icon) = icon {
+            params.insert("icon".into(), json!(icon));
         }
     }
     channel.set_params(params);
@@ -103,6 +107,7 @@ mod tests {
                 ShellHostMode::WindowsDesktopWindow,
                 config.title.clone(),
                 config.preferred_size,
+                None,
             ) else {
                 panic!("expected Solid Glass root");
             };
@@ -139,5 +144,33 @@ mod tests {
         assert!(!access.declared.application);
         assert_eq!(crate::ui::model::CEF_NATIVE_COMPONENT, "dweb.cef_view");
         assert_eq!(crate::ui::model::WINDOWS_TITLEBAR_HEIGHT, 40);
+    }
+
+    #[test]
+    fn packaged_app_icon_overrides_built_in_art_and_is_sent_as_a_data_uri() {
+        let icon = crate::bundle::AppIcon {
+            mime: "image/svg+xml",
+            bytes: std::sync::Arc::new(b"<svg/>".to_vec()),
+        };
+        let channel = nsh_engine::HostChannel::new();
+        let snapshot = ChromeSnapshot {
+            surface_key: crate::modules::BROWSER.to_owned(),
+            ..Default::default()
+        };
+        shell_root_with_mode(
+            &channel,
+            snapshot,
+            ShellHostMode::WindowsDesktopWindow,
+            "App",
+            (800, 600),
+            Some(&icon),
+        );
+        assert_eq!(
+            channel.params()["icon"],
+            format!(
+                "data:image/svg+xml;base64,{}",
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &*icon.bytes)
+            )
+        );
     }
 }

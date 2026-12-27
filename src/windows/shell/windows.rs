@@ -2,6 +2,7 @@ use super::{Action, Controls, Shell, current};
 use crate::engine::cef::diagnostics;
 use cef::*;
 use jixo_browser::{
+    bundle::AppIcon,
     modules,
     ui::{
         chrome::shell_root_with_mode,
@@ -523,6 +524,7 @@ impl HostWindow {
 
 pub struct Surface {
     pub key: String,
+    pub packaged_icon: bool,
     pub window: HostWindow,
     pub app_view: Rc<AppView>,
     container: HWND,
@@ -537,7 +539,7 @@ pub struct Surface {
 }
 
 impl Surface {
-    pub fn new(key: &str) -> Option<Rc<Self>> {
+    pub fn new(key: &str, icon: Option<&AppIcon>) -> Option<Rc<Self>> {
         let (width, height) = preferred_size(key);
         let app_view = AppView::new(
             None,
@@ -589,6 +591,7 @@ impl Surface {
             width,
             jixo_browser::ui::model::WINDOWS_TITLEBAR_HEIGHT,
         );
+        let packaged_icon = icon.is_some();
         app_view.load(shell_root_with_mode(
             &app_view.host(),
             ChromeSnapshot {
@@ -600,9 +603,11 @@ impl Surface {
             ShellHostMode::WindowsDesktopWindow,
             key.to_owned(),
             (width, height),
+            icon,
         ));
         let surface = Rc::new(Self {
             key: key.to_owned(),
+            packaged_icon,
             window: HostWindow {
                 hwnd: Cell::new(app_view.hwnd().0),
                 closed: Cell::new(false),
@@ -940,7 +945,8 @@ impl Shell {
         if let Some(s) = self.surface_for(key) {
             return Some(s);
         }
-        let s = Surface::new(key)?;
+        let icon = self.app_icons.borrow();
+        let s = Surface::new(key, icon.get(key))?;
         s.previous.set(self.tabs.borrow().active());
         self.windows
             .borrow_mut()

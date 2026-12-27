@@ -283,6 +283,7 @@ pub(super) struct Shell {
     manager: manager::State,
     opening: RefCell<profiles::Opening>,
     loading_apps: RefCell<std::collections::HashSet<String>>,
+    app_icons: RefCell<std::collections::HashMap<String, jixo_browser::bundle::AppIcon>>,
     transfers: downloads::Transfers,
     taskbar: RefCell<Option<Rc<taskbar::Taskbar>>>,
     quitting: std::cell::Cell<bool>,
@@ -346,7 +347,7 @@ impl Shell {
     pub(super) fn setup(options: Rc<LaunchOptions>) -> Option<Rc<Self>> {
         diagnostics::record("shell.setup.begin", json!({}));
         let first = desk::surface_key(options.start_url());
-        let surface = Surface::new(first)?;
+        let surface = Surface::new(first, None)?;
         let normal = Session::bind(
             options.profile.clone(),
             request_context_get_global_context()?,
@@ -374,6 +375,7 @@ impl Shell {
             normal,
             opening: RefCell::default(),
             loading_apps: RefCell::default(),
+            app_icons: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
         diagnostics::record("shell.published", json!({}));

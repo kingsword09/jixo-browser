@@ -1,6 +1,7 @@
 use super::{Action, Controls, Session, Shell, current};
 use cef::*;
 use jixo_browser::{
+    bundle::AppIcon,
     modules,
     motion::Motion,
     ui::{
@@ -10,7 +11,7 @@ use jixo_browser::{
 };
 use nsh_platform_macos::{AppOptions, AppView, NativeComponent};
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{Bool, ProtocolObject},
 };
@@ -21,7 +22,7 @@ use objc2_app_kit::{
     NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_foundation::{
-    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    NSData, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use serde_json::Value as JsonValue;
 use std::{
@@ -297,11 +298,12 @@ pub(super) struct Surface {
     reverse_focus: Cell<Option<u64>>,
     pub(super) title: RefCell<String>,
     hidden: Cell<bool>,
+    pub(super) packaged_icon: Cell<bool>,
     titlebar: RefCell<Option<Retained<NSTitlebarAccessoryViewController>>>,
 }
 
 impl Surface {
-    pub fn new(key: &str) -> Option<Rc<Self>> {
+    pub fn new(key: &str, icon: Option<&AppIcon>) -> Option<Rc<Self>> {
         let mtm = MainThreadMarker::new()?;
         let (width, height) = preferred_size(key);
         let content_rect = NSRect::new(
@@ -404,9 +406,10 @@ impl Surface {
             reverse_focus: Cell::default(),
             title: RefCell::default(),
             hidden: Cell::default(),
+            packaged_icon: Cell::default(),
             titlebar: RefCell::default(),
         });
-        surface.install_titlebar();
+        surface.install_titlebar(icon);
         surface.apply_motion_preference();
         if let Some(button) = surface
             .window
@@ -421,7 +424,7 @@ impl Surface {
         Some(surface)
     }
 
-    fn install_titlebar(&self) {
+    fn install_titlebar(&self, icon: Option<&AppIcon>) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -435,17 +438,31 @@ impl Surface {
             _ => self.key.as_str(),
         };
         let symbol = match self.key.as_str() {
-            modules::BROWSER => "globe",
-            modules::JMM => "shippingbox.fill",
-            modules::DESK => "rectangle.grid.2x2.fill",
-            _ => "app.fill",
+            modules::BROWSER => Some("globe"),
+            modules::JMM => Some("shippingbox.fill"),
+            modules::DESK => Some("rectangle.grid.2x2.fill"),
+            _ => None,
         };
         let text = NSString::from_str(label);
         let target = crate::mac::DesktopApplication::shared_application();
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str(symbol),
-            Some(&text),
-        );
+        let packaged_image = icon.and_then(|icon| {
+            let data = unsafe {
+                NSData::dataWithBytes_length(icon.bytes.as_ptr().cast(), icon.bytes.len())
+            };
+            NSImage::initWithData(NSImage::alloc(), &data)
+        });
+        self.packaged_icon.set(packaged_image.is_some());
+        let image = packaged_image.or_else(|| {
+            symbol.and_then(|symbol| {
+                NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                    &NSString::from_str(symbol),
+                    Some(&text),
+                )
+            })
+        });
+        if let Some(image) = &image {
+            image.setSize(NSSize::new(16.0, 16.0));
+        }
         let button = unsafe {
             if let Some(image) = image {
                 NSButton::buttonWithImage_target_action(
@@ -926,7 +943,8 @@ impl Shell {
         {
             return Some(existing);
         }
-        let surface = Surface::new(key)?;
+        let icon = self.app_icons.borrow();
+        let surface = Surface::new(key, icon.get(key))?;
         surface.previous.set(self.tabs.borrow().active());
         let cascade = (self.windows.borrow().len() % 6) as i32;
         if let Some(tab) = self.active() {

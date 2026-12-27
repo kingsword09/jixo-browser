@@ -96,6 +96,11 @@ font:inherit;color:inherit;width:90%;height:45vh}strong{font:300 100px system-ui
         $entry = $zip.CreateEntry('usr/www/index.html')
         $writer = [System.IO.StreamWriter]::new($entry.Open(), [System.Text.UTF8Encoding]::new($false))
         try { $writer.Write($html) } finally { $writer.Dispose() }
+        $iconEntry = $zip.CreateEntry("usr/www/$Name.svg")
+        $iconWriter = [System.IO.StreamWriter]::new($iconEntry.Open(), [System.Text.UTF8Encoding]::new($false))
+        try {
+            $iconWriter.Write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="' + $Background + '"/><circle cx="16" cy="16" r="8" fill="#e11d48"/></svg>')
+        } finally { $iconWriter.Dispose() }
     } finally {
         $zip.Dispose()
     }
@@ -106,6 +111,7 @@ font:inherit;color:inherit;width:90%;height:45vh}strong{font:300 100px system-ui
         short_name = $Title
         version = '1.0.0'
         bundle_url = "./$Name.zip"
+        icons = @(@{ src = "$Name.svg"; type = 'image/svg+xml'; sizes = '32x32' })
         bundle_size = (Get-Item -LiteralPath $archive).Length
         bundle_hash = "sha256:$digest"
     }
@@ -245,6 +251,7 @@ try {
     foreach ($event in @(
         'Windows Desk grid, bundled icons, search and one-window startup confirmed',
         'Windows floating taskbar is topmost, non-activating and linked to the browser',
+        'Packaged ALPHA icon reached its Solid Glass titlebar',
         'Secondary app window registered with an independent live browser view',
         'Windows acceptance BETA was the active shell surface before clicking the ALPHA titlebar icon',
         'Windows acceptance sent a native pointer click to the alpha.demo.dweb titlebar icon',

@@ -1,5 +1,6 @@
 mod response;
 use crate::modules;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;
 pub use response::Asset;
 use serde_json::Value;
@@ -18,18 +19,36 @@ pub(crate) const MIB: u64 = 1024 * 1024;
 pub(crate) const ARCHIVE_LIMIT: u64 = 128 * MIB;
 const WEB_LIMIT: u64 = 256 * MIB;
 const FILE_LIMIT: usize = 16_384;
+const ICON_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct Manifest {
     pub app: modules::WebApp,
     pub digest: String,
     archive_name: String,
+    icons: Vec<String>,
     pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppIcon {
+    pub mime: &'static str,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+pub fn icon_data_uri(icon: Option<&AppIcon>) -> Option<String> {
+    let icon = icon?;
+    Some(format!(
+        "data:{};base64,{}",
+        icon.mime,
+        STANDARD.encode(&*icon.bytes)
+    ))
 }
 
 pub struct Bundle {
     host: String,
     assets: HashMap<String, Arc<Vec<u8>>>,
+    icon: Option<AppIcon>,
 }
 
 fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
@@ -84,6 +103,99 @@ fn regular_path(name: &str) -> bool {
         && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+fn icon_path(reference: &str) -> Option<String> {
+    let name = reference.strip_prefix("./").unwrap_or(reference);
+    (!name.is_empty()
+        && !name.starts_with('/')
+        && !name.contains([':', '?', '#'])
+        && regular_path(name))
+    .then(|| name.to_owned())
+}
+
+fn icon_mime(name: &str) -> Option<&'static str> {
+    match mime_type(name) {
+        mime @ ("image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/x-icon"
+        | "image/svg+xml") => Some(mime),
+        _ => None,
+    }
+}
+
+fn valid_icon_data(mime: &str, bytes: &[u8]) -> bool {
+    match mime {
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "image/webp" => bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP",
+        "image/x-icon" => bytes.len() >= 6 && bytes.starts_with(&[0, 0, 1, 0]),
+        "image/svg+xml" => valid_svg_icon(bytes),
+        _ => false,
+    }
+}
+
+fn valid_svg_icon(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    let lower = text.to_ascii_lowercase();
+    if !(text.starts_with("<svg") || (text.starts_with("<?xml") && text.find("<svg").is_some()))
+        || [
+            "<!doctype",
+            "<!entity",
+            "<script",
+            "<foreignobject",
+            "<iframe",
+            "<object",
+            "<embed",
+            "<style",
+            "@import",
+            "@font-face",
+            "xml:base",
+        ]
+        .iter()
+        .any(|token| lower.contains(token))
+    {
+        return false;
+    }
+    for attribute in ["href", "src"] {
+        let mut remaining = lower.as_str();
+        while let Some(index) = remaining.find(attribute) {
+            let suffix = &remaining[index + attribute.len()..];
+            let value = suffix.trim_start();
+            if let Some(value) = value.strip_prefix('=') {
+                if attribute == "src" {
+                    return false;
+                }
+                let value = value.trim_start();
+                let Some(quote) = value.chars().next() else {
+                    return false;
+                };
+                let value = if matches!(quote, '\'' | '"') {
+                    &value[quote.len_utf8()..]
+                } else {
+                    value
+                };
+                if !value.starts_with('#') {
+                    return false;
+                }
+            }
+            remaining = suffix;
+        }
+    }
+    let mut remaining = lower.as_str();
+    while let Some(index) = remaining.find("url") {
+        let suffix = &remaining[index + 3..];
+        let function = suffix.trim_start();
+        if let Some(value) = function.strip_prefix('(')
+            && !value.trim_start().starts_with('#')
+        {
+            return false;
+        }
+        remaining = suffix;
+    }
+    true
+}
+
 impl Manifest {
     pub(crate) fn read(path: &Path) -> Result<(Self, Vec<u8>, Vec<u8>), String> {
         let metadata = read_file(path, MIB)?;
@@ -113,6 +225,16 @@ impl Manifest {
             .unwrap_or(&name)
             .to_owned();
         let archive = archive_path(field("bundle_url")?)?;
+        let icons = metadata["icons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|icon| {
+                icon.as_str()
+                    .or_else(|| icon.get("src").and_then(Value::as_str))
+                    .and_then(icon_path)
+            })
+            .collect();
         let size = metadata["bundle_size"]
             .as_u64()
             .filter(|n| *n > 0 && *n <= ARCHIVE_LIMIT)
@@ -135,6 +257,7 @@ impl Manifest {
             },
             digest,
             archive_name: archive,
+            icons,
             size,
         })
     }
@@ -146,14 +269,28 @@ impl Manifest {
         if self.digest != format!("{:x}", Sha256::digest(archive)) {
             return Err("PLAOC bundle_hash mismatch".into());
         }
+        let assets = read_assets(archive)?;
+        let icon = self.icons.iter().find_map(|path| {
+            let mime = icon_mime(path)?;
+            let bytes = assets.get(path)?;
+            (bytes.len() <= ICON_LIMIT && valid_icon_data(mime, bytes)).then(|| AppIcon {
+                mime,
+                bytes: Arc::clone(bytes),
+            })
+        });
         Ok(Bundle {
             host: format!("www.{}", self.app.id),
-            assets: read_assets(archive)?,
+            assets,
+            icon,
         })
     }
 }
 
 impl Bundle {
+    pub fn icon(&self) -> Option<&AppIcon> {
+        self.icon.as_ref()
+    }
+
     pub fn resource(&self, method: &str, raw: &str) -> Asset {
         self.ranged_resource(method, raw, "")
     }
@@ -334,6 +471,105 @@ mod tests {
         ] {
             assert!(!regular_path(bad), "{bad}");
         }
+        for bad in [
+            "",
+            "/icon.svg",
+            "../icon.svg",
+            "icons/../icon.svg",
+            "https://example.org/icon.svg",
+            "icon.svg?size=64",
+            "icon.svg#mark",
+            "C:icon.svg",
+            "icons\\icon.svg",
+        ] {
+            assert!(icon_path(bad).is_none(), "{bad}");
+        }
+        assert_eq!(
+            icon_path("./icons/app.svg").as_deref(),
+            Some("icons/app.svg")
+        );
+        assert_eq!(icon_mime("app.png"), Some("image/png"));
+        assert_eq!(icon_mime("app.txt"), None);
+    }
+
+    #[test]
+    fn resolves_the_first_valid_packaged_icon_and_encodes_it_for_the_host() {
+        use std::io::Write;
+
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (path, bytes) in [
+            ("usr/www/index.html", b"<title>App</title>".as_slice()),
+            ("usr/www/invalid.svg", b"<script/>".as_slice()),
+            (
+                "usr/www/icon.svg",
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+            ),
+            ("usr/www/ignored.txt", b"plain text"),
+        ] {
+            zip.start_file(path, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let archive = zip.finish().unwrap().into_inner();
+        let metadata = serde_json::json!({
+            "id": "icons.test.dweb",
+            "name": "Icon test",
+            "version": "1.0",
+            "bundle_url": "./app.zip",
+            "bundle_size": archive.len(),
+            "bundle_hash": format!("sha256:{:x}", Sha256::digest(&archive)),
+            "icons": [
+                "https://example.org/icon.svg",
+                "../icon.svg",
+                "missing.png",
+                "invalid.svg",
+                {"src": "ignored.txt", "type": "text/plain"},
+                {"src": "./icon.svg", "type": "image/svg+xml"}
+            ]
+        });
+        let manifest = Manifest::parse(metadata.to_string().as_bytes()).unwrap();
+        let bundle = manifest.verify(&archive).unwrap();
+        let icon = bundle.icon().unwrap();
+        assert_eq!(icon.mime, "image/svg+xml");
+        assert_eq!(
+            icon.bytes.as_slice(),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
+        );
+        assert_eq!(
+            icon_data_uri(Some(icon)).unwrap(),
+            format!(
+                "data:image/svg+xml;base64,{}",
+                STANDARD.encode(&*icon.bytes)
+            )
+        );
+    }
+
+    #[test]
+    fn ignores_invalid_and_oversized_icon_payloads() {
+        assert!(!valid_icon_data("image/png", b"not a png"));
+        assert!(!valid_icon_data("image/svg+xml", b"<html></html>"));
+        assert!(!valid_icon_data(
+            "image/svg+xml",
+            b"<svg><image href=\"https://example.org/icon.png\"/></svg>"
+        ));
+        assert!(!valid_icon_data(
+            "image/svg+xml",
+            b"<svg><script>alert(1)</script></svg>"
+        ));
+        assert!(!valid_icon_data(
+            "image/svg+xml",
+            b"<svg><path style=\"fill:url(https://example.org/a.png)\"/></svg>"
+        ));
+        assert!(valid_icon_data(
+            "image/svg+xml",
+            b"<?xml version=\"1.0\"?><svg/>"
+        ));
+        assert!(valid_icon_data(
+            "image/svg+xml",
+            b"<svg><defs><linearGradient id=\"g\"/></defs><path fill=\"url(#g)\"/></svg>"
+        ));
+        assert!(ICON_LIMIT < WEB_LIMIT as usize);
+        assert!(icon_data_uri(None).is_none());
     }
 
     #[test]
@@ -344,6 +580,7 @@ mod tests {
                 ("index.html".into(), Arc::new(b"main".to_vec())),
                 ("子/a b.wasm".into(), Arc::new(vec![0, 42, 255])),
             ]),
+            icon: None,
         };
         let get = |path: &str| b.resource("GET", &format!("https://www.a.dweb/{path}"));
         assert_eq!(get("?version=2").body(), b"main");

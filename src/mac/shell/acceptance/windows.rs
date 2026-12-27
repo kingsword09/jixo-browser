@@ -314,7 +314,9 @@ impl Driver {
                                     || window.titlebarAccessoryViewControllers().count() > 0)
                         })
                     })
-                });
+                }) && [A, B]
+                    .iter()
+                    .all(|key| surface(key).is_some_and(|surface| surface.packaged_icon.get()));
                 let handles: std::collections::HashSet<_> = shell
                     .windows
                     .borrow()
@@ -356,7 +358,7 @@ impl Driver {
                 println!(
                     "Floating taskbar linked four independent applications without taking focus"
                 );
-                println!("Transparent titlebars and per-app settings icons confirmed");
+                println!("Transparent titlebars and packaged per-app settings icons confirmed");
                 println!("Five distinct live native windows confirmed");
                 self.other_bounds.set(Some(bounds(b.as_ref().unwrap())));
                 advanced = shell.activate_app(A, false);

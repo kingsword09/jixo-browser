@@ -790,7 +790,10 @@ impl Driver {
             }
             4 if Self::ready(shell, ALPHA, "拾光笔记")
                 && Self::front(shell, ALPHA)
-                && shell.windows.borrow().len() == 3 =>
+                && shell.windows.borrow().len() == 3
+                && shell
+                    .surface_for(ALPHA)
+                    .is_some_and(|surface| surface.packaged_icon) =>
             {
                 if !raise_test_window(shell, ALPHA) {
                     self.fail("Could not raise the isolated app window");
@@ -810,6 +813,7 @@ impl Driver {
                     ));
                     return;
                 }
+                self.report("Packaged ALPHA icon reached its Solid Glass titlebar");
                 self.report(
                     "Secondary app window registered with an independent live browser view",
                 );
@@ -821,6 +825,9 @@ impl Driver {
             }
             5 if Self::ready(shell, BETA, "晴雨")
                 && shell.windows.borrow().len() == 4
+                && shell
+                    .surface_for(BETA)
+                    .is_some_and(|surface| surface.packaged_icon)
                 && (self.titlebar_icon_checked.get() || Self::front(shell, BETA)) =>
             {
                 if !self.titlebar_icon_checked.get() {

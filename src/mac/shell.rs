@@ -323,13 +323,14 @@ struct Shell {
     manager: manager::State,
     opening: RefCell<profiles::Opening>,
     loading_apps: RefCell<HashSet<String>>,
+    app_icons: RefCell<HashMap<String, jixo_browser::bundle::AppIcon>>,
     transfers: downloads::Transfers,
 }
 
 impl Shell {
     fn setup(options: Rc<LaunchOptions>) -> Option<Rc<Self>> {
         let first = desk::surface_key(options.start_url());
-        let surface = Surface::new(first)?;
+        let surface = Surface::new(first, None)?;
         let normal = Session::bind(
             options.profile.clone(),
             request_context_get_global_context()?,
@@ -352,6 +353,7 @@ impl Shell {
             normal,
             opening: RefCell::default(),
             loading_apps: RefCell::default(),
+            app_icons: RefCell::default(),
         });
         SHELL.set(Some(Rc::clone(&shell)));
         if let Some(id) = &shell.options.selected_app {
