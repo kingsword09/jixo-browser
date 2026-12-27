@@ -3,6 +3,7 @@ use super::model::{
     TaskbarItem, TaskbarLayout, TaskbarRow, TaskbarSnapshot,
 };
 use crate::{modules, taskbar};
+use nsh_base::{TooltipElement, tooltip};
 use nsh_core::{
     access::Capabilities,
     element::{
@@ -80,6 +81,30 @@ fn close_menu(label: &str, key: String, at: Point<Points>) {
         ],
         at,
     ));
+}
+
+fn taskbar_tooltip(label: impl IntoElement) -> TooltipElement {
+    tooltip().placement(Placement::Left).child(
+        view()
+            .select_none()
+            .max_w(px(240.0))
+            .px(px(10.0))
+            .py(px(7.0))
+            .bg(SURFACE)
+            .border_1()
+            .border_color(separator())
+            .rounded(px(8.0))
+            .shadow_md()
+            .child(label),
+    )
+}
+
+fn taskbar_tooltip_text(label: impl IntoReactive<SharedString>) -> impl IntoElement {
+    text(label)
+        .max_w(px(220.0))
+        .text_size(px(12.0))
+        .text_color(INK)
+        .font_weight(FontWeight::SEMIBOLD)
 }
 
 fn rect(bounds: Bounds<Points>, dx: f32, dy: f32) -> RectSnapshot {
@@ -180,7 +205,9 @@ fn row(item: ReadSignal<TaskbarItem>, report: Report) -> AnyElement {
         .flex_row()
         .items_center()
         .cursor_pointer()
-        .tooltip(text(move || item.get().label))
+        .tooltip(taskbar_tooltip(taskbar_tooltip_text(move || {
+            item.get().label
+        })))
         .on_press(move |_: &PressEvent| {
             post_taskbar(TaskbarCommand::Select {
                 key: press_key.clone(),
@@ -306,7 +333,9 @@ impl Component for TaskbarRoot {
                         .h(px(PILL_THICKNESS))
                         .rounded(px(PILL_THICKNESS / 2.))
                         .bg(tertiary_label())
-                        .tooltip(text("拖动贴边，双击折叠或展开")),
+                        .tooltip(taskbar_tooltip(taskbar_tooltip_text(
+                            "拖动贴边，双击折叠或展开",
+                        ))),
                 ),
         )
         .child(
@@ -354,13 +383,13 @@ impl Component for TaskbarRoot {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .tooltip(text(move || {
+                        .tooltip(taskbar_tooltip(taskbar_tooltip_text(move || {
                             if state.get().workspace_hidden {
                                 "恢复工作区"
                             } else {
                                 "显示桌面"
                             }
-                        }))
+                        })))
                         .on_press(|_: &PressEvent| post_taskbar(TaskbarCommand::Desk))
                         .child(
                             svg(ImageSrc::svg_markup(DESK_ICON))
