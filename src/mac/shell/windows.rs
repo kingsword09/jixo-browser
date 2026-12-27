@@ -491,7 +491,7 @@ impl Surface {
         );
         holder.addSubview(&button);
         let accessory = NSTitlebarAccessoryViewController::new(mtm);
-        accessory.setLayoutAttribute(NSLayoutAttribute::Leading);
+        accessory.setLayoutAttribute(NSLayoutAttribute::Trailing);
         let controller: &NSViewController = &accessory;
         controller.setView(&holder);
         self.window.addTitlebarAccessoryViewController(&accessory);

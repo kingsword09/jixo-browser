@@ -6,8 +6,8 @@ use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
 };
 use objc2_app_kit::{
-    NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuDidBeginTrackingNotification,
-    NSPanel, NSWindow, NSWindowStyleMask,
+    NSButton, NSEvent, NSEventModifierFlags, NSEventType, NSLayoutAttribute, NSMenu,
+    NSMenuDidBeginTrackingNotification, NSPanel, NSWindow, NSWindowButton, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRunLoop, NSRunLoopCommonModes,
@@ -149,6 +149,74 @@ const B: &str = "beta.demo.dweb";
 fn bounds(surface: &Surface) -> [i32; 4] {
     let r = surface.bounds();
     [r.x, r.y, r.width, r.height]
+}
+
+fn native_titlebar_controls_valid(window: &NSWindow, desk: bool) -> bool {
+    let controls = [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ]
+    .map(|kind| {
+        let button = window.standardWindowButton(kind)?;
+        (button.isEnabled() && !button.isHiddenOrHasHiddenAncestor())
+            .then(|| button.convertRect_toView(button.bounds(), None))
+    });
+    let [Some(close), Some(minimize), Some(zoom)] = controls else {
+        return false;
+    };
+    let step = minimize.mid().x - close.mid().x;
+    if ![close, minimize, zoom].iter().all(|rect| {
+        !rect.is_empty()
+            && (rect.size.width - rect.size.height).abs() <= 1.
+            && (rect.size.width - close.size.width).abs() <= 1.
+            && (rect.mid().y - close.mid().y).abs() <= 1.
+    }) || close.max().x >= minimize.min().x
+        || minimize.max().x >= zoom.min().x
+        || (zoom.mid().x - minimize.mid().x - step).abs() > 2.
+    {
+        eprintln!("Unexpected native titlebar geometry {controls:?}");
+        return false;
+    }
+    if desk {
+        return true;
+    }
+    let Some(accessory) = window.titlebarAccessoryViewControllers().firstObject() else {
+        return false;
+    };
+    let holder = accessory.view();
+    let Some(settings) = holder
+        .subviews()
+        .firstObject()
+        .and_then(|view| view.downcast::<NSButton>().ok())
+    else {
+        return false;
+    };
+    let frame = holder.convertRect_toView(holder.bounds(), None);
+    accessory.layoutAttribute() == NSLayoutAttribute::Trailing
+        && frame.min().x > zoom.max().x
+        && !settings.isHiddenOrHasHiddenAncestor()
+        && settings.isEnabled()
+        && settings.action() == Some(sel!(jixoSettings:))
+        && settings.tag() == window.windowNumber()
+}
+
+fn click_window_button(surface: &Surface, kind: NSWindowButton) {
+    let Some(button) = surface
+        .native()
+        .filter(|window| native_titlebar_controls_valid(window, surface.key == DESK))
+        .and_then(|window| window.standardWindowButton(kind))
+    else {
+        eprintln!(
+            "Invalid titlebar on {} before clicking {kind:?}",
+            surface.key
+        );
+        Action::Quit.later();
+        return;
+    };
+    unsafe {
+        button.performClick(None);
+    }
 }
 
 fn emulate_motion(browser: &Browser, reduce: bool) -> bool {
@@ -310,8 +378,7 @@ impl Driver {
                                 && window
                                     .styleMask()
                                     .contains(NSWindowStyleMask::FullSizeContentView)
-                                && (key == &DESK
-                                    || window.titlebarAccessoryViewControllers().count() > 0)
+                                && native_titlebar_controls_valid(&window, key == &DESK)
                         })
                     })
                 }) && [A, B]
@@ -324,7 +391,7 @@ impl Driver {
                     .map(|s| s.native().map(|w| w.windowNumber()))
                     .collect();
                 if !titlebars_ok {
-                    eprintln!("Transparent titlebars or application settings icons missing");
+                    eprintln!("Native titlebar controls or packaged app icons are invalid");
                     Action::Quit.later();
                     return;
                 }
@@ -358,6 +425,9 @@ impl Driver {
                 println!(
                     "Floating taskbar linked four independent applications without taking focus"
                 );
+                println!(
+                    "Native titlebar geometry, spacing, order, and trailing settings accessories confirmed"
+                );
                 println!("Transparent titlebars and packaged per-app settings icons confirmed");
                 println!("Five distinct live native windows confirmed");
                 self.other_bounds.set(Some(bounds(b.as_ref().unwrap())));
@@ -387,13 +457,7 @@ impl Driver {
                     return;
                 }
                 println!("Native move and resize isolated to the first app");
-                let window = a.as_ref().unwrap().native().unwrap();
-                let button = window
-                    .standardWindowButton(objc2_app_kit::NSWindowButton::MiniaturizeButton)
-                    .unwrap();
-                unsafe {
-                    button.performClick(None);
-                }
+                click_window_button(a.as_ref().unwrap(), NSWindowButton::MiniaturizeButton);
             }
             14 if a.as_ref().is_some_and(|s| {
                 s.native()
@@ -420,7 +484,7 @@ impl Driver {
                 }) =>
             {
                 println!("Restored the existing window");
-                shell.perform(Action::Fullscreen);
+                click_window_button(a.as_ref().unwrap(), NSWindowButton::ZoomButton);
             }
             17 if a
                 .as_ref()
@@ -429,7 +493,7 @@ impl Driver {
                 && front(A)
                 && !bar_visible =>
             {
-                println!("Native fullscreen entry confirmed");
+                println!("Native fullscreen entry confirmed via green titlebar button");
                 shell.perform(Action::Fullscreen);
             }
             18 if a
@@ -447,7 +511,7 @@ impl Driver {
             }
             19 if ok() && front(A) => {
                 println!("Live document and unsaved draft retained");
-                shell.perform(Action::CloseWindow);
+                click_window_button(a.as_ref().unwrap(), NSWindowButton::CloseButton);
             }
             20 if a.is_none() && count == 4 && ready(B, "晴雨") && ready(JMM, "安装管理") => {
                 advanced = shell.focus_surface(BROWSER)

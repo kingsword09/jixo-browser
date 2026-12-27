@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-27
+goal: Correct distorted red, yellow and green window controls without changing
+  their native behavior or accessibility.
