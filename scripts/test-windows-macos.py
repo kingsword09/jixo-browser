@@ -24,7 +24,7 @@ class Start(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def install(app, root, name, title, content, background):
+def install(app, root, name, title, content, background, icon):
     archive = root / (name + ".zip")
     html = f"""<!doctype html><meta charset=utf-8><title>{title}</title>
     <style>body{{font:18px system-ui;color:#243551;background:{background};margin:8%}}
@@ -33,7 +33,7 @@ def install(app, root, name, title, content, background):
     <main><h1>{title}</h1>{content}</main>"""
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
         out.writestr("usr/www/index.html", html)
-        out.writestr(f"usr/www/{name}.svg", f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="{background}"/><circle cx="16" cy="16" r="8" fill="#e11d48"/></svg>')
+        out.writestr(f"usr/www/{name}.svg", f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">{icon}</svg>')
     metadata = {"id": name + ".demo.dweb", "name": title, "short_name": title,
                 "version": "1.0.0", "bundle_url": "./" + archive.name,
                 "icons": [{"src": name + ".svg", "type": "image/svg+xml", "sizes": "32x32"}],
@@ -46,8 +46,14 @@ def install(app, root, name, title, content, background):
 
 
 def fixtures(app, root):
-    install(app, root, "alpha", "拾光笔记", '<textarea placeholder="记点什么…"></textarea>', "#f8f5eb")
-    install(app, root, "beta", "晴雨", "<strong>26°</strong><p>晴朗，微风</p>", "#d5ebff")
+    notes = ('<rect width="32" height="32" rx="7" fill="#3946b0"/>'
+             '<path d="M7 6H21L25 10V26H7Z" fill="#fff"/>'
+             '<path d="M10 12H21V15H10ZM10 18H18V21H10Z" fill="#008272"/>')
+    weather = ('<rect width="32" height="32" rx="7" fill="#1477c3"/>'
+               '<circle cx="21" cy="11" r="7" fill="#ffca28"/>'
+               '<path d="M9 25a5 5 0 0 1-1-10a7 7 0 0 1 13 1a4.5 4.5 0 1 1 1 9Z" fill="#fff"/>')
+    install(app, root, "alpha", "拾光笔记", '<textarea placeholder="记点什么…"></textarea>', "#f8f5eb", notes)
+    install(app, root, "beta", "晴雨", "<strong>26°</strong><p>晴朗，微风</p>", "#d5ebff", weather)
 
 
 def main():
@@ -79,7 +85,7 @@ def main():
                       "Reduced motion suppressed Desk icon animations",
                       "Floating taskbar linked four independent applications", "Show desktop kept four live windows",
                       "Native titlebar geometry, spacing, order, and trailing settings accessories confirmed",
-                      "Transparent titlebars and packaged per-app settings icons confirmed",
+                      "Full-color built-in and packaged settings images confirmed on transparent titlebars",
                       "Workspace restored the front browser", "Native taskbar restored the earlier minimized document",
                       "Taskbar close retired the hidden window", "Native grip dragged and snapped",
                       "Taskbar folded and expanded without taking keyboard focus",

@@ -5,7 +5,7 @@ use jixo_browser::{
     modules,
     motion::Motion,
     ui::{
-        chrome::shell_root,
+        chrome::{built_in_titlebar_icon, shell_root},
         model::{CEF_NATIVE_COMPONENT, ChromeSnapshot, split_layout},
     },
 };
@@ -17,9 +17,10 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibility, NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSImage,
-    NSLayoutAttribute, NSScreen, NSTitlebarAccessoryViewController, NSView, NSViewController,
-    NSWindow, NSWindowAnimationBehavior as Behavior, NSWindowButton, NSWindowCollectionBehavior,
-    NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSImageScaling, NSLayoutAttribute, NSScreen, NSTitlebarAccessoryViewController, NSView,
+    NSViewController, NSWindow, NSWindowAnimationBehavior as Behavior, NSWindowButton,
+    NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSWorkspace,
 };
 use objc2_foundation::{
     NSData, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -298,7 +299,6 @@ pub(super) struct Surface {
     reverse_focus: Cell<Option<u64>>,
     pub(super) title: RefCell<String>,
     hidden: Cell<bool>,
-    pub(super) packaged_icon: Cell<bool>,
     titlebar: RefCell<Option<Retained<NSTitlebarAccessoryViewController>>>,
 }
 
@@ -406,7 +406,6 @@ impl Surface {
             reverse_focus: Cell::default(),
             title: RefCell::default(),
             hidden: Cell::default(),
-            packaged_icon: Cell::default(),
             titlebar: RefCell::default(),
         });
         surface.install_titlebar(icon);
@@ -434,37 +433,17 @@ impl Surface {
         let label = match self.key.as_str() {
             modules::BROWSER => "浏览器",
             modules::JMM => "安装管理",
-            modules::DESK => "桌面",
             _ => self.key.as_str(),
         };
-        let symbol = match self.key.as_str() {
-            modules::BROWSER => Some("globe"),
-            modules::JMM => Some("shippingbox.fill"),
-            modules::DESK => Some("rectangle.grid.2x2.fill"),
-            _ => None,
-        };
-        let text = NSString::from_str(label);
         let target = crate::mac::DesktopApplication::shared_application();
-        let packaged_image = icon.and_then(|icon| {
-            let data = unsafe {
-                NSData::dataWithBytes_length(icon.bytes.as_ptr().cast(), icon.bytes.len())
-            };
-            NSImage::initWithData(NSImage::alloc(), &data)
-        });
-        self.packaged_icon.set(packaged_image.is_some());
-        let image = packaged_image.or_else(|| {
-            symbol.and_then(|symbol| {
-                NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                    &NSString::from_str(symbol),
-                    Some(&text),
-                )
-            })
-        });
-        if let Some(image) = &image {
-            image.setSize(NSSize::new(16.0, 16.0));
-        }
+        let image = icon
+            .map(|icon| icon.bytes.as_slice())
+            .or_else(|| built_in_titlebar_icon(&self.key).map(str::as_bytes))
+            .and_then(|bytes| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes)))
+            .filter(|image| image.isValid());
         let button = unsafe {
             if let Some(image) = image {
+                image.setTemplate(false);
                 NSButton::buttonWithImage_target_action(
                     &image,
                     Some(&target),
@@ -481,6 +460,7 @@ impl Surface {
             }
         };
         button.setBordered(false);
+        button.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
         button.setToolTip(Some(&NSString::from_str("应用设置")));
         button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{label} 设置"))));
         button.setTag(self.window.windowNumber());
@@ -943,8 +923,8 @@ impl Shell {
         {
             return Some(existing);
         }
-        let icon = self.app_icons.borrow();
-        let surface = Surface::new(key, icon.get(key))?;
+        let icon = self.app_icons.borrow().get(key).cloned();
+        let surface = Surface::new(key, icon.as_ref())?;
         surface.previous.set(self.tabs.borrow().active());
         let cascade = (self.windows.borrow().len() % 6) as i32;
         if let Some(tab) = self.active() {

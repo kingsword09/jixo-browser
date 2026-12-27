@@ -7,6 +7,14 @@ use serde_json::json;
 const BROWSER_ICON: &str = include_str!("../../assets/browser-icons/web.browser.dweb.svg");
 const MANAGER_ICON: &str = include_str!("../../assets/browser-icons/jmm.browser.dweb.svg");
 
+pub fn built_in_titlebar_icon(key: &str) -> Option<&'static str> {
+    match key {
+        crate::modules::BROWSER => Some(BROWSER_ICON),
+        crate::modules::JMM => Some(MANAGER_ICON),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 struct ShellRootConfig {
     snapshot: ChromeSnapshot,
@@ -57,13 +65,8 @@ pub fn shell_root_with_mode(
         unreachable!()
     };
     if config.windows_desktop {
-        let built_in = match config.snapshot.surface_key.as_str() {
-            crate::modules::BROWSER => Some(BROWSER_ICON),
-            crate::modules::JMM => Some(MANAGER_ICON),
-            _ => None,
-        };
         let icon = crate::bundle::icon_data_uri(icon).or_else(|| {
-            built_in.map(|svg| {
+            built_in_titlebar_icon(&config.snapshot.surface_key).map(|svg| {
                 format!(
                     "data:image/svg+xml;base64,{}",
                     base64::engine::general_purpose::STANDARD.encode(svg)
@@ -84,6 +87,24 @@ pub fn shell_root_with_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titlebar_artwork_matches_the_desktop_launcher() {
+        let mut registry = crate::modules::Registry::default();
+        registry.enable_desktop();
+        for (key, path) in [
+            (crate::modules::BROWSER, "browser.svg"),
+            (crate::modules::JMM, "manager.svg"),
+        ] {
+            let url = format!("{}{path}", crate::modules::DESKTOP);
+            let response = registry.respond("GET", &url);
+            assert_eq!(response.status, 200);
+            assert_eq!(built_in_titlebar_icon(key), Some(response.body.as_str()));
+        }
+        assert_eq!(built_in_titlebar_icon(crate::modules::DESK), None);
+        assert_eq!(built_in_titlebar_icon("alpha.demo.dweb"), None);
+    }
+
     #[test]
     fn glass_desktop_grants_and_built_in_icons_are_host_owned() {
         for key in [

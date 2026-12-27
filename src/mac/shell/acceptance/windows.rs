@@ -6,8 +6,9 @@ use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
 };
 use objc2_app_kit::{
-    NSButton, NSEvent, NSEventModifierFlags, NSEventType, NSLayoutAttribute, NSMenu,
-    NSMenuDidBeginTrackingNotification, NSPanel, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSButton, NSEvent, NSEventModifierFlags, NSEventType, NSImageScaling, NSLayoutAttribute,
+    NSMenu, NSMenuDidBeginTrackingNotification, NSPanel, NSWindow, NSWindowButton,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRunLoop, NSRunLoopCommonModes,
@@ -197,6 +198,11 @@ fn native_titlebar_controls_valid(window: &NSWindow, desk: bool) -> bool {
         && frame.min().x > zoom.max().x
         && !settings.isHiddenOrHasHiddenAncestor()
         && settings.isEnabled()
+        && settings.imageScaling() == NSImageScaling::ScaleProportionallyUpOrDown
+        && settings.image().is_some_and(|image| {
+            let size = image.size();
+            image.isValid() && !image.isTemplate() && size.width > 0. && size.height > 0.
+        })
         && settings.action() == Some(sel!(jixoSettings:))
         && settings.tag() == window.windowNumber()
 }
@@ -381,9 +387,7 @@ impl Driver {
                                 && native_titlebar_controls_valid(&window, key == &DESK)
                         })
                     })
-                }) && [A, B]
-                    .iter()
-                    .all(|key| surface(key).is_some_and(|surface| surface.packaged_icon.get()));
+                });
                 let handles: std::collections::HashSet<_> = shell
                     .windows
                     .borrow()
@@ -391,7 +395,7 @@ impl Driver {
                     .map(|s| s.native().map(|w| w.windowNumber()))
                     .collect();
                 if !titlebars_ok {
-                    eprintln!("Native titlebar controls or packaged app icons are invalid");
+                    eprintln!("Native titlebar controls or application icons are invalid");
                     Action::Quit.later();
                     return;
                 }
@@ -428,7 +432,9 @@ impl Driver {
                 println!(
                     "Native titlebar geometry, spacing, order, and trailing settings accessories confirmed"
                 );
-                println!("Transparent titlebars and packaged per-app settings icons confirmed");
+                println!(
+                    "Full-color built-in and packaged settings images confirmed on transparent titlebars"
+                );
                 println!("Five distinct live native windows confirmed");
                 self.other_bounds.set(Some(bounds(b.as_ref().unwrap())));
                 advanced = shell.activate_app(A, false);
