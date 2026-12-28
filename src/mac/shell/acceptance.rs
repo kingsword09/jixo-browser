@@ -1,4 +1,5 @@
 mod bundle;
+#[path = "../../engine/cef/ipc/acceptance.rs"]
 mod ipc;
 pub(super) mod javascript;
 mod manager;

@@ -403,29 +403,33 @@ fn run_with_arguments(
             thread_per_monitor_v2,
         )
     };
-    let subprocess = arguments
-        .iter()
-        .any(|argument| argument.starts_with("--type="));
-    if subprocess {
-        let process_code = cef::execute_process(
+    let api_hash = unsafe { cef::sys::cef_api_hash(cef::sys::CEF_API_VERSION_LAST, 0) };
+    if api_hash.is_null() {
+        return Err("The Windows CEF runtime did not provide an API hash.".into());
+    }
+    let hash = unsafe { std::ffi::CStr::from_ptr(api_hash) }.to_bytes();
+    if hash != jixo_browser::WINDOWS_CEF_API_HASH {
+        return Err("The bundled CEF runtime has an incompatible Windows ABI.".into());
+    }
+    if let Some(process_type) = arguments.iter().find_map(|arg| arg.strip_prefix("--type=")) {
+        let mut application =
+            (process_type == "renderer").then(crate::engine::cef::ipc::renderer_app);
+        let code = cef::execute_process(
             Some(args.as_main_args()),
-            Some(&mut crate::engine::cef::ipc::renderer_app()),
+            application.as_mut(),
             sandbox_info.cast(),
         );
-        if process_code >= 0 {
-            let code = u8::try_from(process_code).unwrap_or(1);
-            return Ok(i32::from(code));
+        if code < 0 {
+            return Err(format!(
+                "CEF subprocess dispatch failed for {process_type}."
+            ));
         }
+        return Ok(code);
     }
     let auto_deelevated = arguments
         .iter()
         .any(|argument| argument == "--do-not-de-elevate");
 
-    if subprocess {
-        return Err(format!(
-            "CEF subprocess dispatch failed for arguments {arguments:?}."
-        ));
-    }
     let mut options = LaunchOptions::parse(user_arguments(arguments.clone()))?;
     if let Some(command) = &options.management {
         println!("{}", command.run(&options.catalog_dir())?);
@@ -476,14 +480,6 @@ fn run_with_arguments(
         json!({"url": diagnostics::safe_url(options.start_url()), "smoke": options.smoke, "windows_test": options.windows_test, "auto_deelevated": auto_deelevated}),
     );
 
-    let api_hash = unsafe { cef::sys::cef_api_hash(cef::sys::CEF_API_VERSION_LAST, 0) };
-    if api_hash.is_null() {
-        return Err("The Windows CEF runtime did not provide an API hash.".into());
-    }
-    let hash = unsafe { std::ffi::CStr::from_ptr(api_hash) }.to_bytes();
-    if hash != jixo_browser::WINDOWS_CEF_API_HASH {
-        return Err("The bundled CEF runtime has an incompatible Windows ABI.".into());
-    }
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let application_dir = executable
         .parent()
@@ -537,6 +533,9 @@ fn run_with_arguments(
     unsafe { windows_sys::Win32::System::Ole::OleUninitialize() };
     if FAILED.get() || shell::failed() || (options.smoke && !SMOKE_PASSED.get()) {
         return Err("The browser window failed during startup.".into());
+    }
+    if options.ipc_test {
+        diagnostics::record("ipc.shutdown", json!({}));
     }
     shell::acceptance_shutdown_complete(&options);
     println!("CEF shutdown completed");

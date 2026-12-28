@@ -111,7 +111,7 @@ impl EngineCapabilities {
             private_sessions: true,
             download_control: true,
             offscreen_rendering: true,
-            shared_buffers: SharedBufferSupport::Unsupported,
+            shared_buffers: SharedBufferSupport::NativeOnly,
         }
     }
 
@@ -159,6 +159,6 @@ mod tests {
         assert!(caps.binary_message_ports);
         assert!(caps.download_control);
         assert!(caps.offscreen_rendering);
-        assert_eq!(caps.shared_buffers, SharedBufferSupport::Unsupported);
+        assert_eq!(caps.shared_buffers, SharedBufferSupport::NativeOnly);
     }
 }

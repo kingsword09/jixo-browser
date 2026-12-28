@@ -1,3 +1,6 @@
+#[path = "../engine/cef/ipc/acceptance.rs"]
+mod ipc;
+use super::command_task;
 use super::{Action, HOME, Shell, current};
 use crate::windows::SMOKE_PASSED;
 use cef::*;
@@ -665,6 +668,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.ipc_test {
+            return self.ipc_step(shell);
+        }
         if !shell.options.windows_test {
             return;
         }
