@@ -59,6 +59,7 @@ fn install(id: i32, frame: &Frame, context: &V8Context) -> Option<()> {
         key: key.clone(),
         nonce: None,
     };
+    super::shared::forget(id);
     PAGES.with_borrow_mut(|pages| pages.insert(id, page));
     send(frame, ProcessId::BROWSER, &key, 0, "hello", &[])
 }
@@ -66,11 +67,18 @@ fn dispatch(id: i32, frame: &Frame, message: &ProcessMessage) -> Option<()> {
     if !eligible(id, frame) {
         return None;
     }
-    let mut packet = parse(message)?;
     let page = PAGES.with_borrow(|p| p.get(&id).cloned())?;
     if page.context.is_valid() == 0 || page.context.is_same(Some(&mut frame.v8_context()?)) == 0 {
         return None;
     }
+    if message.is_valid() == 0 {
+        return None;
+    }
+    let name = super::small_string(message.name(), 96)?;
+    if name != NAME {
+        return super::shared::accept(id, frame, page.nonce.as_deref()?, &name, message);
+    }
+    let mut packet = parse(message)?;
     let header = if page.nonce.is_none() && packet.nonce == page.key && packet.header.len() == 32 {
         PAGES.with_borrow_mut(|p| {
             if let Some(page) = p.get_mut(&id) {
@@ -79,6 +87,7 @@ fn dispatch(id: i32, frame: &Frame, message: &ProcessMessage) -> Option<()> {
         });
         "ready".to_owned()
     } else if page.nonce.as_ref() == Some(&packet.nonce) {
+        super::shared::consume(id, &packet.header, &mut packet.data)?;
         packet.header
     } else {
         return None;
@@ -109,7 +118,7 @@ wrap_render_process_handler! {
             }
         }
         fn on_browser_destroyed(&self,browser:Option<&mut Browser>){
-            if let Some(b)=browser {let id=b.identifier();PAGES.with_borrow_mut(|p|p.remove(&id));ORIGINS.with_borrow_mut(|o|o.remove(&id));}
+            if let Some(b)=browser {let id=b.identifier();super::shared::forget(id);PAGES.with_borrow_mut(|p|p.remove(&id));ORIGINS.with_borrow_mut(|o|o.remove(&id));}
         }
         fn on_context_created(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,context:Option<&mut V8Context>){
             if let (Some(b),Some(f),Some(c))=(browser,frame,context){install(b.identifier(),f,c);}
@@ -118,7 +127,7 @@ wrap_render_process_handler! {
             if let (Some(b),Some(f),Some(c))=(browser,frame,context) {
                 let id=b.identifier();
                 if let Some(page)=PAGES.with_borrow(|p|p.get(&id).cloned()) && page.context.is_same(Some(c))!=0 {
-                    PAGES.with_borrow_mut(|p|p.remove(&id));
+                    super::shared::forget(id);PAGES.with_borrow_mut(|p|p.remove(&id));
                     if let Some(nonce)=page.nonce {send(f,ProcessId::BROWSER,&nonce,0,"bye",&[]);}
                 }
             }

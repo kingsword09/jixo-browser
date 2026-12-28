@@ -195,8 +195,8 @@
     Object.defineProperties(stream, {checksum:{value:ref.checksum}, contentType:{value:ref.mime}, size:{value:ref.length}})
     return stream
   }
-  async function open({target, service}) {
-    const {channel} = await call({op:'open',target,service})
+  async function open({target, service, sharedMemory = false}) {
+    const {channel, sharedMemory: active = false} = await call({op:'open',target,service,sharedMemory})
     const listeners = new Map()
     channels.set(channel, {listeners})
     async function invoke(method, value, stream, {signal, timeout = 30000} = {}) {
@@ -205,6 +205,7 @@
       return call({op:'request',channel,method,binary,stream,timeout},data,signal)
     }
     return Object.freeze({
+      sharedMemory: active,
       request(method, value, options) {return invoke(method, value, false, options)},
       async openStream(method, value, options = {}) {
         return readStream(await invoke(method, value, true, options), options)

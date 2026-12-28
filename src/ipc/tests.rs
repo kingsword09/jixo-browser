@@ -40,7 +40,9 @@ fn setup(client: Identity, provider: Identity) -> Broker {
 }
 fn connected() -> (Broker, String) {
     let mut b = setup(identity(false), identity(true));
-    let channel = b.open(1, SERVICE.into(), "media.read".into(), 0).unwrap();
+    let channel = b
+        .open(1, SERVICE.into(), "media.read".into(), false, 0)
+        .unwrap();
     (b, channel)
 }
 fn request(ch: &str, stream: bool) -> Command {
@@ -76,14 +78,16 @@ fn exact_bilateral_permissions_and_profile_scope() {
         }
         let mut b = setup(c, p);
         assert_eq!(
-            b.open(1, SERVICE.into(), "media.read".into(), 0),
+            b.open(1, SERVICE.into(), "media.read".into(), false, 0),
             Err(Error::Denied)
         );
     }
     let mut p = identity(true);
     p.grants[0].stream = false;
     let mut b = setup(identity(false), p);
-    let ch = b.open(1, SERVICE.into(), "media.read".into(), 0).unwrap();
+    let ch = b
+        .open(1, SERVICE.into(), "media.read".into(), false, 0)
+        .unwrap();
     check_error(
         b.dispatch(1, 1, request(&ch, true), vec![], 1),
         Error::Denied,
@@ -97,6 +101,54 @@ fn exact_bilateral_permissions_and_profile_scope() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn shared_memory_requires_bilateral_stream_and_mapping_grants() {
+    let mut client = identity(false);
+    let mut provider = identity(true);
+    client.grants[0].stream = true;
+    provider.grants[0].stream = true;
+    let mut broker = setup(client.clone(), provider.clone());
+    let ordinary = broker
+        .dispatch(
+            1,
+            2,
+            Command::Open {
+                target: SERVICE.into(),
+                service: "media.read".into(),
+                shared_memory: true,
+            },
+            vec![],
+            1,
+        )
+        .unwrap();
+    assert_eq!(
+        broker.shared_consumer(ordinary[0].header["channel"].as_str().unwrap()),
+        None
+    );
+
+    client.grants[0].shared_memory = true;
+    provider.grants[0].shared_memory = true;
+    let mut broker = setup(client, provider);
+    let shared = broker
+        .dispatch(
+            1,
+            2,
+            Command::Open {
+                target: SERVICE.into(),
+                service: "media.read".into(),
+                shared_memory: true,
+            },
+            vec![],
+            1,
+        )
+        .unwrap();
+    let key = shared[0].header["channel"].as_str().unwrap();
+    assert_eq!(broker.shared_consumer(key), Some(1));
+    assert_eq!(broker.retire_ring(key).len(), 2);
+    assert!(broker.retire_ring(key).is_empty());
+    assert_eq!(broker.shared_consumer(key), None);
 }
 
 #[test]
@@ -171,7 +223,10 @@ fn event_ack_and_close_are_scoped_to_channel_roles() {
         binary: true,
     };
     for id in 2..34 {
-        b.dispatch(2, id, emit(), vec![1], 0).unwrap();
+        let output = b.dispatch(2, id, emit(), vec![1], 0).unwrap();
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].to, 1);
+        assert_eq!(output[0].header["event"], id);
     }
     check_error(b.dispatch(2, 34, emit(), vec![], 0), Error::Quota);
     let ack = || Command::Ack {
@@ -179,9 +234,14 @@ fn event_ack_and_close_are_scoped_to_channel_roles() {
         event: 2,
     };
     check_error(b.dispatch(2, 35, ack(), vec![], 0), Error::Closed);
-    b.dispatch(1, 1, ack(), vec![], 0).unwrap();
+    let replies = b.dispatch(1, 1, ack(), vec![], 0).unwrap();
+    assert_eq!(replies[0].to, 2);
+    assert_eq!(replies[0].header, json!({"kind":"ok","id":2}));
+    assert_eq!(replies[1].to, 1);
+    check_error(b.dispatch(1, 2, ack(), vec![], 0), Error::Closed);
     b.dispatch(2, 36, emit(), vec![], 0).unwrap();
-    assert_eq!(b.expire(CHANNEL_LIFE).len(), 2);
+    assert!(b.expire(CONSUMER_TIMEOUT - 1).is_empty());
+    assert_eq!(b.expire(CONSUMER_TIMEOUT).len(), 2);
     assert!(!b.active());
 }
 
@@ -218,7 +278,9 @@ fn committed_segments_are_immutable_scoped_and_reclaimed() {
             offset,
             length: 4,
         };
-        let other = b.open(1, SERVICE.into(), "media.read".into(), 1).unwrap();
+        let other = b
+            .open(1, SERVICE.into(), "media.read".into(), false, 1)
+            .unwrap();
         check_error(b.dispatch(1, 2, read(&other, 0), vec![], 1), Error::Closed);
         check_error(b.dispatch(2, 7, read(&ch, 0), vec![], 1), Error::Closed);
         check_error(
@@ -347,7 +409,61 @@ fn duplicate_release_and_replaced_provider_cannot_reuse_descriptors() {
         Error::Closed,
     );
     assert_eq!(
-        broker.open(1, SERVICE.into(), "media.read".into(), 6),
+        broker.open(1, SERVICE.into(), "media.read".into(), false, 6),
         Err(Error::Denied)
     );
+}
+
+#[test]
+fn only_explicit_matching_stream_grants_can_acquire_a_ring() {
+    for mask in 0..8 {
+        let mut c = identity(false);
+        let mut p = identity(true);
+        c.grants[0].shared_memory = mask & 1 != 0;
+        p.grants[0].shared_memory = mask & 2 != 0;
+        let mut broker = setup(c, p);
+        let command = serde_json::from_value(
+            json!({"op":"open","service":"media.read","target":SERVICE,"sharedMemory":mask&4!=0}),
+        )
+        .unwrap();
+        let messages = broker.receive(1, 1, command, vec![], 0);
+        let key = messages[0].header["channel"].as_str().unwrap();
+        assert_eq!(broker.shared_consumer(key).is_some(), mask == 7);
+        broker.revoke(2);
+        assert!(broker.shared_consumer(key).is_none());
+    }
+    for right in [
+        "shared-memory",
+        "stream:shared-memory:shared-memory",
+        "stream:stream",
+    ] {
+        assert!(
+            grants(&json!({"dweb_permissions":[format!("ipc:{SERVICE}:read:{right}")]})).is_err()
+        )
+    }
+}
+
+#[test]
+fn acknowledged_frames_return_all_credit_and_leave_the_channel_live() {
+    let (mut broker, channel) = connected();
+    for sequence in 1..=80 {
+        let event = sequence + 1;
+        let emit = Command::Emit {
+            channel: channel.clone(),
+            name: "video".into(),
+            binary: true,
+        };
+        let ack = Command::Ack {
+            channel: channel.clone(),
+            event,
+        };
+        let now = u64::from(sequence) * 100;
+        let messages = broker.receive(2, event, emit, vec![1; CONTROL], now);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].header["event"], event);
+        let replies = broker.receive(1, sequence, ack, vec![], now + 99);
+        assert_eq!(replies[0].header["id"], event);
+    }
+    assert!(broker.expire(CHANNEL_LIFE - 1).is_empty());
+    assert_eq!(broker.expire(CHANNEL_LIFE).len(), 2);
 }

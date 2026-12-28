@@ -7,6 +7,7 @@ pub struct Grant {
     pub service: String,
     pub incoming: bool,
     pub stream: bool,
+    pub shared_memory: bool,
 }
 
 pub(super) fn valid_name(name: &str) -> bool {
@@ -35,20 +36,27 @@ pub(crate) fn grants(metadata: &Value) -> Result<Vec<Grant>, String> {
         };
         let peer = parts.next().unwrap_or_default();
         let service = parts.next().unwrap_or_default();
-        let right = parts.next();
-        if !valid_id(peer)
-            || !valid_name(service)
-            || !matches!(right, None | Some("stream"))
-            || parts.next().is_some()
-            || result.len() >= 64
-        {
+        if !valid_id(peer) || !valid_name(service) || result.len() >= 64 {
             return Err("Invalid IPC permission".into());
+        }
+        let mut stream = false;
+        let mut shared_memory = false;
+        for right in parts {
+            match right {
+                "stream" if !stream => stream = true,
+                "shared-memory" if !shared_memory => shared_memory = true,
+                _ => return Err("Invalid IPC permission".into()),
+            }
+        }
+        if shared_memory && !stream {
+            return Err("Shared memory requires stream permission".into());
         }
         result.push(Grant {
             peer: peer.into(),
             service: service.into(),
             incoming,
-            stream: right.is_some(),
+            stream,
+            shared_memory,
         });
     }
     Ok(result)
@@ -64,13 +72,29 @@ pub struct Identity {
     pub grants: Vec<Grant>,
 }
 
+pub(super) enum Access {
+    Request,
+    Stream,
+    SharedMemory,
+}
+
 impl Identity {
-    pub(super) fn permits(&self, peer: &str, service: &str, incoming: bool, stream: bool) -> bool {
+    pub(super) fn permits(
+        &self,
+        peer: &str,
+        service: &str,
+        incoming: bool,
+        access: Access,
+    ) -> bool {
         self.grants.iter().any(|grant| {
             grant.incoming == incoming
                 && grant.peer == peer
                 && grant.service == service
-                && (!stream || grant.stream)
+                && match access {
+                    Access::Request => true,
+                    Access::Stream => grant.stream,
+                    Access::SharedMemory => grant.stream && grant.shared_memory,
+                }
         })
     }
 }

@@ -1534,6 +1534,7 @@ dependencies = [
  "cef",
  "dispatch2",
  "getrandom 0.4.4",
+ "libc",
  "libloading 0.9.1",
  "nsh-base",
  "nsh-core",

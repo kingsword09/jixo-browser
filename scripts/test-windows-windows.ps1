@@ -154,7 +154,9 @@ try {
         $listener.Start()
         try {
             while ($listener.IsListening) {
-                $context = $listener.GetContext()
+                $request = $listener.GetContextAsync()
+                while (-not $request.Wait(100)) {}
+                $context = $request.GetAwaiter().GetResult()
                 $body = [System.Text.Encoding]::UTF8.GetBytes('<!doctype html><meta charset=utf-8><title>Window fixture</title><h1>window fixture</h1>')
                 $context.Response.ContentType = 'text/html; charset=utf-8'
                 $context.Response.ContentLength64 = $body.Length

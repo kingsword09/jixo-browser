@@ -381,7 +381,7 @@ impl Shell {
         });
         SHELL.set(Some(Rc::clone(&shell)));
         diagnostics::record("shell.published", json!({}));
-        if shell.options.windows_test {
+        if shell.options.windows_test || shell.options.ipc_test {
             shell.open(shell.options.start_url())?;
             Action::Test.later();
         } else if let Some(id) = &shell.options.selected_app {

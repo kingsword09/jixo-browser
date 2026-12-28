@@ -1,10 +1,19 @@
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+))]
+mod mapping;
 mod permission;
+pub mod ring;
 mod segment;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use permission::grants;
-use permission::valid_name;
+use permission::{Access, valid_name};
 pub use permission::{Grant, Identity};
 pub use segment::{MAX_SEGMENT, PIECE};
 use segment::{POOL_LIMIT, Segment, Upload};
@@ -16,6 +25,7 @@ pub const CONTROL: usize = 64 * 1024;
 const CREDIT: usize = 512 * 1024;
 const CALLS: usize = 32;
 const LEASE: u64 = 30_000;
+pub(crate) const CONSUMER_TIMEOUT: u64 = 5_000;
 const CHANNEL_LIFE: u64 = 300_000;
 type Result<T> = std::result::Result<T, Error>;
 
@@ -56,6 +66,8 @@ pub enum Command {
     Open {
         target: String,
         service: String,
+        #[serde(default, rename = "sharedMemory")]
+        shared_memory: bool,
     },
     Request {
         channel: String,
@@ -153,21 +165,27 @@ struct Pending {
     upload: Option<Upload>,
 }
 
+struct Event {
+    size: usize,
+    deadline: u64,
+}
+
 struct Channel {
     client: i32,
     provider: i32,
     service: String,
     stream: bool,
+    shared_memory: bool,
     deadline: u64,
     pending: HashMap<u32, Pending>,
-    events: HashMap<u32, usize>,
+    events: HashMap<u32, Event>,
     blobs: HashMap<String, Segment>,
 }
 
 impl Channel {
     fn check_credit(&self, size: usize) -> Result<()> {
         let used = self.pending.values().map(|p| p.size).sum::<usize>()
-            + self.events.values().sum::<usize>();
+            + self.events.values().map(|e| e.size).sum::<usize>();
         if self.pending.len() + self.events.len() >= CALLS || used + size > CREDIT {
             return Err(Error::Quota);
         }
@@ -252,7 +270,9 @@ impl Broker {
         self.close_matching(|ch| ch.client == id || ch.provider == id)
     }
     pub fn expire(&mut self, now: u64) -> Vec<Delivery> {
-        let mut output = self.close_matching(|ch| now >= ch.deadline);
+        let mut output = self.close_matching(|ch| {
+            now >= ch.deadline || ch.events.values().any(|event| now >= event.deadline)
+        });
         for (key, ch) in &mut self.channels {
             ch.blobs.retain(|_, b| now < b.deadline);
             ch.pending.retain(|&request, p| {
@@ -269,9 +289,16 @@ impl Broker {
         }
         output
     }
-    fn open(&mut self, from: i32, target: String, service: String, now: u64) -> Result<String> {
+    fn open(
+        &mut self,
+        from: i32,
+        target: String,
+        service: String,
+        shared_memory: bool,
+        now: u64,
+    ) -> Result<String> {
         let client = &self.documents[&from].identity;
-        if target == client.module || !client.permits(&target, &service, false, false) {
+        if target == client.module || !client.permits(&target, &service, false, Access::Request) {
             return Err(Error::Denied);
         }
         let (&provider, document) = self
@@ -281,7 +308,8 @@ impl Broker {
                 d.identity.parent == client.parent
                     && d.identity.module == target
                     && d.services.contains(&service)
-                    && d.identity.permits(&client.module, &service, true, false)
+                    && d.identity
+                        .permits(&client.module, &service, true, Access::Request)
             })
             .ok_or(Error::Denied)?;
         if self.channels.len() >= 128
@@ -295,10 +323,16 @@ impl Broker {
             return Err(Error::Quota);
         }
         let key = token()?;
-        let stream = client.permits(&target, &service, false, true)
+        let stream = client.permits(&target, &service, false, Access::Stream)
             && document
                 .identity
-                .permits(&client.module, &service, true, true);
+                .permits(&client.module, &service, true, Access::Stream);
+        let shared_memory = shared_memory
+            && stream
+            && client.permits(&target, &service, false, Access::SharedMemory)
+            && document
+                .identity
+                .permits(&client.module, &service, true, Access::SharedMemory);
         self.channels.insert(
             key.clone(),
             Channel {
@@ -306,6 +340,7 @@ impl Broker {
                 provider,
                 service,
                 stream,
+                shared_memory,
                 deadline: now.saturating_add(CHANNEL_LIFE),
                 pending: HashMap::new(),
                 events: HashMap::new(),
@@ -319,6 +354,19 @@ impl Broker {
             .get_mut(key)
             .filter(|c| from == if provider { c.provider } else { c.client })
             .ok_or(Error::Closed)
+    }
+    pub(crate) fn shared_consumer(&self, key: &str) -> Option<i32> {
+        self.channels
+            .get(key)
+            .filter(|c| c.shared_memory)
+            .map(|c| c.client)
+    }
+    pub(crate) fn retire_ring(&mut self, key: &str) -> Vec<Delivery> {
+        if self.shared_consumer(key).is_some() {
+            self.close(key)
+        } else {
+            vec![]
+        }
     }
     pub fn receive(
         &mut self,
@@ -387,8 +435,12 @@ impl Broker {
                 replies.push(ok);
                 return Ok(replies);
             }
-            Open { target, service } => {
-                let channel = self.open(from, target, service, now)?;
+            Open {
+                target,
+                service,
+                shared_memory,
+            } => {
+                let channel = self.open(from, target, service, shared_memory, now)?;
                 return Ok(vec![Delivery::new(
                     from,
                     json!({"kind":"ok","id":id,"channel":channel}),
@@ -457,14 +509,25 @@ impl Broker {
                 }
                 let ch = self.channel(from, &channel, true)?;
                 ch.check_credit(bytes.len())?;
-                ch.events.insert(id, bytes.len());
-                return Ok(vec![Delivery::new(ch.client,json!({"kind":"event","event":id,"channel":channel,"name":name,"binary":binary})).bytes(bytes),ok]);
+                ch.events.insert(
+                    id,
+                    Event {
+                        size: bytes.len(),
+                        deadline: now.saturating_add(CONSUMER_TIMEOUT),
+                    },
+                );
+                return Ok(vec![Delivery::new(
+                    ch.client,
+                    json!({"kind":"event","event":id,"channel":channel,"name":name,"binary":binary}),
+                ).bytes(bytes)]);
             }
             Ack { channel, event } => {
-                self.channel(from, &channel, false)?
-                    .events
-                    .remove(&event)
-                    .ok_or(Error::Closed)?;
+                let ch = self.channel(from, &channel, false)?;
+                ch.events.remove(&event).ok_or(Error::Closed)?;
+                return Ok(vec![
+                    Delivery::new(ch.provider, json!({"kind":"ok","id":event})),
+                    ok,
+                ]);
             }
             Push { channel, request } => {
                 if self.storage() + bytes.len() > POOL_LIMIT {
@@ -518,7 +581,7 @@ impl Broker {
                 let ch = self.channel(from, &channel, false)?;
                 let s = ch.blobs.get(&blob).ok_or(Error::Closed)?;
                 return Ok(vec![
-                    Delivery::new(from, json!({"kind":"bytes","id":id}))
+                    Delivery::new(from, json!({"kind":"bytes","id":id,"channel":channel}))
                         .bytes(s.read(offset, length)?),
                 ]);
             }

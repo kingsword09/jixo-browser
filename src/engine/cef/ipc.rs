@@ -1,4 +1,5 @@
 mod renderer;
+mod shared;
 use super::diagnostics;
 use crate::ipc::{Broker, Command, Delivery, Error, Identity, PIECE, token};
 use cef::*;
@@ -133,6 +134,7 @@ struct Binding {
 struct Host {
     endpoints: HashMap<i32, Binding>,
     broker: Broker,
+    rings: shared::Leases,
 }
 thread_local! {
     static HOST: RefCell<Host>=RefCell::default();
@@ -147,7 +149,11 @@ fn current(frame: &Frame, binding: &Binding) -> bool {
         && CefString::from(&frame.identifier()).to_string() == binding.frame
 }
 fn deliver(messages: Vec<Delivery>) {
-    for msg in messages {
+    let mut messages = std::collections::VecDeque::from(messages);
+    while let Some(mut msg) = messages.pop_front() {
+        if let Some(error) = shared::retire(&msg) {
+            messages.push_back(error);
+        }
         let Some(endpoint) = HOST.with_borrow(|s| s.endpoints.get(&msg.to).cloned()) else {
             continue;
         };
@@ -155,6 +161,9 @@ fn deliver(messages: Vec<Delivery>) {
             browser_host_get_browser_by_identifier(msg.to).and_then(|b| b.main_frame())
             && current(&frame, &endpoint)
         {
+            if shared::route(&frame, &endpoint.nonce, &mut msg) {
+                continue;
+            }
             send(
                 &frame,
                 ProcessId::RENDERER,
@@ -177,7 +186,7 @@ wrap_task! {
     impl Task {
         fn execute(&self){
             SCHEDULED.set(false);
-            deliver(HOST.with_borrow_mut(|s|s.broker.expire(now())));
+            deliver(shared::sweep());
         }
     }
 }
@@ -186,6 +195,10 @@ pub fn revoke(id: i32) {
         s.endpoints.remove(&id);
         s.broker.revoke(id)
     });
+    if !output.is_empty() && diagnostics::enabled() {
+        let bytes = HOST.with_borrow(|s| s.broker.storage());
+        diagnostics::record("ipc.storage", json!({"bytes":bytes,"revoked":id}));
+    }
     deliver(output);
 }
 pub fn revoke_module(module: &str) {
@@ -202,7 +215,8 @@ pub fn revoke_module(module: &str) {
     }
 }
 pub fn clear() {
-    HOST.set(Host::default());
+    let old = HOST.replace(Host::default());
+    drop(old);
 }
 pub fn navigate(id: i32, frame: &Frame, identity: Option<Identity>, generation: u64) {
     revoke(id);
@@ -277,6 +291,14 @@ pub fn receive(
     }
     if packet.id == 0 && packet.header == "bye" {
         revoke(id);
+        return 1;
+    }
+    if packet.id == 0 {
+        if packet.data.is_empty()
+            && let Some(reply) = shared::acknowledge(id, &packet.header)
+        {
+            deliver(vec![reply]);
+        }
         return 1;
     }
     let mut report_storage = false;

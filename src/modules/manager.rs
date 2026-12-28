@@ -138,7 +138,9 @@ impl Registry {
             } else {
                 "请求调用"
             };
-            let stream = if grant.stream {
+            let stream = if grant.shared_memory {
+                "（含流式读取和共享内存）"
+            } else if grant.stream {
                 "（含流式读取）"
             } else {
                 ""
