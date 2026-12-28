@@ -17,7 +17,7 @@ use zip::ZipArchive;
 
 pub(crate) const MIB: u64 = 1024 * 1024;
 pub(crate) const ARCHIVE_LIMIT: u64 = 128 * MIB;
-const WEB_LIMIT: u64 = 256 * MIB;
+pub(crate) const WEB_LIMIT: u64 = 256 * MIB;
 const FILE_LIMIT: usize = 16_384;
 const ICON_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -47,8 +47,22 @@ pub fn icon_data_uri(icon: Option<&AppIcon>) -> Option<String> {
 
 pub struct Bundle {
     host: String,
-    assets: HashMap<String, Arc<Vec<u8>>>,
+    assets: BundleAssets,
     icon: Option<AppIcon>,
+}
+
+enum BundleAssets {
+    Memory(HashMap<String, Arc<Vec<u8>>>),
+    Stored(Arc<dyn AssetSource>),
+}
+
+pub(crate) struct BundleContent {
+    pub assets: HashMap<String, Arc<Vec<u8>>>,
+    pub icon: Option<AppIcon>,
+}
+
+pub(crate) trait AssetSource: Send + Sync {
+    fn resource(&self, path: &str, head: bool, range: &str) -> Asset;
 }
 
 fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
@@ -280,13 +294,35 @@ impl Manifest {
         });
         Ok(Bundle {
             host: format!("www.{}", self.app.id),
-            assets,
+            assets: BundleAssets::Memory(assets),
             icon,
         })
     }
 }
 
 impl Bundle {
+    pub(crate) fn stored(
+        host: String,
+        icon: Option<AppIcon>,
+        assets: Arc<dyn AssetSource>,
+    ) -> Self {
+        Self {
+            host,
+            assets: BundleAssets::Stored(assets),
+            icon,
+        }
+    }
+
+    pub(crate) fn take_assets(self) -> Option<BundleContent> {
+        match self.assets {
+            BundleAssets::Memory(assets) => Some(BundleContent {
+                assets,
+                icon: self.icon,
+            }),
+            BundleAssets::Stored(_) => None,
+        }
+    }
+
     pub fn icon(&self) -> Option<&AppIcon> {
         self.icon.as_ref()
     }
@@ -340,10 +376,13 @@ impl Bundle {
             }
             path.push_str("index.html");
         }
-        let Some(bytes) = self.assets.get(&path) else {
-            return error(404);
-        };
-        Asset::public(mime_type(&path), Arc::clone(bytes), method == "HEAD", range)
+        match &self.assets {
+            BundleAssets::Memory(assets) => assets.get(&path).map_or_else(
+                || error(404),
+                |bytes| Asset::public(mime_type(&path), Arc::clone(bytes), method == "HEAD", range),
+            ),
+            BundleAssets::Stored(source) => source.resource(&path, method == "HEAD", range),
+        }
     }
 }
 
@@ -394,7 +433,7 @@ fn read_assets(archive: &[u8]) -> Result<HashMap<String, Arc<Vec<u8>>>, String> 
     Ok(assets)
 }
 
-fn mime_type(name: &str) -> &'static str {
+pub(crate) fn mime_type(name: &str) -> &'static str {
     match name
         .rsplit('.')
         .next()
@@ -576,10 +615,10 @@ mod tests {
     fn scopes_url_decoding_and_binary_content() {
         let b = Bundle {
             host: "www.a.dweb".into(),
-            assets: HashMap::from([
+            assets: BundleAssets::Memory(HashMap::from([
                 ("index.html".into(), Arc::new(b"main".to_vec())),
                 ("子/a b.wasm".into(), Arc::new(vec![0, 42, 255])),
-            ]),
+            ])),
             icon: None,
         };
         let get = |path: &str| b.resource("GET", &format!("https://www.a.dweb/{path}"));

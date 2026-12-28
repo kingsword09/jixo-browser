@@ -17,6 +17,13 @@ enum Selection {
     Unsatisfied,
 }
 
+pub(crate) struct AssetRange {
+    pub status: i32,
+    pub span: Range<usize>,
+    pub content_range: Option<String>,
+    pub length: usize,
+}
+
 fn number(text: &str) -> Option<usize> {
     if text.is_empty() || !text.bytes().all(|c| c.is_ascii_digit()) {
         return None;
@@ -84,28 +91,60 @@ impl Asset {
 
     pub(super) fn public(mime: &'static str, bytes: Arc<Vec<u8>>, head: bool, range: &str) -> Self {
         let total = bytes.len();
-        let selection = if head {
-            Selection::Full
-        } else {
-            select(range, total)
-        };
-        let (status, span, content_range) = match selection {
-            Selection::Full => (200, 0..total, None),
-            Selection::Partial(span) => {
-                let content_range = format!("bytes {}-{}/{total}", span.start, span.end - 1);
-                (206, span, Some(content_range))
-            }
-            Selection::Unsatisfied => (416, 0..0, Some(format!("bytes */{total}"))),
-        };
-        let length = span.len();
-        let span = if head { 0..0 } else { span };
+        let selected = Self::range(total, head, range);
+        let span = if head { 0..0 } else { selected.span.clone() };
         Self {
-            status,
+            status: selected.status,
             mime,
             bytes,
             span,
-            length,
-            content_range,
+            length: selected.length,
+            content_range: selected.content_range,
+            accepts_ranges: true,
+        }
+    }
+
+    pub(crate) fn range(total: usize, head: bool, range: &str) -> AssetRange {
+        if head {
+            return AssetRange {
+                status: 200,
+                span: 0..0,
+                content_range: None,
+                length: total,
+            };
+        }
+        match select(range, total) {
+            Selection::Full => AssetRange {
+                status: 200,
+                span: 0..total,
+                content_range: None,
+                length: total,
+            },
+            Selection::Partial(span) => AssetRange {
+                status: 206,
+                length: span.len(),
+                content_range: Some(format!("bytes {}-{}/{total}", span.start, span.end - 1)),
+                span,
+            },
+            Selection::Unsatisfied => AssetRange {
+                status: 416,
+                span: 0..0,
+                content_range: Some(format!("bytes */{total}")),
+                length: 0,
+            },
+        }
+    }
+
+    pub(crate) fn selected(mime: &'static str, range: AssetRange, bytes: Vec<u8>) -> Self {
+        assert_eq!(bytes.len(), range.span.len());
+        let span = 0..bytes.len();
+        Self {
+            status: range.status,
+            mime,
+            bytes: Arc::new(bytes),
+            span,
+            length: range.length,
+            content_range: range.content_range,
             accepts_ranges: true,
         }
     }
