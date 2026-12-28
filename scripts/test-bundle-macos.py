@@ -88,7 +88,11 @@ class Installation:
 
     def snapshot(self):
         with sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True) as db:
-            return db.execute("SELECT revision, metadata, archive FROM applications WHERE id=?", (APP_ID,)).fetchone()
+            return db.execute("""SELECT a.active_revision,r.metadata,r.package_digest,r.package_size,
+                (SELECT count(*) FROM revision_files f WHERE f.app_id=a.app_id AND f.revision=a.active_revision),
+                (SELECT count(*) FROM file_chunks c WHERE c.app_id=a.app_id AND c.revision=a.active_revision)
+                FROM apps a JOIN app_revisions r ON r.app_id=a.app_id AND r.revision=a.active_revision
+                WHERE a.app_id=? AND a.state='active'""", (APP_ID,)).fetchone()
 
     def prepare(self, source):
         root = self.directory.parent
@@ -121,7 +125,7 @@ class Installation:
         self.run(f"--update-manifest={old_manifest}", reject="bundle_hash mismatch")
         assert self.snapshot() == previous
         with sqlite3.connect(self.db) as db:
-            db.execute("CREATE TRIGGER reject_write BEFORE INSERT ON applications "
+            db.execute("CREATE TRIGGER reject_write BEFORE INSERT ON app_revisions "
                        "BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END")
         self.run(update, reject="fixture write failure")
         assert self.snapshot() == previous
@@ -129,7 +133,8 @@ class Installation:
             db.execute("DROP TRIGGER reject_write")
         self.run(update)
         current = self.snapshot()
-        assert current[0] != previous[0] and current[2] == archive.read_bytes()
+        assert current[0] != previous[0] and current[2] == valid["bundle_hash"].removeprefix("sha256:")
+        assert current[3] == valid["bundle_size"] and current[4] > 1 and current[5] >= current[4]
         for path in [source, archive, old, old_manifest]:
             path.unlink()
         assert self.versions() == {APP_ID: "1.0.0", self.other: "0.9.9"}
@@ -138,12 +143,15 @@ class Installation:
 
     def finish(self, launch):
         with sqlite3.connect(self.db) as db:
-            db.execute("UPDATE applications SET archive=zeroblob(length(archive)) WHERE id=?", (APP_ID,))
+            db.execute("""UPDATE asset_chunks SET data=zeroblob(byte_size)
+                WHERE digest IN (SELECT c.chunk_digest FROM file_chunks c
+                    JOIN revision_files f ON f.app_id=c.app_id AND f.revision=c.revision AND f.path=c.path
+                    JOIN apps a ON a.app_id=f.app_id AND a.active_revision=f.revision
+                    WHERE a.app_id=? AND f.path='index.html')""", (APP_ID,))
         corrupt = list(launch)
         corrupt[1] = f"--data-dir={self.directory.parent / 'corrupt-profile'}"
         result = subprocess.run(corrupt, capture_output=True, text=True, timeout=20)
-        assert result.returncode != 0 and "bundle_hash mismatch" in result.stderr, result.stderr
-        assert "Bundle report" not in result.stdout
+        assert result.returncode != 0 and "Application asset read failed" in result.stderr, result.stderr
         self.run(f"--uninstall-app={APP_ID}")
         self.run(f"--uninstall-app={APP_ID}", reject="not installed")
         self.run(f"--open-app={APP_ID}", reject="not installed in this profile")

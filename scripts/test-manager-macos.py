@@ -102,7 +102,7 @@ def main():
                       "CEF shutdown completed"]:
             assert event in result.stdout, result.stdout
         with sqlite3.connect((profile / "local-apps.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
-            assert db.execute("SELECT count(*) FROM applications").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM apps WHERE state='active'").fetchone() == (0,)
         with sqlite3.connect((profile / "browser-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
             assert not db.execute("SELECT url FROM visits WHERE url LIKE 'https://%.dweb/%'").fetchall()
         assert len(list(profile.glob("Profile-*/browser-library.sqlite3"))) == 2

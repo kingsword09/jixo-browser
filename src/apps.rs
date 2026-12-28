@@ -1,9 +1,9 @@
 use crate::{
-    bundle::{ARCHIVE_LIMIT, Bundle, MIB, Manifest, valid_id},
+    bundle::{Bundle, Manifest},
     modules::WebApp,
     profile::ProfileName,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+mod store;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use store::AppStore;
 
 pub const DATABASE: &str = "local-apps.sqlite3";
 pub type Catalog = BTreeMap<String, Entry>;
@@ -27,7 +28,10 @@ pub enum Management {
 #[derive(Clone)]
 enum Source {
     Preview(Arc<Bundle>),
-    Stored { database: PathBuf, revision: String },
+    Stored {
+        store: Arc<AppStore>,
+        revision: String,
+    },
 }
 
 #[derive(Clone)]
@@ -68,30 +72,12 @@ impl Entry {
     }
 
     pub fn load(&self) -> Result<Arc<Bundle>> {
-        let (database, revision) = match &self.source {
+        let (store, revision) = match &self.source {
             Source::Preview(bundle) => return Ok(Arc::clone(bundle)),
-            Source::Stored { database, revision } => (database, revision),
+            Source::Stored { store, revision } => (store, revision),
         };
-        let db = read_only(database)?;
-        let archive: Vec<u8> = db
-            .query_row(
-                "SELECT archive FROM applications
-             WHERE id=?1 AND revision=?2 AND length(archive) BETWEEN 1 AND ?3",
-                params![self.app().id, revision, ARCHIVE_LIMIT],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(sql_error)?
-            .ok_or("The application changed or was removed. Relaunch to refresh the catalogue.")?;
-        self.info.verify(&archive).map(Arc::new)
+        store.load(&self.info, revision)
     }
-}
-
-fn sql_error(e: rusqlite::Error) -> String {
-    format!("Application store: {e}")
-}
-fn read_only(path: &Path) -> Result<Connection> {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(sql_error)
 }
 
 pub fn discover(directory: &Path) -> Result<Catalog> {
@@ -99,42 +85,15 @@ pub fn discover(directory: &Path) -> Result<Catalog> {
     if !path.try_exists().map_err(|e| e.to_string())? {
         return Ok(Catalog::new());
     }
-    let db = read_only(&path)?;
-    let mut sql = db
-        .prepare(
-            "SELECT id,revision,metadata FROM applications
-         WHERE length(metadata) BETWEEN 1 AND ?1 ORDER BY id",
-        )
-        .map_err(sql_error)?;
-    let records = sql
-        .query_map([MIB], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Vec<u8>>(2)?,
-            ))
-        })
-        .map_err(sql_error)?;
+    let store = Arc::new(AppStore::open(&path)?);
     let mut apps = Catalog::new();
-    for row in records {
-        let (id, revision, bytes) = row.map_err(sql_error)?;
-        let Ok(info) = Manifest::parse(&bytes) else {
-            eprintln!("Ignoring invalid stored application manifest");
-            continue;
-        };
-        if id != info.app.id
-            || revision.len() != 32
-            || !revision.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            eprintln!("Ignoring invalid stored application identity");
-            continue;
-        }
+    for (id, revision, info) in store.discover()? {
         apps.insert(
             id,
             Entry {
                 info,
                 source: Source::Stored {
-                    database: path.clone(),
+                    store: Arc::clone(&store),
                     revision,
                 },
             },
@@ -278,21 +237,7 @@ impl Management {
                 Ok(serde_json::Value::Array(items).to_string())
             }
             Self::Remove(id) => {
-                if !valid_id(id) || !path.is_file() {
-                    return Err("Application is not installed".into());
-                }
-                let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-                    .map_err(sql_error)?;
-                if db
-                    .execute(
-                        "DELETE FROM applications WHERE id=?1 AND (?2 IS NULL OR revision=?2)",
-                        params![id, expected],
-                    )
-                    .map_err(sql_error)?
-                    != 1
-                {
-                    return Err("Application is not installed".into());
-                }
+                AppStore::open(&path)?.remove(id, expected.map(String::as_str))?;
                 Ok(format!("Removed {id}"))
             }
             Self::Install(manifest) | Self::Update(manifest) => {
@@ -302,60 +247,19 @@ impl Management {
                 {
                     return Err("清单已更改，请重新选择安装包".into());
                 }
-                info.verify(&archive)?;
-                let next = version(&info.app.version)?;
-                let id = info.app.id.as_str();
+                let bundle = info.verify(&archive)?;
                 let update = matches!(self, Self::Update(_));
-                if update && !path.is_file() {
-                    return Err("Application is not installed".into());
-                }
-                std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
-                let mut db = Connection::open(path).map_err(sql_error)?;
-                let tx = db
-                    .transaction_with_behavior(TransactionBehavior::Immediate)
-                    .map_err(sql_error)?;
-                tx.execute_batch(
-                    "CREATE TABLE IF NOT EXISTS applications(
-                    id TEXT PRIMARY KEY NOT NULL, revision TEXT NOT NULL,
-                    metadata BLOB NOT NULL, archive BLOB NOT NULL
-                )",
-                )
-                .map_err(sql_error)?;
-                let old: Option<(Vec<u8>, String)> = tx
-                    .query_row(
-                        "SELECT metadata,revision FROM applications WHERE id=?1",
-                        [id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .optional()
-                    .map_err(sql_error)?;
-                match (old, update) {
-                    (None, true) => return Err("Application is not installed".into()),
-                    (Some(_), false) => return Err(
-                        "Application already installed. Use --update-manifest for a newer version."
-                            .into(),
-                    ),
-                    (Some((bytes, revision)), true) => {
-                        if expected.is_some_and(|r| *r != revision) {
-                            return Err("已安装的版本发生变化，请重新确认".into());
-                        }
-                        let current = Manifest::parse(&bytes)?;
-                        if current.app.id != id || next <= version(&current.app.version)? {
-                            return Err("An update requires a newer application version".into());
-                        }
-                    }
-                    (None, false) => {}
-                }
-                tx.execute(
-                    "INSERT OR REPLACE INTO applications(id,revision,metadata,archive)
-                            VALUES(?1,lower(hex(randomblob(16))),?2,?3)",
-                    params![id, metadata, archive],
-                )
-                .map_err(sql_error)?;
-                tx.commit().map_err(sql_error)?;
+                AppStore::open(&path)?.activate(
+                    &info,
+                    metadata,
+                    bundle,
+                    expected.map(String::as_str),
+                    update,
+                )?;
                 Ok(format!(
-                    "{} {id} {}",
+                    "{} {} {}",
                     if update { "Updated" } else { "Installed" },
+                    info.app.id,
                     info.app.version
                 ))
             }
