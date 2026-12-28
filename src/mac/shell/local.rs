@@ -1,6 +1,7 @@
 use super::{Action, current};
 use cef::*;
 use jixo_browser::engine::cef::diagnostics;
+use jixo_browser::engine::cef::ipc;
 use jixo_browser::{
     engine::local::{BrowseContext, NavigationDecision, classify_navigation},
     library::Library,
@@ -14,6 +15,7 @@ wrap_request_handler! {
     pub(super) struct LocalNavigation { library: Arc<Library> }
     impl RequestHandler {
         fn on_render_process_terminated(&self, browser: Option<&mut Browser>, status: TerminationStatus, error_code: i32, _error_string: Option<&CefString>) {
+            if let Some(b)=browser.as_deref(){ipc::revoke(b.identifier());}
             diagnostics::load("renderer.terminated", browser.as_deref(), None, json!({"status": format!("{status:?}"), "error_code": error_code}));
         }
         fn on_document_available_in_main_frame(&self, browser: Option<&mut Browser>) {
@@ -99,9 +101,10 @@ wrap_load_handler! {
             diagnostics::load("page.load.start", browser.as_deref(), frame.as_deref(), json!({}));
             if let (Some(shell), Some(browser), Some(frame)) = (current(), browser, frame)
                 && frame.is_main() != 0
-                && let Some(tab) = shell.tabs.borrow().get(browser.identifier())
+                && let Some(tab) = shell.tab(browser.identifier())
             {
                 tab.scripts.new_document();
+                ipc::navigate(browser.identifier(),frame,tab.session.ipc.clone(),tab.scripts.document().unwrap_or_default());
             }
         }
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, status: i32) {

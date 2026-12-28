@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(jixo_renderer)");
     println!("cargo:rerun-if-env-changed=JIXO_CEF_FRAMEWORKS");
     println!("cargo:rerun-if-env-changed=JIXO_CEF_WINDOWS_LIB_DIR");
     println!("cargo:rerun-if-env-changed=JIXO_CEF_WINDOWS_BOOTSTRAP");
@@ -28,6 +29,13 @@ fn main() {
         return;
     }
     if let Some(frameworks) = std::env::var_os("JIXO_CEF_FRAMEWORKS") {
+        println!("cargo:rustc-cfg=jixo_renderer");
+        println!(
+            "cargo:rustc-cdylib-link-arg=-F{}",
+            frameworks.to_string_lossy()
+        );
+        println!("cargo:rustc-cdylib-link-arg=-framework");
+        println!("cargo:rustc-cdylib-link-arg=Chromium Embedded Framework");
         println!(
             "cargo:rustc-link-arg-bin=jixo-browser=-F{}",
             frameworks.to_string_lossy()

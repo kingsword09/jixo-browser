@@ -1,4 +1,5 @@
 mod bundle;
+mod ipc;
 pub(super) mod javascript;
 mod manager;
 mod modules;
@@ -113,6 +114,9 @@ impl Driver {
     }
 
     pub(super) fn step(&self, shell: &Shell) {
+        if shell.options.ipc_test {
+            return self.ipc_step(shell);
+        }
         if shell.options.windows_test {
             return self.windows_step(shell);
         }

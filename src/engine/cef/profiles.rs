@@ -21,6 +21,7 @@ pub struct CefSession {
     pub context: RequestContext,
     pub library: Arc<Library>,
     core: ProfileSessionCore,
+    pub ipc: Option<crate::ipc::Identity>,
 }
 
 impl CefSession {
@@ -68,12 +69,18 @@ impl CefSession {
             eprintln!("Cannot register local pages for the browser profile");
             return None;
         }
+        let ipc = plan
+            .core
+            .module()
+            .and_then(|id| catalog.get(id))
+            .and_then(|entry| entry.ipc_identity(&options.profile, &profile, 0));
         let library = Arc::clone(&plan.core.library);
         Some(Rc::new(Self {
             profile,
             context,
             library,
             core: plan.core,
+            ipc,
         }))
     }
 }

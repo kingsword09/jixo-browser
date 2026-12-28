@@ -15,6 +15,7 @@ use super::{BROWSERS, FAILED, SMOKE_PASSED, stop_message_loop};
 use cef::*;
 use controls::Controls;
 use dispatch2::DispatchQueue;
+use jixo_browser::engine::cef::ipc;
 use jixo_browser::{
     LaunchOptions, SMOKE_TITLE,
     library::{Change, Library, PROVIDERS, Page},
@@ -49,6 +50,7 @@ pub(super) fn create(options: Rc<LaunchOptions>) -> bool {
 }
 
 pub(super) fn release() {
+    ipc::clear();
     if let Some(shell) = SHELL.take() {
         for (_, tab) in shell.tabs.borrow().entries() {
             tab.scripts.close();
@@ -362,7 +364,10 @@ impl Shell {
             if shell.options.bundle_test {
                 Action::Test.later();
             }
-        } else if shell.options.manager_test.is_some() || shell.options.windows_test {
+        } else if shell.options.manager_test.is_some()
+            || shell.options.windows_test
+            || shell.options.ipc_test
+        {
             shell.open(shell.options.start_url())?;
             Action::Test.later();
         } else if shell.options.javascript_test {
@@ -447,7 +452,7 @@ impl Shell {
             Some(&mut DesktopClient::new(Arc::clone(&session.library))),
             Some(&CefString::from(session.library.document(address).as_str())),
             Some(&BrowserSettings::default()),
-            None,
+            ipc::extra_info(session.ipc.as_ref()).as_mut(),
             Some(&mut session.context.clone()),
         );
         self.creating_sync.set(false);
@@ -563,6 +568,7 @@ impl Shell {
     }
 
     fn detach(&self, id: i32) {
+        ipc::revoke(id);
         let was_active = self.tabs.borrow().active() == Some(id);
         let removed = self.tabs.borrow_mut().remove(id);
         let Some(tab) = removed else { return };
@@ -985,6 +991,9 @@ impl Shell {
 wrap_client! {
     struct DesktopClient { library: Arc<Library> }
     impl Client {
+        fn on_process_message_received(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,source:ProcessId,message:Option<&mut ProcessMessage>)->i32{
+            ipc::receive(browser,frame,source,message)
+        }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(WindowLifetime::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplay::new()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(local::Visits::new()) }
@@ -1094,6 +1103,7 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(b)=browser.as_deref(){ipc::revoke(b.identifier());}
             let Some(browser) = browser else { return };
             let accounted = crate::mac::ACCOUNTED_BROWSERS
                 .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
@@ -1175,6 +1185,7 @@ wrap_display_handler! {
             } else if shell.options.profiles_test {
                 shell.test.on_title(&title, "scope-normal");
             } else if shell.options.smoke
+                && !shell.options.ipc_test
                 && !shell.options.windows_test
                 && !shell.options.bundle_test
                 && shell.options.manager_test.is_none()

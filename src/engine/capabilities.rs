@@ -36,7 +36,46 @@ pub enum SharedBufferSupport {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IpcCapabilities {
+    pub control_message: bool,
+    pub transferable_ports: bool,
+    pub array_buffer_message: bool,
+    pub shared_buffer_to_js: bool,
+    pub custom_scheme_stream: bool,
+    pub native_handle_transfer: bool,
+    pub blob_stream: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IpcTransport {
+    SharedBuffer,
+    BlobRef,
+    Binary,
+    Control,
+}
+
+impl IpcCapabilities {
+    pub fn select(self, stream: bool, shared_grant: bool) -> Option<IpcTransport> {
+        if !self.control_message {
+            return None;
+        }
+        if stream {
+            if self.shared_buffer_to_js && shared_grant {
+                return Some(IpcTransport::SharedBuffer);
+            }
+            return self.blob_stream.then_some(IpcTransport::BlobRef);
+        }
+        Some(if self.array_buffer_message {
+            IpcTransport::Binary
+        } else {
+            IpcTransport::Control
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EngineCapabilities {
+    pub ipc: IpcCapabilities,
     pub kind: EngineKind,
     pub document_start_scripts: bool,
     pub async_javascript: bool,
@@ -54,6 +93,15 @@ impl EngineCapabilities {
     pub const fn cef_desktop() -> Self {
         Self {
             kind: EngineKind::Cef,
+            ipc: IpcCapabilities {
+                control_message: true,
+                transferable_ports: false,
+                array_buffer_message: true,
+                shared_buffer_to_js: false,
+                custom_scheme_stream: false,
+                native_handle_transfer: false,
+                blob_stream: true,
+            },
             document_start_scripts: true,
             async_javascript: true,
             message_ports: MessagePortTransport::DevToolsObjectBridge,
@@ -87,6 +135,20 @@ impl EngineCapabilities {
 mod tests {
     use super::*;
 
+    #[test]
+    fn ipc_fallback_requires_runtime_support_and_a_grant() {
+        let mut caps = EngineCapabilities::cef_desktop().ipc;
+        assert_eq!(caps.select(true, true), Some(IpcTransport::BlobRef));
+        caps.shared_buffer_to_js = true;
+        assert_eq!(caps.select(true, false), Some(IpcTransport::BlobRef));
+        assert_eq!(caps.select(true, true), Some(IpcTransport::SharedBuffer));
+        caps.blob_stream = false;
+        assert_eq!(caps.select(true, false), None);
+        caps.array_buffer_message = false;
+        assert_eq!(caps.select(false, false), Some(IpcTransport::Control));
+        caps.control_message = false;
+        assert_eq!(caps.select(false, false), None);
+    }
     #[test]
     fn cef_desktop_baseline_reports_expected_capabilities() {
         let caps = EngineCapabilities::cef_desktop();

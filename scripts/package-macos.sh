@@ -88,6 +88,10 @@ binaries="$cargo_target/$target/release"
 
 stage="$build_tmp/Jixo Browser.app"
 mkdir -p "$stage/Contents/"{MacOS,Frameworks,Resources}
+renderer="$stage/Contents/Frameworks/libjixo_renderer.dylib"
+install -m 755 "$binaries/libjixo_browser.dylib" "$renderer"
+install_name_tool -id @rpath/libjixo_renderer.dylib -change '@executable_path/../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework' '@loader_path/Chromium Embedded Framework.framework/Chromium Embedded Framework' "$renderer"
+codesign --force --sign - "$renderer"
 install -m 755 "$binaries/jixo-browser" "$stage/Contents/MacOS/Jixo Browser"
 ditto "$frameworks/Chromium Embedded Framework.framework" "$stage/Contents/Frameworks/Chromium Embedded Framework.framework"
 install -m 644 "$official/LICENSE.txt" "$stage/Contents/Resources/CEF-LICENSE.txt"

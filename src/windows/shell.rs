@@ -31,6 +31,7 @@ use super::{BROWSERS, FAILED, SMOKE_PASSED};
 use crate::engine::cef::diagnostics;
 use cef::*;
 use controls::Controls;
+use jixo_browser::engine::cef::ipc;
 use jixo_browser::library::Library;
 use jixo_browser::{
     LaunchOptions, SMOKE_TITLE,
@@ -119,6 +120,7 @@ pub(super) fn acceptance_shutdown_complete(options: &LaunchOptions) {
 }
 
 pub(super) fn release() {
+    ipc::clear();
     if let Some(shell) = SHELL.take() {
         for (_, tab) in shell.tabs.borrow().entries() {
             tab.scripts.close();
@@ -436,7 +438,7 @@ impl Shell {
             Some(&mut DesktopClient::new(Arc::clone(&session.library))),
             Some(&CefString::from(session.library.document(address).as_str())),
             Some(&BrowserSettings::default()),
-            None,
+            ipc::extra_info(session.ipc.as_ref()).as_mut(),
             Some(&mut session.context.clone()),
         );
         self.creating_sync.set(false);
@@ -569,6 +571,7 @@ impl Shell {
     }
 
     fn detach(&self, id: i32) {
+        ipc::revoke(id);
         let was_active = self.tabs.borrow().active() == Some(id);
         let removed = self.tabs.borrow_mut().remove(id);
         let Some(tab) = removed else { return };
@@ -1014,6 +1017,9 @@ impl Shell {
 wrap_client! {
     struct DesktopClient { library: Arc<Library> }
     impl Client {
+        fn on_process_message_received(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,source:ProcessId,message:Option<&mut ProcessMessage>)->i32{
+            ipc::receive(browser,frame,source,message)
+        }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(WindowLifetime::new()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(PageDisplay::new()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(local::Visits::new()) }
@@ -1082,6 +1088,7 @@ wrap_life_span_handler! {
             0
         }
         fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(b)=browser.as_deref(){ipc::revoke(b.identifier());}
             diagnostics::load("browser.before_close", browser.as_deref(), None, json!({
                 "browser_count_before": BROWSERS.get(),
             }));

@@ -52,6 +52,25 @@ impl Entry {
     pub fn installation(&self) -> Option<(&str, u64)> {
         matches!(self.source, Source::Stored { .. }).then_some((&self.info.digest, self.info.size))
     }
+    pub fn ipc_identity(
+        &self,
+        parent: &ProfileName,
+        profile: &ProfileName,
+        generation: u64,
+    ) -> Option<crate::ipc::Identity> {
+        let (digest, _) = self.installation()?;
+        if parent.is_private() || self.profile(parent) != *profile || self.info.grants.is_empty() {
+            return None;
+        }
+        Some(crate::ipc::Identity {
+            module: self.app().id.clone(),
+            digest: digest.to_owned(),
+            parent: parent.clone(),
+            profile: profile.clone(),
+            generation,
+            grants: self.info.grants.clone(),
+        })
+    }
     pub fn host(&self) -> String {
         format!("www.{}", self.app().id)
     }
@@ -169,6 +188,9 @@ impl Review {
     }
     pub fn app(&self) -> &WebApp {
         &self.info.app
+    }
+    pub(crate) fn grants(&self) -> &[crate::ipc::Grant] {
+        &self.info.grants
     }
     pub fn digest(&self) -> &str {
         &self.info.digest

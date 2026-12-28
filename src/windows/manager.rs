@@ -181,6 +181,7 @@ impl Shell {
         let message = match result {
             Err(e) => format!("操作失败。{e}"),
             Ok(entry) => {
+                jixo_browser::engine::cef::ipc::revoke_module(app_id);
                 if let Some(entry) = entry {
                     let mut registered = std::collections::HashSet::new();
                     for session in std::iter::once(Rc::clone(&self.normal)).chain(
