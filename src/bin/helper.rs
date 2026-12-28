@@ -52,6 +52,14 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
                 *mut cef_app_t,
                 *mut c_void,
             ) -> c_int>(b"cef_execute_process")?;
+            if args.iter().any(|arg| arg.as_bytes() == b"--type=renderer") {
+                let renderer = Library::new(framework.with_file_name("libjixo_renderer.dylib"))?;
+                let create = renderer
+                    .get::<unsafe extern "C" fn() -> *mut cef_app_t>(b"jixo_renderer_app")?;
+                let code = execute(&main_args, create(), ptr::null_mut());
+                std::mem::forget(renderer);
+                return Ok(code);
+            }
             Ok(execute(&main_args, ptr::null_mut(), ptr::null_mut()))
         })();
         destroy(context);

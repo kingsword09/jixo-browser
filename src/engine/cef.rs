@@ -1,4 +1,5 @@
 pub mod diagnostics;
+pub mod ipc;
 pub mod javascript;
 pub mod local;
 pub mod ports;

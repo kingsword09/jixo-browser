@@ -131,10 +131,30 @@ impl Registry {
         } else {
             escape(&app.version)
         };
+        let mut permissions = String::new();
+        for grant in r.grants() {
+            let direction = if grant.incoming {
+                "允许调用方"
+            } else {
+                "请求调用"
+            };
+            let stream = if grant.stream {
+                "（含流式读取）"
+            } else {
+                ""
+            };
+            write!(
+                permissions,
+                "<dt>{direction}</dt><dd>{} · {}{stream}</dd>",
+                escape(&grant.peer),
+                escape(&grant.service)
+            )
+            .unwrap();
+        }
         let body = format!(
             r#"<dl><dt>应用名称</dt><dd>{name}</dd><dt>应用 ID</dt><dd>{id}</dd>
 <dt>版本</dt><dd>{version}</dd><dt>安装包大小</dt><dd>{size} 字节</dd>
-<dt>SHA-256</dt><dd><code>{digest}</code></dd></dl>
+<dt>SHA-256</dt><dd><code>{digest}</code></dd>{permissions}</dl>
 <p class="notice">{note}</p><nav><a class="secondary" id="cancel" href="/action/cancel/{token}">取消</a>
 <a class="open" id="confirm" href="/action/confirm/{token}">{title}</a></nav>"#,
             id = escape(&app.id),

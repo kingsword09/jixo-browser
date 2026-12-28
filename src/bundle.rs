@@ -25,6 +25,7 @@ const ICON_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) struct Manifest {
     pub app: modules::WebApp,
     pub digest: String,
+    pub grants: Vec<crate::ipc::Grant>,
     archive_name: String,
     icons: Vec<String>,
     pub size: u64,
@@ -270,6 +271,7 @@ impl Manifest {
                 version,
             },
             digest,
+            grants: crate::ipc::grants(&metadata)?,
             archive_name: archive,
             icons,
             size,

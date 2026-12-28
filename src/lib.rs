@@ -2,6 +2,7 @@ pub mod apps;
 pub mod browser_link;
 pub mod bundle;
 pub mod engine;
+pub mod ipc;
 pub mod javascript;
 pub mod library;
 pub mod message;
@@ -31,6 +32,7 @@ pub struct LaunchOptions {
     pub selected_app: Option<String>,
     pub management: Option<apps::Management>,
     fixture_store: Option<PathBuf>,
+    pub ipc_test: bool,
     pub windows_test: bool,
     pub benchmark_windows: bool,
     pub bundle_test: bool,
@@ -61,6 +63,7 @@ impl LaunchOptions {
         let mut fixture_store = None;
         let mut has_url = false;
         let mut bundle_test = false;
+        let mut ipc_test = false;
         let mut windows_test = false;
         let mut benchmark_windows = false;
         let mut manager_test = None;
@@ -117,6 +120,7 @@ impl LaunchOptions {
                 }
             } else if let Some(directory) = arg
                 .strip_prefix("--installed-bundle-test=")
+                .or_else(|| arg.strip_prefix("--ipc-test="))
                 .or_else(|| arg.strip_prefix("--windows-test="))
                 .or_else(|| arg.strip_prefix("--benchmark-windows="))
             {
@@ -126,7 +130,8 @@ impl LaunchOptions {
                 }
                 benchmark_windows = arg.starts_with("--benchmark-windows=");
                 windows_test = benchmark_windows || arg.starts_with("--windows-test=");
-                bundle_test = !windows_test;
+                ipc_test = arg.starts_with("--ipc-test=");
+                bundle_test = !windows_test && !ipc_test;
                 smoke = true;
             } else if let Some(path) = arg.strip_prefix("--app-manifest=") {
                 if manifest.is_some() {
@@ -175,6 +180,7 @@ impl LaunchOptions {
             }
         }
         if [
+            ipc_test,
             windows_test,
             manager_test.is_some(),
             bundle_test,
@@ -237,6 +243,7 @@ impl LaunchOptions {
             selected_app,
             management,
             fixture_store,
+            ipc_test,
             benchmark_windows,
             windows_test,
             manager_test,

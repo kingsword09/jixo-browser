@@ -407,8 +407,11 @@ fn run_with_arguments(
         .iter()
         .any(|argument| argument.starts_with("--type="));
     if subprocess {
-        let process_code =
-            cef::execute_process(Some(args.as_main_args()), None, sandbox_info.cast());
+        let process_code = cef::execute_process(
+            Some(args.as_main_args()),
+            Some(&mut crate::engine::cef::ipc::renderer_app()),
+            sandbox_info.cast(),
+        );
         if process_code >= 0 {
             let code = u8::try_from(process_code).unwrap_or(1);
             return Ok(i32::from(code));
